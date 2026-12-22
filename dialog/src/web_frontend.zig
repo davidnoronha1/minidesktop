@@ -133,86 +133,36 @@ const WebSession = struct {
         return injected;
     }
 
-    fn buildSpecJson(self: *const WebSession, allocator: Allocator) ![]u8 {
+    /// `arena` owns the result and the resolved filename.
+    fn buildSpecJson(self: *const WebSession, arena: Allocator) ![]u8 {
         const sp = self.spec_ref;
-        var out: std.Io.Writer.Allocating = .init(allocator);
-        errdefer out.deinit();
-        var s: std.json.Stringify = .{ .writer = &out.writer };
-
-        try s.beginObject();
-        try s.objectField("mode");
-        try s.write(switch (sp.mode) {
-            .password => "password",
-            .entry => "entry",
-            .question => "question",
-            .info => "info",
-            .warning => "warning",
-            .err => "error",
-            .progress => "progress",
-            .file_selection => "file_selection",
-            .forms => "forms",
-        });
-        try s.objectField("title");
-        try s.write(sp.title orelse sp.mode.defaultTitle());
-        try s.objectField("text");
-        if (sp.text) |t| try s.write(t) else try s.write(null);
-        try s.objectField("width");
-        try s.write(sp.width orelse 0);
-        try s.objectField("height");
-        try s.write(sp.height orelse 0);
-        try s.objectField("entry_text");
-        if (sp.entry_text) |t| try s.write(t) else try s.write(null);
-        try s.objectField("hide_text");
-        try s.write(sp.hide_text);
-        try s.objectField("ok_label");
-        if (sp.ok_label) |t| try s.write(t) else try s.write(null);
-        try s.objectField("cancel_label");
-        if (sp.cancel_label) |t| try s.write(t) else try s.write(null);
-        try s.objectField("percentage");
-        try s.write(sp.percentage);
-        try s.objectField("pulsate");
-        try s.write(sp.pulsate);
-        try s.objectField("auto_close");
-        try s.write(sp.auto_close);
-        try s.objectField("no_cancel");
-        try s.write(sp.no_cancel);
-        try s.objectField("directory");
-        try s.write(sp.directory);
-        try s.objectField("save");
-        try s.write(sp.save);
-        try s.objectField("multiple");
-        try s.write(sp.multiple);
-        try s.objectField("filename");
-        if (sp.filename) |t| {
-            // The page's fs_* calls take absolute paths only.
-            const cwd = try std.process.currentPathAlloc(self.io, allocator);
-            try s.write(try std.fs.path.resolve(allocator, &.{ cwd, t }));
-        } else try s.write(null);
-        try s.objectField("confirm_overwrite");
-        try s.write(sp.confirm_overwrite);
-        try s.objectField("trace_startup");
-        try s.write(self.trace_startup);
-        try s.objectField("form_fields");
-        try s.beginArray();
-        for (sp.form_fields) |field| {
-            try s.beginObject();
-            try s.objectField("kind");
-            try s.write(switch (field.kind) {
-                .entry => "entry",
-                .password => "password",
-                .combo => "combo",
-            });
-            try s.objectField("label");
-            try s.write(field.label);
-            try s.objectField("combo_values");
-            try s.beginArray();
-            for (field.combo_values) |v| try s.write(v);
-            try s.endArray();
-            try s.endObject();
-        }
-        try s.endArray();
-        try s.endObject();
-        return out.toOwnedSlice();
+        // The page's fs_* calls take absolute paths only.
+        const filename: ?[]const u8 = if (sp.filename) |name|
+            try std.fs.path.resolve(arena, &.{ try std.process.currentPathAlloc(self.io, arena), name })
+        else
+            null;
+        return std.json.Stringify.valueAlloc(arena, .{
+            .mode = if (sp.mode == .err) "error" else @tagName(sp.mode),
+            .title = sp.title orelse sp.mode.defaultTitle(),
+            .text = sp.text,
+            .width = sp.width orelse 0,
+            .height = sp.height orelse 0,
+            .entry_text = sp.entry_text,
+            .hide_text = sp.hide_text,
+            .ok_label = sp.ok_label,
+            .cancel_label = sp.cancel_label,
+            .percentage = sp.percentage,
+            .pulsate = sp.pulsate,
+            .auto_close = sp.auto_close,
+            .no_cancel = sp.no_cancel,
+            .directory = sp.directory,
+            .save = sp.save,
+            .multiple = sp.multiple,
+            .filename = filename,
+            .confirm_overwrite = sp.confirm_overwrite,
+            .trace_startup = self.trace_startup,
+            .form_fields = sp.form_fields,
+        }, .{});
     }
 
     fn handleSubmit(self: *WebSession, body: []const u8) !void {
