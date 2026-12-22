@@ -42,3 +42,14 @@ The opencode sessions above are still there as a fallback.
 - minidesktop: 7-Zip is a submodule at archive/vendor/7zip (ip7z/7zip tag 26.06), replacing the vendored copy.
 - minidesktop is a MONOREPO: every tool (archive, dialog, pdf, wallpaper, ...) is a plain folder in it, never its own repo or submodule. Only external dependencies (aerogel, 7-Zip) are submodules.
 - When the md-wallpaper agent finishes: change wallpaper/build.zig.zon `../../aerogel` -> `../aerogel` (and README mentions), verify build + tests, then commit wallpaper/ in minidesktop.
+
+## Status 2026-12-22
+- Daemon fix (agy) verified live and committed in aerogel `file-capability`:
+  e926c9f, b987faf, e7474ff, 105c7d8. daemon-mode branch and the
+  aerogel-daemon worktree are removed. Native file-grant callbacks are per app.
+  Still open (docs/daemon.md, Known Limitations): daemon-hosted apps get no
+  FileGrants registry, and HTTP is handled synchronously on the loop thread.
+- md-wallpaper committed (31f7878), with an e2e race fix and a preview layout fix.
+- minidesktop's aerogel submodule is at 105c7d8 (0806647). The submodule URL
+  is GitHub; `local` (~/Projects/aerogel) is only a faster fetch remote. A fresh
+  clone needs file-capability pushed to GitHub first; the user hasn't approved that.
