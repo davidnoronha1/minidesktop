@@ -25,7 +25,7 @@ Modes (exactly one required):
 - `--question [--text T] [--ok-label L] [--cancel-label L]` — yes/no dialog (defaults: `_Yes` / `_No`).
 - `--info | --warning | --error [--text T]` — message dialog with `_OK`.
 - `--progress [--text T] [--percentage N] [--pulsate] [--auto-close] [--no-cancel]` — core reads stdin lines on a background thread (numeric percent clamped 0–100, `# text` label update, EOF finishes) and pushes `Event`s to the frontend. Cancel exits `1` immediately.
-- `--file-selection [--directory] [--save] [--multiple] [--separator S] [--filename PATH] [--confirm-overwrite]` — native `GtkFileChooserDialog` in GTK mode; built-in web file browser backed by `list_dir`, `stat`, `home_dir`, and `mkdir` in web mode. Default separator is `|`.
+- `--file-selection [--directory] [--save] [--multiple] [--separator S] [--filename PATH] [--confirm-overwrite]` — native `GtkFileChooserDialog` in GTK mode; built-in web file browser backed by aerogel's [`builtinFs`](../aerogel/docs/builtin_fs.md) functions in web mode. Default separator is `|`.
 - `--forms [--text T] --add-entry LABEL --add-password LABEL --add-combo LABEL --combo-values 'a|b|c' [--separator S]` — repeatable fields rendered in order; `--combo-values` pairs sequentially with `--add-combo`. Outputs values in field order joined with `--separator` (default `|`). Any `--add-password` field marks the output sensitive so it is zeroed after writing.
 
 Unknown options, conflicting mode flags, and mode-mismatched options print an error naming the option to stderr and exit `255`.
@@ -53,7 +53,6 @@ argv -> spec.parseArgs() -> core.run(spec, frontend)
 - [src/frontend.zig](src/frontend.zig) — pure-Zig session vtable (`Event`, `RawResult`, `Session`, `RuntimeContext`, `Frontend`), free of GTK, aerogel, and POSIX types.
 - [src/core.zig](src/core.zig) — owns timeout deadline, stdin progress pump (`poll` on POSIX, injectable `ProgressSource` for tests), cancel semantics, output formatting, exit codes, and sensitive buffer zeroing.
 - [src/gtk.zig](src/gtk.zig) / [src/gtk_frontend.zig](src/gtk_frontend.zig) — runtime-loaded GTK3 session implementation (events marshalled onto GLib's main loop via `g_idle_add`).
-- [src/fs_ops.zig](src/fs_ops.zig) / [src/fs_rpc.zig](src/fs_rpc.zig) — cross-platform real-filesystem helpers (`list_dir`, `stat`, `home_dir`, `mkdir`) and JSON RPC wrappers for the web file browser.
 - [src/web_frontend.zig](src/web_frontend.zig) / [src/ui/dialog.html](src/ui/dialog.html) — aerogel-backed Chromium session implementation and single static HTML/CSS/JS bundle (`prefers-color-scheme` aware, zero node/npm).
 - [src/main.zig](src/main.zig) — CLI entrypoint and frontend selection (`--frontend` / `MD_DIALOG_FRONTEND`).
 

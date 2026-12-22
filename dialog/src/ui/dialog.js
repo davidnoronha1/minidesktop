@@ -1,5 +1,6 @@
 // md-dialog's page: one Preact component per dialog mode. The host serves the spec and takes the
-// result over /_md/* (see web_frontend.zig); progress updates arrive over the aerogel bridge.
+// result over /_md/* (see web_frontend.zig); progress updates arrive over the aerogel bridge, and
+// the file chooser browses with aerogel's built-in fs_* functions.
 
 import { Button, TitleBar, html, render, useEffect, useLayoutEffect, useRef, useState } from "./ui/index.js";
 
@@ -31,6 +32,12 @@ async function rpc(path, body) {
     throw new Error(msg || `HTTP ${res.status}`);
   }
   return (res.headers.get("content-type") || "").includes("application/json") ? res.json() : null;
+}
+
+/** Call one of aerogel's built-in filesystem functions (aerogel/docs/builtin_fs.md). */
+async function fsCall(name, request = {}) {
+  const reply = await window.aerogel.callFn(name, new TextEncoder().encode(JSON.stringify(request)));
+  return JSON.parse(new TextDecoder().decode(reply));
 }
 
 async function finish(path, body) {
@@ -157,6 +164,20 @@ function splitPath(p) {
   return { dir: idx === 0 ? "/" : p.slice(0, idx), base: p.slice(idx + 1) };
 }
 
+/** Drop ".", ".." and repeated slashes; the fs_* functions refuse "..". */
+function normalizePath(p) {
+  const parts = [];
+  for (const part of p.split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return `/${parts.join("/")}`;
+}
+
+/** Folders first, then by name, ignoring case. */
+const byKindThenName = (a, b) =>
+  (b.kind === "directory") - (a.kind === "directory") || a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+
 function FileSelection({ spec }) {
   const [dir, setDir] = useState({ path: "", parent: null, entries: [] });
   const [pathText, setPathText] = useState("");
@@ -167,14 +188,17 @@ function FileSelection({ spec }) {
   const [prompt, setPrompt] = useState(null); // { overwrite: target } or { mkdir: true }
   const [error, setError] = useState("");
   const anchor = useRef(-1);
+  const home = useRef("/");
 
   async function navigate(target, hidden = showHidden) {
     setError("");
     setPrompt(null);
     try {
-      const data = await rpc("/_md/fs/list_dir", { path: target, show_hidden: hidden });
-      setDir({ path: data.path, parent: data.parent || null, entries: data.entries || [] });
-      setPathText(data.path);
+      const path = normalizePath(target.startsWith("/") ? target : joinPath(dir.path || home.current, target));
+      const { entries } = await fsCall("fs_list", { path });
+      const shown = entries.filter((e) => hidden || !e.name.startsWith(".")).sort(byKindThenName);
+      setDir({ path, parent: path === "/" ? null : splitPath(path).dir, entries: shown });
+      setPathText(path);
       setSelected(new Set());
       anchor.current = -1;
     } catch (e) {
@@ -182,17 +206,20 @@ function FileSelection({ spec }) {
     }
   }
 
-  async function goHome() {
-    navigate((await rpc("/_md/fs/home_dir", {})).path);
-  }
+  const goHome = () => navigate(home.current);
 
   // The starting folder, and the file name to save as.
   useEffect(() => {
     (async () => {
       let start = "";
+      try {
+        home.current = (await fsCall("fs_roots")).home || "/";
+      } catch (e) {
+        setError(e.message);
+      }
       if (spec.filename) {
         try {
-          const st = await rpc("/_md/fs/stat", { path: spec.filename });
+          const st = await fsCall("fs_stat", { path: spec.filename });
           if (st.exists && st.kind === "directory") {
             start = spec.filename;
           } else {
@@ -216,10 +243,10 @@ function FileSelection({ spec }) {
     if (spec.save) {
       const name = typed.trim();
       if (!name) return;
-      const target = name.startsWith("/") || /^[A-Za-z]:[\\/]/.test(name) ? name : joinPath(dir.path, name);
+      const target = normalizePath(name.startsWith("/") ? name : joinPath(dir.path, name));
       if (spec.confirm_overwrite && prompt?.overwrite !== target) {
         try {
-          if ((await rpc("/_md/fs/stat", { path: target })).exists) {
+          if ((await fsCall("fs_stat", { path: target })).exists) {
             setPrompt({ overwrite: target, name });
             return;
           }
@@ -267,7 +294,7 @@ function FileSelection({ spec }) {
     const name = input.value.trim();
     if (!name) return;
     try {
-      await rpc("/_md/fs/mkdir", { path: joinPath(dir.path, name) });
+      await fsCall("fs_mkdir", { path: joinPath(dir.path, name) });
       await navigate(dir.path);
     } catch (e) {
       setError(e.message);

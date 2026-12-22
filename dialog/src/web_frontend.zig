@@ -4,7 +4,6 @@ const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
 const spec = @import("spec.zig");
 const frontend = @import("frontend.zig");
-const fs_rpc = @import("fs_rpc.zig");
 
 const dialog_html_template = @embedFile("ui/dialog.html");
 
@@ -36,9 +35,10 @@ pub fn asFrontend() frontend.Frontend {
 const WebSession = struct {
     allocator: Allocator,
     io: std.Io,
-    environ_map: *const std.process.Environ.Map,
     spec_ref: *const spec.DialogSpec,
     app: *aerogel.App,
+    /// Runs the page's fs_* calls; only the file chooser makes any.
+    worker: ?std.Io.Future(void) = null,
     rpc_token: [32]u8,
     cached_html: ?[]u8 = null,
 
@@ -183,7 +183,11 @@ const WebSession = struct {
         try s.objectField("multiple");
         try s.write(sp.multiple);
         try s.objectField("filename");
-        if (sp.filename) |t| try s.write(t) else try s.write(null);
+        if (sp.filename) |t| {
+            // The page's fs_* calls take absolute paths only.
+            const cwd = try std.process.currentPathAlloc(self.io, allocator);
+            try s.write(try std.fs.path.resolve(allocator, &.{ cwd, t }));
+        } else try s.write(null);
         try s.objectField("confirm_overwrite");
         try s.write(sp.confirm_overwrite);
         try s.objectField("trace_startup");
@@ -311,26 +315,6 @@ const WebSession = struct {
             try res.send(200, "application/json", "{\"ok\":true}");
             return;
         }
-        if (std.mem.eql(u8, req.path, "/_md/fs/list_dir") and std.mem.eql(u8, req.method, "POST")) {
-            const body = try fs_rpc.listDirJson(req.arena, self.io, req.body);
-            try res.send(200, "application/json", body);
-            return;
-        }
-        if (std.mem.eql(u8, req.path, "/_md/fs/stat") and std.mem.eql(u8, req.method, "POST")) {
-            const body = try fs_rpc.statJson(req.arena, self.io, req.body);
-            try res.send(200, "application/json", body);
-            return;
-        }
-        if (std.mem.eql(u8, req.path, "/_md/fs/home_dir") and std.mem.eql(u8, req.method, "POST")) {
-            const body = try fs_rpc.homeDirJson(req.arena, self.environ_map);
-            try res.send(200, "application/json", body);
-            return;
-        }
-        if (std.mem.eql(u8, req.path, "/_md/fs/mkdir") and std.mem.eql(u8, req.method, "POST")) {
-            const body = try fs_rpc.mkdirJson(req.arena, self.io, req.body);
-            try res.send(200, "application/json", body);
-            return;
-        }
         if (std.mem.eql(u8, req.path, "/_md/trace") and std.mem.eql(u8, req.method, "POST")) {
             if (self.trace_startup and !self.visible_logged) {
                 self.visible_logged = true;
@@ -370,7 +354,7 @@ const WebSession = struct {
             return;
         }
 
-        _ = std.c.kill(pid, @enumFromInt(15)); // SIGTERM
+        _ = std.c.kill(pid, @fromBackingInt(@intCast(15))); // SIGTERM
         var tries: usize = 0;
         while (tries < 15) : (tries += 1) {
             std.Io.sleep(self.io, .{ .nanoseconds = 20 * std.time.ns_per_ms }, .awake) catch break;
@@ -380,7 +364,7 @@ const WebSession = struct {
                 return;
             }
         }
-        _ = std.c.kill(pid, @enumFromInt(9)); // SIGKILL
+        _ = std.c.kill(pid, @fromBackingInt(@intCast(9))); // SIGKILL
         _ = std.c.waitpid(pid, &status, 0);
         self.app.browser_pid = 0;
     }
@@ -451,6 +435,10 @@ fn closeFn(ctx: *anyopaque) void {
     const self: *WebSession = @ptrCast(@alignCast(ctx));
     self.closed = true;
     self.terminateBrowser();
+    if (self.worker) |*w| {
+        if (self.app.bridge) |br| br.stopWorker();
+        w.await(self.io);
+    }
     self.app.deinit();
     if (self.cached_html) |h| self.allocator.free(h);
     self.allocator.destroy(self);
@@ -474,6 +462,11 @@ fn generateHexToken(io: std.Io) [32]u8 {
     return out;
 }
 
+/// The file chooser browses the whole filesystem through aerogel's built-in fs
+/// functions. Only the ones it needs are allowed: it never reads or writes a file.
+const fs_functions = [_][]const u8{ "fs_roots", "fs_stat", "fs_list", "fs_mkdir" };
+const fs_roots = [_]aerogel.builtin_fs.Root{.{ .path = "/", .access = .read_write }};
+
 /// Transport hook: currently launches an in-process `aerogel.App` (cold Chromium).
 /// When minidesktop's shared warm aerogel daemon (`daemon-mode`) is ready, swap
 /// this function to send a launch request to the daemon socket instead.
@@ -481,6 +474,7 @@ fn launchAerogelTransport(
     allocator: Allocator,
     rt: frontend.RuntimeContext,
     port: u16,
+    file_chooser: bool,
 ) !*aerogel.App {
     var arena_dummy = std.heap.ArenaAllocator.init(allocator);
     defer arena_dummy.deinit();
@@ -501,10 +495,12 @@ fn launchAerogelTransport(
             .fileServer = true,
             .port = port,
             .appDirectory = ".",
+            .builtinFs = if (file_chooser) .{ .roots = &fs_roots } else null,
             .launchBrowser = true,
             .browser = "chrome",
             .permissions = .{
                 .strictOrigin = true,
+                .functions = if (file_chooser) &fs_functions else &.{},
                 .csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*;",
                 .sandbox = .{
                     .enabled = false, // file-selection browses real user paths
@@ -527,7 +523,7 @@ fn open(
     const trace = WebSession.shouldTraceStartup(rt.environ_map);
 
     const port = aerogel.utils.freePort(rt.io);
-    const app = launchAerogelTransport(allocator, rt, port) catch return error.InitFailed;
+    const app = launchAerogelTransport(allocator, rt, port, dialog_spec.mode == .file_selection) catch return error.InitFailed;
     errdefer app.deinit();
 
     const session = allocator.create(WebSession) catch return error.OutOfMemory;
@@ -535,7 +531,6 @@ fn open(
     session.* = .{
         .allocator = allocator,
         .io = rt.io,
-        .environ_map = rt.environ_map,
         .spec_ref = dialog_spec,
         .app = app,
         .rpc_token = generateHexToken(rt.io),
@@ -556,6 +551,9 @@ fn open(
     app.start() catch {
         return error.InitFailed;
     };
+    if (dialog_spec.mode == .file_selection) {
+        session.worker = rt.io.concurrent(aerogel.App.wait, .{app}) catch return error.InitFailed;
+    }
 
     if (trace) session.traceMs("browser_spawned");
     return .{ .ctx = session, .vtable = &vtable };

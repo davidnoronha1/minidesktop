@@ -50,23 +50,23 @@ pub fn main(init: std.process.Init) u8 {
     const arena = init.arena.allocator();
     const all_args = init.minimal.args.toSlice(arena) catch {
         std.debug.print("md-dialog: failed to read command-line arguments\n", .{});
-        return @intFromEnum(spec.ExitCode.err);
+        return @backingInt(spec.ExitCode.err);
     };
     const args = if (all_args.len > 0) all_args[1..] else all_args;
 
     const parsed = spec.parseArgs(arena, args) catch {
         std.debug.print("md-dialog: out of memory while parsing arguments\n", .{});
-        return @intFromEnum(spec.ExitCode.err);
+        return @backingInt(spec.ExitCode.err);
     };
 
     const dialog_spec = switch (parsed) {
         .help => {
             std.Io.File.stdout().writeStreamingAll(init.io, spec.usage_text) catch {};
-            return @intFromEnum(spec.ExitCode.ok);
+            return @backingInt(spec.ExitCode.ok);
         },
         .err => |msg| {
             std.debug.print("md-dialog: {s}\n", .{msg});
-            return @intFromEnum(spec.ExitCode.err);
+            return @backingInt(spec.ExitCode.err);
         },
         .spec => |s| s,
     };
@@ -77,7 +77,7 @@ pub fn main(init: std.process.Init) u8 {
         const choice = resolveFrontendChoice(&dialog_spec, env_map);
         const name = @tagName(choice);
         std.debug.print("md-dialog: no frontend available for selection: {s}\n", .{name});
-        return @intFromEnum(spec.ExitCode.err);
+        return @backingInt(spec.ExitCode.err);
     };
 
     var result = core.run(init.gpa, &dialog_spec, fe, .{
@@ -91,5 +91,5 @@ pub fn main(init: std.process.Init) u8 {
     if (result.error_message) |msg| {
         std.debug.print("md-dialog: {s}\n", .{msg});
     }
-    return @intFromEnum(result.exit_code);
+    return @backingInt(result.exit_code);
 }
