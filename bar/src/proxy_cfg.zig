@@ -6,15 +6,26 @@ pub const bar_height: u32 = 34;
 /// Default app_id Chromium sets for `--app=http://localhost:<port>/md-bar.html`.
 pub const default_app_id = "chrome-localhost__md-bar.html-Default";
 
-/// Extra Chromium flags for the aerogel daemon's browser, which only runs aerogel apps: they drop
-/// what those don't use (GPU, extensions, the spare renderer, separate network and storage
-/// processes). They apply to every app in the daemon. Chromium keeps only the last
+/// Chromium flags for the aerogel daemon's browser, which only runs local aerogel apps. They apply
+/// to every app in the daemon, and were chosen by measuring memory:
+///   - no GPU, extensions, spare renderer or separate network and storage processes
+///   - no background networking, updates or sync (without this the idle bar grew by ~28 MB)
+///   - one renderer for everything, with site isolation off: apps share a process, so one that
+///     crashes, hangs or is compromised affects the others
+/// Site isolation is turned off with feature names only: --disable-site-isolation-trials would
+/// put an "unsupported flag" banner over the 34px bar. Chromium keeps only the last
 /// --enable-features/--disable-features, so these repeat aerogel's own entries.
-/// --process-per-site lets pages of one site share a renderer (and so a crash or a hang).
-pub const default_browser_args = "--disable-gpu --in-process-gpu --process-per-site" ++
+pub const default_browser_args = "--disable-gpu --in-process-gpu" ++
+    " --process-per-site --renderer-process-limit=1" ++
     " --disable-extensions --disable-component-extensions-with-background-pages" ++
+    " --disable-background-networking --disable-component-update --disable-sync" ++
+    " --disable-breakpad --disable-domain-reliability --no-pings" ++
     " --enable-features=WindowControlsOverlay,NetworkServiceInProcess2" ++
-    " --disable-features=OutdatedBuildDetector,NetworkServiceOutOfProcess,StorageServiceOutOfProcess,SpareRendererForSitePerProcess";
+    " --disable-features=OutdatedBuildDetector,NetworkServiceOutOfProcess,StorageServiceOutOfProcess" ++
+    ",SpareRendererForSitePerProcess,IsolateOrigins,site-per-process,SitePerProcess" ++
+    ",IsolateSandboxedIframes,OriginKeyedProcessesByDefault" ++
+    ",Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,BackForwardCache" ++
+    ",AutofillServerCommunication,SegmentationPlatform,HistoryEmbeddings,Compose,LensOverlay";
 
 /// Build the md-layer-proxy widget config text for the top bar.
 pub fn formatWidgetConfig(allocator: std.mem.Allocator, app_id: []const u8) ![]u8 {
