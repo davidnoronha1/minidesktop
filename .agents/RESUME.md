@@ -78,3 +78,6 @@ The opencode sessions above are still there as a fallback.
   same session (daemon-files-fix.md, logs/daemon-files-fix-oc.log). Then:
   verify, commit Task 1, continue the session with daemon-transfer.md (A, then B),
   and commit A and B separately.
+- Task 1 + the explicit-grant fix committed in aerogel as 0318773 and pushed. Step A is
+  running in the same session (logs/platform-stepA-oc.log). After verifying and committing
+  A, send step B (daemon-transfer.md, the Task 2 section). Then update the submodule pointer.
