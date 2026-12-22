@@ -1,4 +1,4 @@
-// Auto-derived from vendor/7zip-26.06/CPP/7zip/Bundles/Format7zF/Arc_gcc.mak
+// Auto-derived from vendor/7zip/CPP/7zip/Bundles/Format7zF/Arc_gcc.mak
 // and makefile.gcc via CPP/7zip/7zip_gcc.mak.
 
 pub const c_sources: []const []const u8 = &.{

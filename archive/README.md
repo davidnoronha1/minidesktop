@@ -88,12 +88,12 @@ xdg-mime default md-archive.desktop \
 ## License Notes
 
 - `md-archive` glue code is part of `minidesktop`.
-- Vendored **7-Zip 26.06** (`vendor/7zip-26.06/`):
-  - Core code: **GNU LGPL v2.1 or later** (`vendor/7zip-26.06/DOC/License.txt`).
-  - `CPP/7zip/Compress/Rar*`: **GNU LGPL + unRAR license restriction** (`vendor/7zip-26.06/DOC/unRarLicense.txt`) — must not be used to develop a RAR/WinRAR-compatible compressor.
+- Vendored **7-Zip 26.06** (`vendor/7zip/`):
+  - Core code: **GNU LGPL v2.1 or later** (`vendor/7zip/DOC/License.txt`).
+  - `CPP/7zip/Compress/Rar*`: **GNU LGPL + unRAR license restriction** (`vendor/7zip/DOC/unRarLicense.txt`) — must not be used to develop a RAR/WinRAR-compatible compressor.
   - `C/ZstdDec.c`, `CPP/7zip/Compress/LzfseDecoder.cpp`: **BSD 3-clause**.
   - `C/Xxh64.c`: **BSD 2-clause**.
-- **Static linking & LGPL relinking**: `build.zig` also builds and installs `zig-out/lib/lib7z.a`. To rebuild or relink without RAR code or with a modified 7-Zip source tree, replace `vendor/7zip-26.06/`, adjust `sevenzip_sources.zig` if source files changed, and run:
+- **Static linking & LGPL relinking**: `build.zig` also builds and installs `zig-out/lib/lib7z.a`. To rebuild or relink without RAR code or with a modified 7-Zip source tree, replace `vendor/7zip/`, adjust `sevenzip_sources.zig` if source files changed, and run:
   ```sh
   zig build -Doptimize=ReleaseFast          # default (with RAR)
   zig build -Doptimize=ReleaseFast -Drar=false  # pure LGPL/BSD (no unRAR code)

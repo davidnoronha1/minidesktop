@@ -1,7 +1,7 @@
 const std = @import("std");
 const sz = @import("sevenzip_sources.zig");
 
-const sevenzip_root = "vendor/7zip-26.06";
+const sevenzip_root = "vendor/7zip";
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});

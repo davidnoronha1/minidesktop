@@ -2,4 +2,3 @@ zig-out/
 .zig-cache/
 .agents/logs/
 __pycache__/
-archive/vendor/*.tar.xz

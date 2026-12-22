@@ -1,3 +1,6 @@
 [submodule "aerogel"]
 	path = aerogel
 	url = git@github.com:davidnoronha1/aerogel.git
+[submodule "7zip"]
+	path = archive/vendor/7zip
+	url = https://github.com/ip7z/7zip.git
