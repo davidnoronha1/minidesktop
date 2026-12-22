@@ -8,7 +8,7 @@ protocols untouched.
 See `../WL_PROXY_DESIGN.md` for the full design. This directory implements
 steps 1 and 2 (pass-through with `SCM_RIGHTS` forwarding, and widget
 conversion with config file, popups, decorations, synthetic configures, and
-`delete_id` tracking). Of the control socket, only resizing exists (`control=` below).
+`delete_id` tracking). Of the control socket, only resizing exists (`control` below).
 
 ## Build and test
 
@@ -41,27 +41,40 @@ md-layer-proxy [--config FILE] [--log] -- COMMAND ARGS...
 
 ## Config format
 
-One widget per line (`#` comments and blank lines ignored). `APP_ID` may end in
-`*` for a prefix match:
+A JSON file, typed by [`src/schema.zig`](src/schema.zig). An unknown field or value is an error,
+reported with its line and column; no comments or trailing commas.
 
-```text
-chrome-iloihpalnoaamidgnejmjbndibbcddll-Default layer=top anchor=top,right size=360x260 margin=12,12,0,0 exclusive=0 keyboard=on-demand
+```json
+{
+  "widgets": [
+    {
+      "app_id": "chrome-iloihpalnoaamidgnejmjbndibbcddll-Default",
+      "layer": "top",
+      "anchor": ["top", "right"],
+      "size": { "width": 360, "height": 260 },
+      "margin": { "top": 12, "right": 12 },
+      "keyboard": "on_demand"
+    }
+  ]
+}
 ```
 
-Supported keys:
+Fields of a widget (only `app_id` is required):
 
-- `layer=background|bottom|top|overlay` (default `top`)
-- `anchor=top,bottom,left,right` (comma-separated, default `top,right`)
-- `size=WxH` (`0` stretches between opposite anchored edges; `0` on an unstretched axis is a config error, default `400x300`)
-- `margin=T,R,B,L` (default `0,0,0,0`)
-- `exclusive=N` (default `0`)
-- `keyboard=none|on-demand|exclusive` (default `none`)
-- `output=NAME` (optional `wl_output` name)
-- `control=PATH` (optional): a datagram socket the proxy creates. `HEIGHT KEYBOARD [X Y WIDTH HEIGHT]`
+- `app_id`: exact, or a prefix ending in `*`. The first matching widget wins.
+- `layer`: `background`, `bottom`, `top` (default) or `overlay`
+- `anchor`: any of `top`, `bottom`, `left`, `right` (default `["top", "right"]`)
+- `size`: `width` (default `400`) and `height` (default `300`). `0` stretches between opposite
+  anchored edges; `0` on an unstretched axis is an error.
+- `margin`: `top`, `right`, `bottom`, `left` (default `0`)
+- `exclusive`: exclusive zone in pixels (default `0`)
+- `keyboard`: `none` (default), `on_demand` or `exclusive`
+- `output`: `wl_output` name
+- `control`: path of a datagram socket the proxy creates. `HEIGHT KEYBOARD [X Y WIDTH HEIGHT]`
   sets the surface height (never below `size`), whether it takes the keyboard on demand, and a
   rectangle that takes input besides the top `size` rows. The rest lets clicks through.
-- `key=RRGGBB:RRGGBBAA` (optional, up to 4): rewrite pixels of exactly the first colour as the
-  second, in the client's shm buffers, for see-through widgets. Frames stay blank until one
+- `keys`: up to 4 `{ "from": "RRGGBB", "to": "RRGGBBAA" }`. Pixels of exactly `from` are rewritten
+  as `to` in the client's shm buffers, for see-through widgets. Frames stay blank until one
   contains a key.
 
 ## Behavior notes

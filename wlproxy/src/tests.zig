@@ -144,10 +144,19 @@ fn setupGlobals(t: *translator_mod.Translator, alloc: std.mem.Allocator, with_la
 test "config parse and wildcard matching" {
     const alloc = std.testing.allocator;
     const text =
-        \\# comment line
-        \\
-        \\chrome-exact-Default layer=overlay anchor=top,right size=400x300 margin=8,12,0,0 exclusive=30 keyboard=on-demand output=eDP-1
-        \\chrome-pref* layer=bottom anchor=left,right,bottom size=0x48
+        \\{"widgets": [
+        \\  {
+        \\    "app_id": "chrome-exact-Default",
+        \\    "layer": "overlay",
+        \\    "anchor": ["top", "right"],
+        \\    "size": {"width": 400, "height": 300},
+        \\    "margin": {"top": 8, "right": 12},
+        \\    "exclusive": 30,
+        \\    "keyboard": "on_demand",
+        \\    "output": "eDP-1"
+        \\  },
+        \\  {"app_id": "chrome-pref*", "layer": "bottom", "anchor": ["left", "right", "bottom"], "size": {"width": 0, "height": 48}}
+        \\]}
     ;
     var cfg = try config_mod.Config.parse(alloc, text);
     defer cfg.deinit();
@@ -176,7 +185,7 @@ test "config parse and wildcard matching" {
 
 test "normal window passes through byte-identical" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "chrome-widget-Default layer=top size=300x200\n");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-widget-Default\",\"size\":{\"width\":300,\"height\":200}}]}");
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -205,7 +214,7 @@ test "normal window passes through byte-identical" {
 
 test "widget stays normal window without layer-shell global" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "chrome-widget-Default layer=top size=300x200\n");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-widget-Default\",\"size\":{\"width\":300,\"height\":200}}]}");
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -232,7 +241,7 @@ test "widget conversion message-by-message, decoration, synthetic configure, clo
     const alloc = std.testing.allocator;
     var cfg = try config_mod.Config.parse(
         alloc,
-        "chrome-fbbkopgjaekcadfebacnkpddbfoglabg-Default layer=top anchor=top,right size=320x240 margin=10,12,0,0 exclusive=0 keyboard=on-demand\n",
+        "{\"widgets\":[{\"app_id\":\"chrome-fbbkopgjaekcadfebacnkpddbfoglabg-Default\",\"anchor\":[\"top\",\"right\"],\"size\":{\"width\":320,\"height\":240},\"margin\":{\"top\":10,\"right\":12},\"keyboard\":\"on_demand\"}]}",
     );
     defer cfg.deinit();
 
@@ -424,7 +433,7 @@ test "widget conversion message-by-message, decoration, synthetic configure, clo
 
 test "popup with widget parent rewrites parent to null and calls layer_surface.get_popup" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "chrome-w* layer=top size=300x200\n");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":300,\"height\":200}}]}");
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -479,7 +488,7 @@ test "popup with widget parent rewrites parent to null and calls layer_surface.g
 
 test "hold released by sync and by timeout" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "chrome-w* layer=top size=300x200\n");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":300,\"height\":200}}]}");
     defer cfg.deinit();
 
     // Release by sync
@@ -539,7 +548,7 @@ test "hold released by sync and by timeout" {
 
 test "ID reuse after delete_id" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "chrome-w* layer=top size=300x200\n");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":300,\"height\":200}}]}");
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -584,7 +593,7 @@ test "ID reuse after delete_id" {
 
 test "split at every byte offset produces identical output" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "chrome-fbbkopgjaekcadfebacnkpddbfoglabg-Default layer=top size=400x300\n");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-fbbkopgjaekcadfebacnkpddbfoglabg-Default\",\"size\":{\"width\":400,\"height\":300}}]}");
     defer cfg.deinit();
 
     var stream: std.ArrayList(u8) = .empty;
@@ -650,7 +659,7 @@ fn opcodesFor(msgs: []const Msg, object: u32, out: []u16) []u16 {
 
 test "a control datagram resizes a widget, sets its input region and keyboard" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "bar layer=top anchor=top,left,right size=0x34 exclusive=34 control=/run/bar.sock key=010302:00000000 key=1d1e2f:ff000080\n");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"bar\",\"anchor\":[\"top\",\"left\",\"right\"],\"size\":{\"width\":0,\"height\":34},\"exclusive\":34,\"control\":\"/run/bar.sock\",\"keys\":[{\"from\":\"010302\",\"to\":\"00000000\"},{\"from\":\"1d1e2f\",\"to\":\"ff000080\"}]}]}");
     defer cfg.deinit();
     try std.testing.expectEqualSlices(config_mod.Key, &.{ .{ .from = 0xff010302, .to = 0 }, .{ .from = 0xff1d1e2f, .to = 0x80800000 } }, cfg.rules[0].keys());
 
@@ -738,39 +747,57 @@ test "config rejects zero size on unstretched axes" {
 
     try std.testing.expectError(
         error.UnstretchedZeroWidth,
-        config_mod.Config.parseWithError(alloc, "chrome-w anchor=top,right size=0x260\n", &eb),
+        config_mod.Config.parseWithError(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w\",\"size\":{\"width\":0,\"height\":260}}]}", &eb),
     );
     try std.testing.expect(std.mem.indexOf(u8, eb.slice(), "width") != null);
 
     eb = .{};
     try std.testing.expectError(
         error.UnstretchedZeroHeight,
-        config_mod.Config.parseWithError(alloc, "chrome-w anchor=top,right size=360x0\n", &eb),
+        config_mod.Config.parseWithError(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w\",\"size\":{\"width\":360,\"height\":0}}]}", &eb),
     );
     try std.testing.expect(std.mem.indexOf(u8, eb.slice(), "height") != null);
 
     eb = .{};
     try std.testing.expectError(
         error.UnstretchedZeroWidth,
-        config_mod.Config.parseWithError(alloc, "chrome-w anchor=left size=0x0\n", &eb),
+        config_mod.Config.parseWithError(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w\",\"anchor\":[\"left\"],\"size\":{\"width\":0,\"height\":0}}]}", &eb),
     );
 
     // Valid stretched configurations must pass.
-    var c1 = try config_mod.Config.parse(alloc, "chrome-a anchor=left,right,bottom size=0x48\n");
+    var c1 = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-a\",\"anchor\":[\"left\",\"right\",\"bottom\"],\"size\":{\"width\":0,\"height\":48}}]}");
     defer c1.deinit();
-    var c2 = try config_mod.Config.parse(alloc, "chrome-b anchor=top,bottom,right size=320x0\n");
+    var c2 = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-b\",\"anchor\":[\"top\",\"bottom\",\"right\"],\"size\":{\"width\":320,\"height\":0}}]}");
     defer c2.deinit();
-    var c3 = try config_mod.Config.parse(alloc, "chrome-c anchor=top,bottom,left,right size=0x0\n");
+    var c3 = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-c\",\"anchor\":[\"top\",\"bottom\",\"left\",\"right\"],\"size\":{\"width\":0,\"height\":0}}]}");
     defer c3.deinit();
+}
+
+test "config errors name the problem" {
+    const alloc = std.testing.allocator;
+    const cases = [_]struct { text: []const u8, err: anyerror, says: []const u8 }{
+        .{ .text = "{\"widgets\":[{\"app_id\":\"a\",\"sizes\":1}]}", .err = error.UnknownField, .says = "\"sizes\"" },
+        .{ .text = "{\"widget\":[]}", .err = error.UnknownField, .says = "\"widget\"" },
+        .{ .text = "{\"widgets\":[{\"app_id\":\"a\",\n\"layer\":\"middle\"}]}", .err = error.InvalidEnumTag, .says = "InvalidEnumTag at \"middle\"" },
+        .{ .text = "{\"widgets\":[{\"layer\":\"top\"}]}", .err = error.MissingField, .says = "app_id" },
+        .{ .text = "{\"widgets\":[{\"app_id\":\"a\",\"anchor\":[]}]}", .err = error.InvalidConfig, .says = "widgets[0]: anchor" },
+        .{ .text = "{\"widgets\":[{\"app_id\":\"a\",\"keys\":[{\"from\":\"12345\",\"to\":\"00000000\"}]}]}", .err = error.InvalidConfig, .says = "key colour" },
+        .{ .text = "a layer=top\n", .err = error.SyntaxError, .says = "line 1" },
+    };
+    for (cases) |case| {
+        var eb: config_mod.Config.ErrBuf = .{};
+        try std.testing.expectError(case.err, config_mod.Config.parseWithError(alloc, case.text, &eb));
+        try std.testing.expect(std.mem.indexOf(u8, eb.slice(), case.says) != null);
+    }
 }
 
 test "no set_window_geometry sequence can ever cause a set_size" {
     const alloc = std.testing.allocator;
     const cases = [_][]const u8{
-        "chrome-w* layer=top anchor=top,right size=360x260\n",
-        "chrome-w* layer=top anchor=left,right,top size=0x260\n",
-        "chrome-w* layer=top anchor=top,bottom,right size=360x0\n",
-        "chrome-w* layer=top anchor=top,bottom,left,right size=0x0\n",
+        "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":360,\"height\":260}}]}",
+        "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"anchor\":[\"left\",\"right\",\"top\"],\"size\":{\"width\":0,\"height\":260}}]}",
+        "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"anchor\":[\"top\",\"bottom\",\"right\"],\"size\":{\"width\":360,\"height\":0}}]}",
+        "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"anchor\":[\"top\",\"bottom\",\"left\",\"right\"],\"size\":{\"width\":0,\"height\":0}}]}",
     };
 
     for (cases) |cfg_text| {
@@ -836,7 +863,7 @@ test "no set_window_geometry sequence can ever cause a set_size" {
 
 test "fullscreen requests are answered with a tiled configure and the ack is swallowed" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "chrome-w* layer=top anchor=top,right size=360x260\n");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":360,\"height\":260}}]}");
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -1046,7 +1073,7 @@ test "recorded Chromium fixture replay split at every byte offset" {
 
     var cfg = try config_mod.Config.parse(
         alloc,
-        "chrome-* layer=top anchor=top,right size=360x260 margin=12,12,0,0 exclusive=0 keyboard=on-demand\n",
+        "{\"widgets\":[{\"app_id\":\"chrome-*\",\"size\":{\"width\":360,\"height\":260},\"margin\":{\"top\":12,\"right\":12},\"keyboard\":\"on_demand\"}]}",
     );
     defer cfg.deinit();
 

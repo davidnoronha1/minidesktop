@@ -1,22 +1,9 @@
-//! Simple line-based widget configuration parser.
-//!
-//! Format (one widget per line):
-//!   APP_ID key=value ...
-//!
-//! APP_ID may end in '*' for a prefix match. Blank lines and '#' comments are
-//! ignored. Keys:
-//!   layer=background|bottom|top|overlay
-//!   anchor=top,bottom,left,right
-//!   size=WxH
-//!   margin=T,R,B,L
-//!   exclusive=N
-//!   keyboard=none|on-demand|exclusive
-//!   output=NAME
-//!   control=PATH         datagrams sent to this socket set height, keyboard and input area
-//!   key=RRGGBB:RRGGBBAA  show pixels of the first (opaque) colour as the second; repeatable
+//! Widget configuration: reads the JSON file described by schema.zig and turns it into the
+//! rules the translator applies.
 
 const std = @import("std");
 const wire = @import("wire.zig");
+const schema = @import("schema.zig");
 
 pub const Layer = enum(u32) {
     background = wire.zwlr_layer_shell_v1.layer_background,
@@ -31,40 +18,41 @@ pub const Keyboard = enum(u32) {
     on_demand = wire.zwlr_layer_surface_v1.kb_on_demand,
 };
 
-pub const max_keys = 4;
+pub const max_keys = schema.max_keys;
 
 /// One key colour, as little-endian ARGB8888 words; `to` has premultiplied alpha.
 pub const Key = struct { from: u32, to: u32 };
 
-fn parseKey(val: []const u8) !Key {
-    if (val.len != 15 or val[6] != ':') return error.InvalidKey;
-    const from = try std.fmt.parseInt(u24, val[0..6], 16);
-    const to = try std.fmt.parseInt(u32, val[7..], 16);
-    const a = to & 0xff;
+fn parseKey(key: schema.Key) !Key {
+    var from: [3]u8 = undefined;
+    var to: [4]u8 = undefined;
+    if (key.from.len != 2 * from.len or key.to.len != 2 * to.len) return error.InvalidKey;
+    _ = try std.fmt.hexToBytes(&from, key.from);
+    _ = try std.fmt.hexToBytes(&to, key.to);
+    const a: u32 = to[3];
     var out: u32 = a << 24;
-    for ([_]u5{ 0, 8, 16 }) |shift| {
-        const channel = (to >> (shift + 8)) & 0xff;
+    for (to[0..3], [_]u5{ 16, 8, 0 }) |channel, shift| {
         out |= ((channel * a + 127) / 255) << shift;
     }
-    return .{ .from = 0xff00_0000 | @as(u32, from), .to = out };
+    return .{ .from = 0xff00_0000 | @as(u32, std.mem.readInt(u24, &from, .big)), .to = out };
 }
 
 pub const Rule = struct {
     pattern: []const u8,
     is_prefix: bool,
-    layer: Layer = .top,
-    anchor: u32 = wire.zwlr_layer_surface_v1.anchor_top | wire.zwlr_layer_surface_v1.anchor_right,
-    width: u32 = 400,
-    height: u32 = 300,
-    margin_top: i32 = 0,
-    margin_right: i32 = 0,
-    margin_bottom: i32 = 0,
-    margin_left: i32 = 0,
-    exclusive: i32 = 0,
-    keyboard: Keyboard = .none,
-    output: ?[]const u8 = null,
+    layer: Layer,
+    anchor: u32,
+    width: u32,
+    height: u32,
+    margin_top: i32,
+    margin_right: i32,
+    margin_bottom: i32,
+    margin_left: i32,
+    exclusive: i32,
+    keyboard: Keyboard,
+    output: ?[]const u8,
     /// Path of the datagram socket that resizes this widget (see translator.Request).
-    control: ?[]const u8 = null,
+    control: ?[]const u8,
     key_buf: [max_keys]Key = undefined,
     key_count: usize = 0,
 
@@ -150,179 +138,110 @@ pub const Config = struct {
         errdefer arena.deinit();
         const aa = arena.allocator();
 
-        var list: std.ArrayList(Rule) = .empty;
-        var lines = std.mem.splitScalar(u8, text, '\n');
-        var line_no: usize = 0;
-        while (lines.next()) |raw_line| {
-            line_no += 1;
-            const line = std.mem.trim(u8, raw_line, " \t\r");
-            if (line.len == 0 or line[0] == '#') continue;
+        var scanner = std.json.Scanner.initCompleteInput(aa, text);
+        var diag: std.json.Diagnostics = .{};
+        scanner.enableDiagnostics(&diag);
+        const file = std.json.parseFromTokenSourceLeaky(schema.File, aa, &scanner, .{
+            .allocate = .alloc_always,
+        }) catch |err| {
+            if (err_out) |eb| describe(eb, err, text, &diag);
+            return err;
+        };
 
-            var toks = std.mem.tokenizeAny(u8, line, " \t\r");
-            const app_tok = toks.next() orelse continue;
+        const rules = try aa.alloc(Rule, file.widgets.len);
+        for (rules, file.widgets, 0..) |*rule, widget, i| {
+            rule.* = try compile(widget, i, err_out);
+        }
+        return .{ .rules = rules, .arena = arena };
+    }
 
-            var is_prefix = false;
-            var pat = app_tok;
-            if (std.mem.endsWith(u8, pat, "*")) {
-                is_prefix = true;
-                pat = pat[0 .. pat.len - 1];
+    /// Say where the JSON is wrong, quoting the last string read: the unknown field, the bad
+    /// value, or the name of the field holding it.
+    fn describe(eb: *ErrBuf, err: anyerror, text: []const u8, diag: *const std.json.Diagnostics) void {
+        const line = diag.getLine();
+        const column = diag.getColumn();
+        if (err == error.MissingField) {
+            eb.set("line {d}, column {d}: missing required field (a widget's app_id, or a key's from or to)", .{ line, column });
+            return;
+        }
+        const read = text[0..@min(text.len, diag.getByteOffset())];
+        if (std.mem.findScalarLast(u8, read, '"')) |end| {
+            if (std.mem.findScalarLast(u8, read[0..end], '"')) |start| {
+                eb.set("line {d}, column {d}: {s} at \"{s}\"", .{ line, column, @errorName(err), read[start + 1 .. end] });
+                return;
             }
-            var rule = Rule{
-                .pattern = try aa.dupe(u8, pat),
-                .is_prefix = is_prefix,
+        }
+        eb.set("line {d}, column {d}: {s}", .{ line, column, @errorName(err) });
+    }
+
+    /// Check what the types can't, and convert to protocol values.
+    fn compile(w: schema.Widget, index: usize, err_out: ?*ErrBuf) !Rule {
+        const fail = struct {
+            fn fail(eb: ?*ErrBuf, i: usize, comptime message: []const u8, err: anyerror) anyerror {
+                if (eb) |e| e.set("widgets[{d}]: " ++ message, .{i});
+                return err;
+            }
+        }.fail;
+
+        if (w.app_id.len == 0) return fail(err_out, index, "app_id cannot be empty", error.InvalidConfig);
+        if (w.anchor.len == 0) return fail(err_out, index, "anchor cannot be empty", error.InvalidConfig);
+        if (w.output) |o| {
+            if (o.len == 0) return fail(err_out, index, "output cannot be empty", error.InvalidConfig);
+        }
+        if (w.control) |c| {
+            if (c.len == 0) return fail(err_out, index, "control cannot be empty", error.InvalidConfig);
+        }
+        if (w.keys.len > max_keys) return fail(err_out, index, "too many keys", error.InvalidConfig);
+
+        const is_prefix = std.mem.endsWith(u8, w.app_id, "*");
+        const ls = wire.zwlr_layer_surface_v1;
+        var anchor: u32 = 0;
+        for (w.anchor) |edge| {
+            anchor |= switch (edge) {
+                .top => ls.anchor_top,
+                .bottom => ls.anchor_bottom,
+                .left => ls.anchor_left,
+                .right => ls.anchor_right,
             };
-
-            while (toks.next()) |kv| {
-                const eq = std.mem.indexOfScalar(u8, kv, '=') orelse {
-                    if (err_out) |eb| eb.set("line {d}: expected key=value, got '{s}'", .{ line_no, kv });
-                    return error.InvalidConfig;
-                };
-                const key = kv[0..eq];
-                const val = kv[eq + 1 ..];
-
-                if (std.mem.eql(u8, key, "layer")) {
-                    if (std.mem.eql(u8, val, "background")) {
-                        rule.layer = .background;
-                    } else if (std.mem.eql(u8, val, "bottom")) {
-                        rule.layer = .bottom;
-                    } else if (std.mem.eql(u8, val, "top")) {
-                        rule.layer = .top;
-                    } else if (std.mem.eql(u8, val, "overlay")) {
-                        rule.layer = .overlay;
-                    } else {
-                        if (err_out) |eb| eb.set("line {d}: invalid layer '{s}'", .{ line_no, val });
-                        return error.InvalidConfig;
-                    }
-                } else if (std.mem.eql(u8, key, "anchor")) {
-                    if (val.len == 0) {
-                        if (err_out) |eb| eb.set("line {d}: anchor cannot be empty", .{line_no});
-                        return error.InvalidConfig;
-                    }
-                    var mask: u32 = 0;
-                    var parts = std.mem.splitScalar(u8, val, ',');
-                    while (parts.next()) |p| {
-                        if (std.mem.eql(u8, p, "top")) {
-                            mask |= wire.zwlr_layer_surface_v1.anchor_top;
-                        } else if (std.mem.eql(u8, p, "bottom")) {
-                            mask |= wire.zwlr_layer_surface_v1.anchor_bottom;
-                        } else if (std.mem.eql(u8, p, "left")) {
-                            mask |= wire.zwlr_layer_surface_v1.anchor_left;
-                        } else if (std.mem.eql(u8, p, "right")) {
-                            mask |= wire.zwlr_layer_surface_v1.anchor_right;
-                        } else {
-                            if (err_out) |eb| eb.set("line {d}: invalid anchor '{s}'", .{ line_no, p });
-                            return error.InvalidConfig;
-                        }
-                    }
-                    rule.anchor = mask;
-                } else if (std.mem.eql(u8, key, "size")) {
-                    const sep = std.mem.indexOfAny(u8, val, "xX") orelse {
-                        if (err_out) |eb| eb.set("line {d}: invalid size '{s}' (expected WxH)", .{ line_no, val });
-                        return error.InvalidConfig;
-                    };
-                    rule.width = std.fmt.parseInt(u32, val[0..sep], 10) catch {
-                        if (err_out) |eb| eb.set("line {d}: invalid size width in '{s}'", .{ line_no, val });
-                        return error.InvalidConfig;
-                    };
-                    rule.height = std.fmt.parseInt(u32, val[sep + 1 ..], 10) catch {
-                        if (err_out) |eb| eb.set("line {d}: invalid size height in '{s}'", .{ line_no, val });
-                        return error.InvalidConfig;
-                    };
-                } else if (std.mem.eql(u8, key, "margin")) {
-                    var parts = std.mem.splitScalar(u8, val, ',');
-                    const t = parts.next() orelse {
-                        if (err_out) |eb| eb.set("line {d}: invalid margin '{s}'", .{ line_no, val });
-                        return error.InvalidConfig;
-                    };
-                    const r = parts.next() orelse {
-                        if (err_out) |eb| eb.set("line {d}: invalid margin '{s}'", .{ line_no, val });
-                        return error.InvalidConfig;
-                    };
-                    const b = parts.next() orelse {
-                        if (err_out) |eb| eb.set("line {d}: invalid margin '{s}'", .{ line_no, val });
-                        return error.InvalidConfig;
-                    };
-                    const l = parts.next() orelse {
-                        if (err_out) |eb| eb.set("line {d}: invalid margin '{s}'", .{ line_no, val });
-                        return error.InvalidConfig;
-                    };
-                    if (parts.next() != null) {
-                        if (err_out) |eb| eb.set("line {d}: invalid margin '{s}' (expected T,R,B,L)", .{ line_no, val });
-                        return error.InvalidConfig;
-                    }
-                    rule.margin_top = std.fmt.parseInt(i32, t, 10) catch {
-                        if (err_out) |eb| eb.set("line {d}: invalid margin top '{s}'", .{ line_no, t });
-                        return error.InvalidConfig;
-                    };
-                    rule.margin_right = std.fmt.parseInt(i32, r, 10) catch {
-                        if (err_out) |eb| eb.set("line {d}: invalid margin right '{s}'", .{ line_no, r });
-                        return error.InvalidConfig;
-                    };
-                    rule.margin_bottom = std.fmt.parseInt(i32, b, 10) catch {
-                        if (err_out) |eb| eb.set("line {d}: invalid margin bottom '{s}'", .{ line_no, b });
-                        return error.InvalidConfig;
-                    };
-                    rule.margin_left = std.fmt.parseInt(i32, l, 10) catch {
-                        if (err_out) |eb| eb.set("line {d}: invalid margin left '{s}'", .{ line_no, l });
-                        return error.InvalidConfig;
-                    };
-                } else if (std.mem.eql(u8, key, "exclusive")) {
-                    rule.exclusive = std.fmt.parseInt(i32, val, 10) catch {
-                        if (err_out) |eb| eb.set("line {d}: invalid exclusive '{s}'", .{ line_no, val });
-                        return error.InvalidConfig;
-                    };
-                } else if (std.mem.eql(u8, key, "keyboard")) {
-                    if (std.mem.eql(u8, val, "none")) {
-                        rule.keyboard = .none;
-                    } else if (std.mem.eql(u8, val, "on-demand")) {
-                        rule.keyboard = .on_demand;
-                    } else if (std.mem.eql(u8, val, "exclusive")) {
-                        rule.keyboard = .exclusive;
-                    } else {
-                        if (err_out) |eb| eb.set("line {d}: invalid keyboard '{s}'", .{ line_no, val });
-                        return error.InvalidConfig;
-                    }
-                } else if (std.mem.eql(u8, key, "output")) {
-                    if (val.len == 0) {
-                        if (err_out) |eb| eb.set("line {d}: output cannot be empty", .{line_no});
-                        return error.InvalidConfig;
-                    }
-                    rule.output = try aa.dupe(u8, val);
-                } else if (std.mem.eql(u8, key, "control")) {
-                    if (val.len == 0) {
-                        if (err_out) |eb| eb.set("line {d}: control cannot be empty", .{line_no});
-                        return error.InvalidConfig;
-                    }
-                    rule.control = try aa.dupe(u8, val);
-                } else if (std.mem.eql(u8, key, "key")) {
-                    const parsed = parseKey(val) catch null;
-                    if (parsed == null or rule.key_count == max_keys) {
-                        if (err_out) |eb| eb.set("line {d}: invalid or too many key '{s}'", .{ line_no, val });
-                        return error.InvalidConfig;
-                    }
-                    rule.key_buf[rule.key_count] = parsed.?;
-                    rule.key_count += 1;
-                } else {
-                    if (err_out) |eb| eb.set("line {d}: unknown key '{s}'", .{ line_no, key });
-                    return error.InvalidConfig;
-                }
-            }
-
-            if (rule.width == 0 and !rule.stretchedX()) {
-                if (err_out) |eb| eb.set("line {d}: size width cannot be 0 unless anchor includes both left and right", .{line_no});
-                return error.UnstretchedZeroWidth;
-            }
-            if (rule.height == 0 and !rule.stretchedY()) {
-                if (err_out) |eb| eb.set("line {d}: size height cannot be 0 unless anchor includes both top and bottom", .{line_no});
-                return error.UnstretchedZeroHeight;
-            }
-
-            try list.append(aa, rule);
         }
 
-        return .{
-            .rules = try list.toOwnedSlice(aa),
-            .arena = arena,
+        var rule: Rule = .{
+            .pattern = if (is_prefix) w.app_id[0 .. w.app_id.len - 1] else w.app_id,
+            .is_prefix = is_prefix,
+            .layer = switch (w.layer) {
+                .background => .background,
+                .bottom => .bottom,
+                .top => .top,
+                .overlay => .overlay,
+            },
+            .anchor = anchor,
+            .width = w.size.width,
+            .height = w.size.height,
+            .margin_top = w.margin.top,
+            .margin_right = w.margin.right,
+            .margin_bottom = w.margin.bottom,
+            .margin_left = w.margin.left,
+            .exclusive = w.exclusive,
+            .keyboard = switch (w.keyboard) {
+                .none => .none,
+                .on_demand => .on_demand,
+                .exclusive => .exclusive,
+            },
+            .output = w.output,
+            .control = w.control,
         };
+        for (w.keys) |key| {
+            rule.key_buf[rule.key_count] = parseKey(key) catch
+                return fail(err_out, index, "invalid key colour (from is RRGGBB, to is RRGGBBAA)", error.InvalidConfig);
+            rule.key_count += 1;
+        }
+
+        if (rule.width == 0 and !rule.stretchedX()) {
+            return fail(err_out, index, "size width cannot be 0 unless anchor includes both left and right", error.UnstretchedZeroWidth);
+        }
+        if (rule.height == 0 and !rule.stretchedY()) {
+            return fail(err_out, index, "size height cannot be 0 unless anchor includes both top and bottom", error.UnstretchedZeroHeight);
+        }
+        return rule;
     }
 };

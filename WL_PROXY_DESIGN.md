@@ -209,12 +209,15 @@ next commit, and force one only after a short timeout.
 
 ### Popouts and transparency
 
-Two optional rule keys let one widget show popouts without a second window (md-bar's panels):
+Two optional widget fields let one widget show popouts without a second window (md-bar's panels):
 
+```json
+"control": "/run/user/1000/md-bar-layer.sock",
+"keys": [{ "from": "010302", "to": "00000000" }]
 ```
-control=PATH          datagram socket: "HEIGHT KEYBOARD [X Y WIDTH HEIGHT]"
-key=RRGGBB:RRGGBBAA   show pixels of the first colour as the second (up to 4)
-```
+
+`control` is a datagram socket taking `HEIGHT KEYBOARD [X Y WIDTH HEIGHT]`. `keys` (up to 4) shows
+pixels of the colour `from` as `to`. The config file is JSON, typed by `wlproxy/src/schema.zig`.
 
 A datagram sends `set_size`, `set_keyboard_interactivity` and an input region (the rule's strip
 plus the rectangle) and commits, unless the client is between `attach` and `commit`. The
@@ -225,7 +228,7 @@ Chromium delays title changes by 200 ms.
 niri gives an on-demand surface the keyboard only on a click made while it is already on-demand,
 so a page asks for the keyboard as the pointer reaches a button that opens a popout.
 
-With `key`, the proxy maps the client's shm pools, rewrites exact key pixels in each committed
+With `keys`, the proxy maps the client's shm pools, rewrites exact key pixels in each committed
 ARGB buffer (all of it, as Chromium carries pixels between buffers) and clears the surface's
 opaque region. Frames are blanked until one holds a key, which hides Chromium's white first
 frame. Pools are paired with descriptors by kind: `create_pool` is the only request that passes

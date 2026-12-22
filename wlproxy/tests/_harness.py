@@ -52,7 +52,7 @@ class TestHTTP:
 
 
 class Session:
-    def __init__(self, proxy, tag, widget_conf, html_bytes, host_wayland=None):
+    def __init__(self, proxy, tag, widget, html_bytes, host_wayland=None):
         self.proxy = proxy
         self.tag = tag
         self.tmp = tempfile.mkdtemp(prefix=f"mdlp-{tag}-")
@@ -70,7 +70,7 @@ class Session:
         self.buf = b""
         self.seq = 0
         self.proxy_log_path = os.path.join(self.tmp, "proxy.log")
-        self.widget_conf = widget_conf
+        self.widget = widget
 
         # If WAYLAND_DISPLAY is a relative name, resolve against current XDG_RUNTIME_DIR.
         if not self.host_wayland.startswith("/") and os.environ.get("XDG_RUNTIME_DIR"):
@@ -113,9 +113,9 @@ class Session:
         if not (self.wl and self.niri_sock):
             raise RuntimeError("nested niri sockets did not appear")
 
-        conf_path = os.path.join(self.tmp, "w.conf")
+        conf_path = os.path.join(self.tmp, "w.json")
         with open(conf_path, "w") as f:
-            f.write(self.widget_conf)
+            json.dump({"widgets": [self.widget]}, f)
 
         r3, w3 = os.pipe()
         r4, w4 = os.pipe()

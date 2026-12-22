@@ -1,6 +1,7 @@
 const std = @import("std");
 const c = std.c;
 const linux = std.os.linux;
+const schema = @import("proxy_schema");
 
 pub const bar_height: u32 = 34;
 
@@ -31,17 +32,23 @@ pub const default_browser_args = "--disable-gpu --in-process-gpu" ++
 /// Build the md-layer-proxy widget config, one rule for the bar. The proxy reads it once, when
 /// the daemon's browser starts.
 ///
-/// `control=PATH` lets the page, through md-bar, grow the surface below the bar to show a popout panel (the
+/// `control` lets the page, through md-bar, grow the surface below the bar to show a popout panel (the
 /// reserved space stays the bar's height). The page can't be transparent in Chromium, so the
 /// proxy rewrites two key colours used in bar.css: one disappears, one becomes the
 /// background, which is see-through if `background_alpha` is below ff.
 pub fn formatWidgetConfig(allocator: std.mem.Allocator, app_id: []const u8, control_path: []const u8) ![]u8 {
-    return std.fmt.allocPrint(
-        allocator,
-        "{s} layer=top anchor=top,left,right size=0x{d} margin=0,0,0,0 exclusive={d} keyboard=none" ++
-            " control={s} key={s}:00000000 key={s}:{s}{s}\n",
-        .{ app_id, bar_height, bar_height, control_path, key_clear, key_background, background, background_alpha },
-    );
+    const file: schema.File = .{ .widgets = &.{.{
+        .app_id = app_id,
+        .anchor = &.{ .top, .left, .right },
+        .size = .{ .width = 0, .height = bar_height },
+        .exclusive = bar_height,
+        .control = control_path,
+        .keys = &.{
+            .{ .from = key_clear, .to = "00000000" },
+            .{ .from = key_background, .to = background ++ background_alpha },
+        },
+    }} };
+    return std.json.Stringify.valueAlloc(allocator, file, .{ .whitespace = .indent_2, .emit_null_optional_fields = false });
 }
 
 /// The key colours and what `key_background` turns into; bar.css paints with the keys.
@@ -153,16 +160,16 @@ pub fn sendControl(path: []const u8, message: []const u8) void {
 }
 
 /// Stable path for the md-layer-proxy config under aerogel's data folder:
-/// `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.conf` (or `~/.local/share/...`).
+/// `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.json` (or `~/.local/share/...`).
 /// Kept across exits because the shared daemon outlives md-bar.
 pub fn configPath(allocator: std.mem.Allocator, env: *const std.process.Environ.Map) ![]u8 {
     if (env.get("XDG_DATA_HOME")) |xdg| {
         if (xdg.len > 0) {
-            return std.fs.path.join(allocator, &.{ xdg, "aerogel", "md-bar", "layer-proxy.conf" });
+            return std.fs.path.join(allocator, &.{ xdg, "aerogel", "md-bar", "layer-proxy.json" });
         }
     }
     const home = env.get("HOME") orelse "/tmp";
-    return std.fs.path.join(allocator, &.{ home, ".local", "share", "aerogel", "md-bar", "layer-proxy.conf" });
+    return std.fs.path.join(allocator, &.{ home, ".local", "share", "aerogel", "md-bar", "layer-proxy.json" });
 }
 
 /// Write the md-layer-proxy widget config at its stable path under aerogel's data folder.
@@ -193,12 +200,23 @@ pub fn writeConfig(
 }
 
 test "formatWidgetConfig is one rule for the bar" {
-    const cfg = try formatWidgetConfig(std.testing.allocator, default_app_id, "/run/bar.sock");
-    defer std.testing.allocator.free(cfg);
-    try std.testing.expectEqualStrings(
-        "chrome-localhost__md-bar.html-Default layer=top anchor=top,left,right size=0x34 margin=0,0,0,0 exclusive=34 keyboard=none control=/run/bar.sock key=010302:00000000 key=1d1e2f:1e1e2eff\n",
-        cfg,
-    );
+    const allocator = std.testing.allocator;
+    const text = try formatWidgetConfig(allocator, default_app_id, "/run/a \"b\".sock");
+    defer allocator.free(text);
+    const parsed = try std.json.parseFromSlice(schema.File, allocator, text, .{});
+    defer parsed.deinit();
+
+    try std.testing.expectEqual(@as(usize, 1), parsed.value.widgets.len);
+    const bar = parsed.value.widgets[0];
+    try std.testing.expectEqualStrings(default_app_id, bar.app_id);
+    try std.testing.expectEqual(schema.Layer.top, bar.layer);
+    try std.testing.expectEqualSlices(schema.Edge, &.{ .top, .left, .right }, bar.anchor);
+    try std.testing.expectEqual(schema.Size{ .width = 0, .height = bar_height }, bar.size);
+    try std.testing.expectEqual(@as(i32, bar_height), bar.exclusive);
+    try std.testing.expectEqual(schema.Keyboard.none, bar.keyboard);
+    try std.testing.expectEqualStrings("/run/a \"b\".sock", bar.control.?);
+    try std.testing.expectEqualStrings("00000000", bar.keys[0].to);
+    try std.testing.expectEqualStrings("1e1e2eff", bar.keys[1].to);
 }
 
 test "formatBrowserWrapper quotes paths with spaces and omits shell" {
@@ -218,7 +236,7 @@ test "configPath uses XDG_DATA_HOME under aerogel data folder" {
 
     const path = try configPath(std.testing.allocator, &env);
     defer std.testing.allocator.free(path);
-    try std.testing.expectEqualStrings("/tmp/xdg-data/aerogel/md-bar/layer-proxy.conf", path);
+    try std.testing.expectEqualStrings("/tmp/xdg-data/aerogel/md-bar/layer-proxy.json", path);
 }
 
 test "configPath falls back to HOME/.local/share" {
@@ -228,5 +246,5 @@ test "configPath falls back to HOME/.local/share" {
 
     const path = try configPath(std.testing.allocator, &env);
     defer std.testing.allocator.free(path);
-    try std.testing.expectEqualStrings("/home/test/.local/share/aerogel/md-bar/layer-proxy.conf", path);
+    try std.testing.expectEqualStrings("/home/test/.local/share/aerogel/md-bar/layer-proxy.json", path);
 }

@@ -24,7 +24,12 @@ def main():
     tag = sys.argv[2] if len(sys.argv) > 2 else "fs"
     want_w, want_h = (int(x) for x in (sys.argv[3] if len(sys.argv) > 3 else "360x260").lower().split("x"))
 
-    conf = f"chrome-* layer=top anchor=top,right size={want_w}x{want_h} margin=20,20,0,0 exclusive=0 keyboard=on-demand\n"
+    conf = {
+        "app_id": "chrome-*",
+        "size": {"width": want_w, "height": want_h},
+        "margin": {"top": 20, "right": 20},
+        "keyboard": "on_demand",
+    }
     sess = Session(proxy, tag, conf, HTML)
     failures = []
 

@@ -76,7 +76,7 @@ Environment variables:
 
 ## Runtime behaviour
 
-- Writes a persistent `md-layer-proxy` widget config (`layer=top anchor=top,left,right size=0x34 exclusive=34 keyboard=none control=... key=...`) to `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.conf` (or `$HOME/.local/share/aerogel/md-bar/layer-proxy.conf`), since the shared daemon outlives `md-bar`.
+- Writes a persistent `md-layer-proxy` widget config (JSON, built from the types in `../wlproxy/src/schema.zig`: a 34px top bar with a control socket and two key colours) to `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.json` (or `$HOME/.local/share/aerogel/md-bar/layer-proxy.json`), since the shared daemon outlives `md-bar`.
 - Keeps its own HTTP server, bridge, and watchers (`launchBrowser=false`), serves the bar at `/md-bar.html`, and opens the window in aerogel's shared daemon Chromium via `aerogel.client.openWindow` with `md-layer-proxy` as `--browser-wrapper` and `--browser-args` that drop the GPU, extensions, background networking and extra processes, and turn off site isolation so every app shares one renderer (see `src/proxy_cfg.zig`) (they apply to every app in the daemon).
 - Exits cleanly when the daemon reports the window closed or on `SIGTERM`/`SIGINT`/`SIGHUP` (disconnecting closes only the bar window). Fails with a clear error if an aerogel daemon is already running without the matching `md-layer-proxy` wrapper.
 - Serves embedded HTML/JS/CSS assets and shared `ui/` modules (including signals).

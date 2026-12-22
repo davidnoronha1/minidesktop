@@ -23,7 +23,12 @@ def run_mode(proxy, kb_mode, size):
     tag = f"focus-{kb_mode}"
     want_w, want_h = (int(x) for x in size.lower().split("x"))
     margin_top, margin_right = 20, 20
-    conf = f"chrome-* layer=top anchor=top,right size={want_w}x{want_h} margin={margin_top},{margin_right},0,0 exclusive=0 keyboard={kb_mode}\n"
+    conf = {
+        "app_id": "chrome-*",
+        "size": {"width": want_w, "height": want_h},
+        "margin": {"top": margin_top, "right": margin_right},
+        "keyboard": kb_mode.replace("-", "_"),
+    }
     sess = Session(proxy, tag, conf, HTML)
     failures = []
 

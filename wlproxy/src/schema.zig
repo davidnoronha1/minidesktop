@@ -1,0 +1,42 @@
+//! The md-layer-proxy config file (JSON), as typed structs. A missing field takes the default
+//! here; an unknown one is an error. md-bar imports this file to write its config.
+
+/// Key colours a widget can have.
+pub const max_keys = 4;
+
+pub const Layer = enum { background, bottom, top, overlay };
+
+pub const Keyboard = enum { none, on_demand, exclusive };
+
+/// A screen edge to anchor to.
+pub const Edge = enum { top, bottom, left, right };
+
+/// 0 stretches between the two opposite edges, which must both be anchored.
+pub const Size = struct { width: u32 = 400, height: u32 = 300 };
+
+pub const Margin = struct { top: i32 = 0, right: i32 = 0, bottom: i32 = 0, left: i32 = 0 };
+
+/// Show pixels of exactly `from` (`RRGGBB`, opaque) as `to` (`RRGGBBAA`).
+pub const Key = struct { from: []const u8, to: []const u8 };
+
+pub const Widget = struct {
+    /// Exact app_id, or a prefix followed by '*'. The first matching widget wins.
+    app_id: []const u8,
+    layer: Layer = .top,
+    anchor: []const Edge = &.{ .top, .right },
+    size: Size = .{},
+    margin: Margin = .{},
+    /// Exclusive zone, in pixels.
+    exclusive: i32 = 0,
+    keyboard: Keyboard = .none,
+    /// `wl_output` name; the compositor chooses when null.
+    output: ?[]const u8 = null,
+    /// Datagram socket the proxy creates to set height, keyboard and input area.
+    control: ?[]const u8 = null,
+    keys: []const Key = &.{},
+};
+
+/// The whole file.
+pub const File = struct {
+    widgets: []const Widget = &.{},
+};

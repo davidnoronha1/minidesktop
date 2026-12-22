@@ -17,7 +17,7 @@ const usage =
     \\Usage: md-layer-proxy [--config FILE] [--log] -- COMMAND ARGS...
     \\
     \\Options:
-    \\  --config FILE   Widget rule configuration file
+    \\  --config FILE   Widget rules (JSON, see README.md)
     \\  --log           Log proxy activity and translations to stderr
     \\  -h, --help      Show this help
     \\

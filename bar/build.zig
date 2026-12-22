@@ -18,6 +18,7 @@ pub fn build(b: *std.Build) void {
     });
     exe_module.addImport("aerogel", aerogel_dep.module("aerogel"));
     addSharedUi(b, exe_module);
+    addProxySchema(b, exe_module);
 
     const exe = b.addExecutable(.{
         .name = "md-bar",
@@ -38,6 +39,7 @@ pub fn build(b: *std.Build) void {
     });
 
     test_module.addImport("aerogel", aerogel_dep.module("aerogel"));
+    addProxySchema(b, test_module);
 
     const unit_tests = b.addTest(.{
         .root_module = test_module,
@@ -46,6 +48,11 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);
+}
+
+/// The types of md-layer-proxy's config file, which md-bar writes.
+fn addProxySchema(b: *std.Build, module: *std.Build.Module) void {
+    module.addAnonymousImport("proxy_schema", .{ .root_source_file = b.path("../wlproxy/src/schema.zig") });
 }
 
 /// Shared web UI files live outside this package; embed them by import name.

@@ -29,7 +29,12 @@ def run_case(proxy, mode, size):
     # Let the window settle before clicking (seconds).
     wait_s = float(os.environ.get("W", "4.5"))
 
-    conf = f"chrome-* layer=top anchor=top,right size={want_w}x{want_h} margin={margin_top},{margin_right},0,0 exclusive=0 keyboard=on-demand\n"
+    conf = {
+        "app_id": "chrome-*",
+        "size": {"width": want_w, "height": want_h},
+        "margin": {"top": margin_top, "right": margin_right},
+        "keyboard": "on_demand",
+    }
     sess = Session(proxy, tag, conf, HTML)
     failures = []
 
