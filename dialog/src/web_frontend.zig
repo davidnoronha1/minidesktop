@@ -8,6 +8,22 @@ const fs_rpc = @import("fs_rpc.zig");
 
 const dialog_html_template = @embedFile("ui/dialog.html");
 
+const js_mime = "text/javascript; charset=utf-8";
+const css_mime = "text/css; charset=utf-8";
+const Asset = struct { path: []const u8, mime: []const u8, body: []const u8 };
+
+/// The page's scripts and styles. The "ui_*" names are the monorepo's shared components (ui/),
+/// added as imports in build.zig.
+const assets = [_]Asset{
+    .{ .path = "/dialog.js", .mime = js_mime, .body = @embedFile("ui/dialog.js") },
+    .{ .path = "/dialog.css", .mime = css_mime, .body = @embedFile("ui/dialog.css") },
+    .{ .path = "/ui/index.js", .mime = js_mime, .body = @embedFile("ui_index") },
+    .{ .path = "/ui/ui.css", .mime = css_mime, .body = @embedFile("ui_css") },
+    .{ .path = "/ui/vendor/preact.mjs", .mime = js_mime, .body = @embedFile("ui_preact") },
+    .{ .path = "/ui/vendor/hooks.mjs", .mime = js_mime, .body = @embedFile("ui_hooks") },
+    .{ .path = "/ui/vendor/htm.mjs", .mime = js_mime, .body = @embedFile("ui_htm") },
+};
+
 /// Build the `Frontend` interface backed by Chromium via the aerogel library.
 pub fn asFrontend() frontend.Frontend {
     return .{
@@ -237,6 +253,15 @@ const WebSession = struct {
             const html = try self.buildHtml();
             try self.app.server.?.sendWithSecurityHeaders(res, "text/html; charset=utf-8", html, null);
             return;
+        }
+
+        if (std.mem.eql(u8, req.method, "GET")) {
+            for (assets) |asset| {
+                if (std.mem.eql(u8, req.path, asset.path)) {
+                    try self.app.server.?.sendWithSecurityHeaders(res, asset.mime, asset.body, null);
+                    return;
+                }
+            }
         }
 
         if (!std.mem.startsWith(u8, req.path, "/_md/")) {

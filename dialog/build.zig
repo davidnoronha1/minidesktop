@@ -28,6 +28,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         });
         exe_module.addImport("aerogel", aerogel_dep.module("aerogel"));
+        addSharedUi(b, exe_module);
     }
 
     const exe = b.addExecutable(.{
@@ -52,6 +53,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     test_module.addOptions("build_options", test_options);
+    if (have_web) addSharedUi(b, test_module);
     const unit_tests = b.addTest(.{
         .root_module = test_module,
     });
@@ -59,4 +61,17 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);
+}
+
+/// The shared web components live outside this package, so each file is an import that
+/// web_frontend.zig embeds by name.
+fn addSharedUi(b: *std.Build, module: *std.Build.Module) void {
+    const files = [_][2][]const u8{
+        .{ "ui_index", "../ui/index.js" },
+        .{ "ui_css", "../ui/ui.css" },
+        .{ "ui_preact", "../ui/vendor/preact.mjs" },
+        .{ "ui_hooks", "../ui/vendor/hooks.mjs" },
+        .{ "ui_htm", "../ui/vendor/htm.mjs" },
+    };
+    for (files) |file| module.addAnonymousImport(file[0], .{ .root_source_file = b.path(file[1]) });
 }
