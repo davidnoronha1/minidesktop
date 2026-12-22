@@ -4,28 +4,14 @@
   "port": 5190,
   "fileServer": true,
   "appDirectory": "./dist",
-  "loadLibrary": [
-    "./dist/native/libnative.so"
-  ],
+  "singleInstance": true,
   "pwa": false,
   "permissions": {
-    "functions": [
-      "list_images",
-      "revoke_tokens"
-    ],
+    "functions": [],
     "strictOrigin": true,
     "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*; manifest-src 'self'; base-uri 'none'; form-action 'none';",
     "sandbox": {
-      "enabled": true,
-      "allowSubprocess": false,
-      "filesystem": {
-        "allowRead": [],
-        "allowWrite": []
-      },
-      "network": {
-        "allowConnect": false,
-        "allowBind": false
-      }
+      "enabled": false
     }
   }
 }

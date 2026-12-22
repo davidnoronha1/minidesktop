@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble self-contained dist/ bundle from web/ + aerogel.cfg.json + libnative.so."""
+"""Assemble the dist/ bundle from web/ and aerogel.cfg.json."""
 
 from pathlib import Path
 import shutil
@@ -7,7 +7,6 @@ import shutil
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 DIST_DIR = ROOT / "dist"
-NATIVE_SO = ROOT / "zig-out" / "lib" / "libnative.so"
 
 
 def main() -> int:
@@ -19,6 +18,11 @@ def main() -> int:
         "index.html",
         "md-wallpaper.css",
         "md-wallpaper.js",
+        "library.js",
+        "thumbs.js",
+        "viewer.js",
+        "wallpaper.js",
+        "imageinfo.js",
         "swaybg-math.js",
         "backends.js",
         "manifest.json",
@@ -27,11 +31,6 @@ def main() -> int:
         shutil.copy2(WEB_DIR / name, DIST_DIR / name)
 
     shutil.copy2(ROOT / "aerogel.cfg.json", DIST_DIR / "aerogel.cfg.json")
-
-    if NATIVE_SO.is_file():
-        native_dst = DIST_DIR / "native"
-        native_dst.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(NATIVE_SO, native_dst / "libnative.so")
 
     print(f"Assembled {DIST_DIR}")
     return 0

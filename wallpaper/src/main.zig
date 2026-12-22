@@ -1,147 +1,20 @@
-//! Thin launcher for md-wallpaper.
-//! Parses CLI args, discovers outputs & gdk-pixbuf loaders before Landlock,
-//! exposes `/_mdwp/init`, `/_mdwp/outputs`, and `/_mdwp/rendered`, and starts
-//! aerogel with a read-only Landlock sandbox scoped to the chosen folder(s).
+//! md-wallpaper launcher. Opens the web bundle (web/) in an aerogel window
+//! through the shared daemon. Images named on the command line are granted to
+//! the page read-only; nothing else is exposed to it.
 
 const std = @import("std");
 const aerogel = @import("aerogel");
-const outputs_mod = @import("outputs.zig");
-const pixbuf_mod = @import("pixbuf.zig");
-const session_mod = @import("session.zig");
 
-const ExplicitImage = struct {
-    path: []const u8,
-    name: []const u8,
-    token: []const u8,
-    size: u64,
-    format: []const u8,
-    swaybgOk: bool,
-};
-
-const OutputJson = struct {
-    name: []const u8,
-    x: i32,
-    y: i32,
-    logicalWidth: u32,
-    logicalHeight: u32,
-    scale: f64,
-    bufferWidth: u32,
-    bufferHeight: u32,
-    make: []const u8,
-    model: []const u8,
-};
-
-const LaunchContext = struct {
-    alloc: std.mem.Allocator,
-    io: std.Io,
-    dir: []const u8,
-    initial_image: ?[]const u8,
-    initial_token: ?[]const u8,
-    extra_images: []const ExplicitImage,
-    output_source: []const u8,
-    outputs: []const OutputJson,
-    session: session_mod.SessionInfo,
-    backends: []const session_mod.BackendStatus,
-    supported_exts: []const []const u8,
-    supported_csv: []const u8,
-    default_color: []const u8,
-    t0_ns: i64,
-    env: *const std.process.Environ.Map,
-};
-
-fn convertOutputs(alloc: std.mem.Allocator, src: []const outputs_mod.OutputInfo) ![]OutputJson {
-    const out = try alloc.alloc(OutputJson, src.len);
-    for (src, 0..) |o, i| {
-        out[i] = .{
-            .name = o.name,
-            .x = o.x,
-            .y = o.y,
-            .logicalWidth = o.logical_width,
-            .logicalHeight = o.logical_height,
-            .scale = o.scale,
-            .bufferWidth = o.buffer_width,
-            .bufferHeight = o.buffer_height,
-            .make = o.make,
-            .model = o.model,
-        };
-    }
-    return out;
-}
-
-fn mdWpRoutesMiddleware(
-    ctx: ?*anyopaque,
-    req: *aerogel.Request,
-    res: *aerogel.Response,
-    next: *const aerogel.Next,
-) anyerror!void {
-    const lctx: *LaunchContext = @ptrCast(@alignCast(ctx.?));
-    if (!std.mem.eql(u8, req.method, "GET")) return next.run();
-
-    if (std.mem.eql(u8, req.path, "/_mdwp/init")) {
-        const InitPayload = struct {
-            dir: []const u8,
-            initialImage: ?[]const u8,
-            initialToken: ?[]const u8,
-            extraImages: []const ExplicitImage,
-            outputSource: []const u8,
-            outputs: []const OutputJson,
-            session: session_mod.SessionInfo,
-            backends: []const session_mod.BackendStatus,
-            swaybgFormats: []const []const u8,
-            swaybgFormatsCsv: []const u8,
-            defaultColor: []const u8,
-            launchNs: i64,
-        };
-        try res.json(InitPayload{
-            .dir = lctx.dir,
-            .initialImage = lctx.initial_image,
-            .initialToken = lctx.initial_token,
-            .extraImages = lctx.extra_images,
-            .outputSource = lctx.output_source,
-            .outputs = lctx.outputs,
-            .session = lctx.session,
-            .backends = lctx.backends,
-            .swaybgFormats = lctx.supported_exts,
-            .swaybgFormatsCsv = lctx.supported_csv,
-            .defaultColor = lctx.default_color,
-            .launchNs = lctx.t0_ns,
-        });
-        return;
-    }
-
-    if (std.mem.eql(u8, req.path, "/_mdwp/outputs")) {
-        var tmp_arena = std.heap.ArenaAllocator.init(lctx.alloc);
-        defer tmp_arena.deinit();
-        const ta = tmp_arena.allocator();
-        const disc = outputs_mod.discover(ta, lctx.io, lctx.env);
-        const list = try convertOutputs(ta, disc.outputs);
-        const Payload = struct {
-            outputSource: []const u8,
-            outputs: []const OutputJson,
-        };
-        try res.json(Payload{
-            .outputSource = disc.source,
-            .outputs = list,
-        });
-        return;
-    }
-
-    if (std.mem.eql(u8, req.path, "/_mdwp/rendered")) {
-        const now_ns: i64 = @intCast(std.Io.Clock.awake.now(lctx.io).toNanoseconds());
-        const elapsed_ms = @as(f64, @floatFromInt(now_ns - lctx.t0_ns)) / 1_000_000.0;
-        std.debug.print("[md-wallpaper] cold-start to first render: {d:.1} ms\n", .{elapsed_ms});
-        try res.sendEmpty(204);
-        return;
-    }
-
-    return next.run();
-}
-
-fn dirExists(io: std.Io, path: []const u8) bool {
-    var d = std.Io.Dir.cwd().openDir(io, path, .{}) catch return false;
-    d.close(io);
-    return true;
-}
+const usage =
+    \\Usage: md-wallpaper [image...]
+    \\
+    \\Image viewer and wallpaper layout previewer. With image arguments, those
+    \\files open read-only in the viewer. Without arguments, click "Open folder".
+    \\
+    \\Environment:
+    \\  MD_WALLPAPER_APP_DIR  Directory holding aerogel.cfg.json and index.html
+    \\
+;
 
 fn fileExists(io: std.Io, path: []const u8) bool {
     var f = std.Io.Dir.cwd().openFile(io, path, .{}) catch return false;
@@ -149,320 +22,62 @@ fn fileExists(io: std.Io, path: []const u8) bool {
     return true;
 }
 
-fn isDirPath(io: std.Io, path: []const u8) bool {
-    const st = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
-    return st.kind == .directory;
-}
-
-/// Absolute, symlink-resolved path for `raw_arg`. Falls back to joining with
-/// the cwd when the path does not exist yet.
-fn resolveAbsPath(alloc: std.mem.Allocator, io: std.Io, raw_arg: []const u8) ![]const u8 {
-    if (std.Io.Dir.cwd().realPathFileAlloc(io, raw_arg, alloc)) |real| return real else |_| {}
-    if (std.fs.path.isAbsolute(raw_arg)) return try alloc.dupe(u8, raw_arg);
-    const cwd_path = std.process.currentPathAlloc(io, alloc) catch return try alloc.dupe(u8, raw_arg);
-    return try std.fs.path.resolve(alloc, &.{ cwd_path, raw_arg });
-}
-
-fn resolveAppDir(alloc: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) ![]const u8 {
+/// The bundle is `share/md-wallpaper` after `make install`, or `dist/` in a checkout.
+fn resolveAppDir(arena: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) ![]const u8 {
     if (env.get("MD_WALLPAPER_APP_DIR")) |override| {
-        if (override.len > 0 and dirExists(io, override)) {
-            return try std.fs.path.resolve(alloc, &.{override});
+        if (override.len > 0 and fileExists(io, try std.fs.path.join(arena, &.{ override, "index.html" }))) {
+            return try std.fs.path.resolve(arena, &.{override});
         }
     }
-
-    var exe_buf: [4096]u8 = undefined;
-    if (std.Io.Dir.readLinkAbsolute(io, "/proc/self/exe", &exe_buf)) |exe_len| {
-        const exe_dir = std.fs.path.dirname(exe_buf[0..exe_len]) orelse ".";
+    if (std.process.executablePathAlloc(io, arena)) |exe| {
+        const exe_dir = std.fs.path.dirname(exe) orelse ".";
         const candidates = [_][]const u8{
-            try std.fs.path.join(alloc, &.{ exe_dir, "..", "share", "md-wallpaper" }),
-            try std.fs.path.join(alloc, &.{ exe_dir, "..", "..", "dist" }),
+            try std.fs.path.join(arena, &.{ exe_dir, "..", "share", "md-wallpaper" }),
+            try std.fs.path.join(arena, &.{ exe_dir, "..", "..", "dist" }),
         };
         for (candidates) |cand| {
-            if (fileExists(io, try std.fs.path.join(alloc, &.{ cand, "index.html" }))) {
-                return try std.fs.path.resolve(alloc, &.{cand});
+            if (fileExists(io, try std.fs.path.join(arena, &.{ cand, "index.html" }))) {
+                return try std.fs.path.resolve(arena, &.{cand});
             }
         }
     } else |_| {}
-
-    if (fileExists(io, "dist/index.html")) {
-        return try std.fs.path.resolve(alloc, &.{"dist"});
-    }
+    if (fileExists(io, "dist/index.html")) return try std.fs.path.resolve(arena, &.{"dist"});
     return error.AppAssetsNotFound;
 }
 
-fn defaultDir(alloc: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) ![]const u8 {
-    if (env.get("HOME")) |home| {
-        const wp = try std.fs.path.join(alloc, &.{ home, "Pictures", "Wallpapers" });
-        if (dirExists(io, wp)) return wp;
-        const pics = try std.fs.path.join(alloc, &.{ home, "Pictures" });
-        if (dirExists(io, pics)) return pics;
-        return try alloc.dupe(u8, home);
-    }
-    return try alloc.dupe(u8, ".");
-}
-
-fn containsStr(items: []const []const u8, needle: []const u8) bool {
-    for (items) |it| {
-        if (std.mem.eql(u8, it, needle)) return true;
-    }
-    return false;
-}
-
-/// Asks the kernel for an unused TCP port on loopback (bind to port 0, read it back).
-fn pickFreePort(io: std.Io) u16 {
-    const addr = std.Io.net.IpAddress.parse("127.0.0.1", 0) catch return 5190;
-    const sock = addr.bind(io, .{ .mode = .stream }) catch return 5190;
-    defer sock.close(io);
-    const port = sock.address.getPort();
-    return if (port == 0) 5190 else port;
-}
-
-fn extSupported(supported: []const []const u8, ext_with_dot: []const u8) bool {
-    const clean = if (ext_with_dot.len > 0 and ext_with_dot[0] == '.') ext_with_dot[1..] else ext_with_dot;
-    for (supported) |s| {
-        if (std.ascii.eqlIgnoreCase(s, clean)) return true;
-    }
-    return false;
-}
-
-fn printUsage() void {
-    std.debug.print(
-        \\Usage: md-wallpaper [options] [image | directory]...
-        \\
-        \\Preview wallpaper modes accurately for your compositor/desktop and copy
-        \\the exact command plus autostart/config snippet. Defaults to
-        \\~/Pictures/Wallpapers (if it exists) or ~/Pictures.
-        \\
-        \\Options:
-        \\  --help, -h       Show this help message
-        \\  --color HEX      Initial background color (default: #1e1e2e)
-        \\  --detect         Print detected session, backends, and outputs as JSON
-        \\  --no-sandbox     Disable Landlock filesystem sandboxing (for debugging)
-        \\  --no-browser     Start host server without launching a browser window
-        \\
-        \\Environment:
-        \\  MD_WALLPAPER_APP_DIR   Override path to the web bundle and native module
-        \\
-    , .{});
-}
-
 pub fn main(init: std.process.Init) !void {
-    const t0_ns: i64 = @intCast(std.Io.Clock.awake.now(init.io).toNanoseconds());
     const gpa = init.gpa;
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var args_iter = try init.minimal.args.iterateAllocator(gpa);
-    defer args_iter.deinit();
-    _ = args_iter.next(); // argv[0]
+    var args = try init.minimal.args.iterateAllocator(arena);
+    defer args.deinit();
+    _ = args.next(); // argv[0]
 
-    var raw_targets: std.ArrayList([]const u8) = .empty;
-    var sandbox_enabled = true;
-    var launch_browser = true;
-    var detect_only = false;
-    var default_color: []const u8 = "#1e1e2e";
-
-    while (args_iter.next()) |arg| {
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            printUsage();
+    var files: std.ArrayList(aerogel.client.LaunchFileRequest) = .empty;
+    while (args.next()) |arg| {
+        if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
+            std.debug.print("{s}", .{usage});
             return;
-        } else if (std.mem.eql(u8, arg, "--no-sandbox")) {
-            sandbox_enabled = false;
-        } else if (std.mem.eql(u8, arg, "--no-browser")) {
-            launch_browser = false;
-        } else if (std.mem.eql(u8, arg, "--detect")) {
-            detect_only = true;
-        } else if (std.mem.eql(u8, arg, "--color")) {
-            if (args_iter.next()) |c| {
-                default_color = try arena.dupe(u8, c);
-            }
-        } else {
-            try raw_targets.append(arena, try arena.dupe(u8, arg));
         }
-    }
-
-    if (detect_only) {
-        const det_disc = outputs_mod.discover(arena, init.io, init.environ_map);
-        const det_outputs = try convertOutputs(arena, det_disc.outputs);
-        const det_session = session_mod.detectSession(init.environ_map);
-        const det_backends = try session_mod.detectBackends(arena, init.io, init.environ_map);
-        const DetectPayload = struct {
-            session: session_mod.SessionInfo,
-            backends: []const session_mod.BackendStatus,
-            outputSource: []const u8,
-            outputs: []const OutputJson,
-        };
-        const payload = DetectPayload{
-            .session = det_session,
-            .backends = det_backends,
-            .outputSource = det_disc.source,
-            .outputs = det_outputs,
-        };
-        const out = try std.fmt.allocPrint(arena, "{f}\n", .{std.json.fmt(payload, .{})});
-        try std.Io.File.stdout().writeStreamingAll(init.io, out);
-        return;
+        if (std.mem.startsWith(u8, arg, "-")) {
+            std.debug.print("md-wallpaper: unknown option '{s}'\n{s}", .{ arg, usage });
+            return error.UnknownOption;
+        }
+        try files.append(arena, .{ .path = arg, .access = .read });
     }
 
     const app_dir = resolveAppDir(arena, init.io, init.environ_map) catch {
-        std.debug.print("md-wallpaper: could not locate web assets (dist/ or ~/.local/share/md-wallpaper). Run `make` or set MD_WALLPAPER_APP_DIR.\n", .{});
+        std.debug.print("md-wallpaper: cannot find the web bundle (run `make install`)\n", .{});
         return error.AppAssetsNotFound;
     };
+    const config_path = try std.fs.path.join(arena, &.{ app_dir, "aerogel.cfg.json" });
 
-    const native_lib = try std.fs.path.join(arena, &.{ app_dir, "native", "libnative.so" });
-    if (!fileExists(init.io, native_lib)) {
-        std.debug.print("md-wallpaper: missing native module at {s}\n", .{native_lib});
-        return error.NativeLibraryNotFound;
-    }
-
-    // Resolve targets into a primary directory + optional initial image + optional explicit list.
-    var read_roots: std.ArrayList([]const u8) = .empty;
-    try read_roots.append(arena, app_dir);
-
-    var primary_dir: ?[]const u8 = null;
-    var initial_image: ?[]const u8 = null;
-    var explicit_paths: std.ArrayList([]const u8) = .empty;
-
-    if (raw_targets.items.len == 0) {
-        const d = try defaultDir(arena, init.io, init.environ_map);
-        primary_dir = try resolveAbsPath(arena, init.io, d);
-    } else {
-        for (raw_targets.items) |raw| {
-            const abs = try resolveAbsPath(arena, init.io, raw);
-            if (isDirPath(init.io, abs)) {
-                if (primary_dir == null) primary_dir = abs;
-                if (!containsStr(read_roots.items, abs)) try read_roots.append(arena, abs);
-            } else {
-                const parent = std.fs.path.dirname(abs) orelse ".";
-                if (primary_dir == null) primary_dir = parent;
-                if (!containsStr(read_roots.items, parent)) try read_roots.append(arena, parent);
-                try explicit_paths.append(arena, abs);
-            }
-        }
-        // Single image argument opens straight into preview.
-        if (raw_targets.items.len == 1 and explicit_paths.items.len == 1) {
-            initial_image = explicit_paths.items[0];
-        }
-    }
-
-    const chosen_dir = primary_dir orelse try defaultDir(arena, init.io, init.environ_map);
-    if (!containsStr(read_roots.items, chosen_dir)) {
-        try read_roots.append(arena, chosen_dir);
-    }
-
-    // Probe session, backends, outputs, and installed gdk-pixbuf loaders
-    // BEFORE Landlock locks down the process.
-    const session_info = session_mod.detectSession(init.environ_map);
-    const backends = try session_mod.detectBackends(arena, init.io, init.environ_map);
-    const disc = outputs_mod.discover(arena, init.io, init.environ_map);
-    const out_json = try convertOutputs(arena, disc.outputs);
-    const supported_exts = try pixbuf_mod.detectSupportedExtensions(arena, init.io, init.environ_map);
-    const supported_csv = try std.mem.join(arena, ",", supported_exts);
-
-    var ctx = LaunchContext{
-        .alloc = gpa,
-        .io = init.io,
-        .dir = chosen_dir,
-        .initial_image = initial_image,
-        .initial_token = null,
-        .extra_images = &.{},
-        .output_source = disc.source,
-        .outputs = out_json,
-        .session = session_info,
-        .backends = backends,
-        .supported_exts = supported_exts,
-        .supported_csv = supported_csv,
-        .default_color = default_color,
-        .t0_ns = t0_ns,
-        .env = init.environ_map,
-    };
-
-    const load_libs = [_][]const u8{native_lib};
-    const allowed_fns = [_][]const u8{ "list_images", "revoke_tokens" };
-    const allowed_paths = [_][]const u8{app_dir};
-    const write_roots = [_][]const u8{};
-
-    const app = try aerogel.App.init(init, .{
-        .config = .{
-            .appId = "org.minidesktop.wallpaper",
-            .appName = "md-wallpaper",
-            .port = pickFreePort(init.io),
-            .fileServer = true,
-            .appDirectory = app_dir,
-            .loadLibrary = &load_libs,
-            .allowedPaths = &allowed_paths,
-            .launchBrowser = launch_browser,
-            .browser = "chrome",
-            .pwa = false,
-            .permissions = .{
-                .functions = &allowed_fns,
-                .strictOrigin = true,
-                .csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*; manifest-src 'self'; base-uri 'none'; form-action 'none';",
-                .sandbox = .{
-                    .enabled = sandbox_enabled,
-                    .allowSubprocess = false,
-                    .filesystem = .{
-                        .allowRead = read_roots.items,
-                        .allowWrite = &write_roots,
-                    },
-                    .network = .{
-                        .allowConnect = false,
-                        .allowBind = false,
-                    },
-                },
-            },
-        },
-        .working_dir = app_dir,
-        .allow_embedded_package = false,
-        .default_installer = false,
+    var res = try aerogel.client.launch(init, .{
+        .config_path = config_path,
+        .app_dir = app_dir,
+        .files = files.items,
     });
-    defer app.deinit();
-
-    // Grant any explicit CLI image files read-only right away so preview loads with zero extra RPC.
-    if (initial_image) |fp| {
-        if (app.files.?.grantWithInfo(fp, .{ .read = true, .write = false })) |info| {
-            defer app.allocator.free(info.path);
-            ctx.initial_image = try arena.dupe(u8, info.path);
-            ctx.initial_token = try arena.dupe(u8, info.token[0..]);
-        } else |err| {
-            std.debug.print("md-wallpaper: failed to grant '{s}': {any}\n", .{ fp, err });
-        }
-    }
-
-    if (explicit_paths.items.len > 1) {
-        var extras: std.ArrayList(ExplicitImage) = .empty;
-        for (explicit_paths.items) |fp| {
-            if (app.files.?.grantWithInfo(fp, .{ .read = true, .write = false })) |info| {
-                defer app.allocator.free(info.path);
-                const ext = std.fs.path.extension(info.path);
-                const clean = if (ext.len > 0 and ext[0] == '.') ext[1..] else ext;
-                const fmt = try arena.alloc(u8, clean.len);
-                _ = std.ascii.lowerString(fmt, clean);
-                try extras.append(arena, .{
-                    .path = try arena.dupe(u8, info.path),
-                    .name = try arena.dupe(u8, std.fs.path.basename(info.path)),
-                    .token = try arena.dupe(u8, info.token[0..]),
-                    .size = info.identity.size,
-                    .format = fmt,
-                    .swaybgOk = extSupported(supported_exts, ext),
-                });
-            } else |_| {}
-        }
-        ctx.extra_images = extras.items;
-    }
-
-    const srv = app.server.?;
-    const insert_idx: usize = blk: {
-        for (srv.middlewares.items, 0..) |mw, i| {
-            if (std.mem.eql(u8, mw.name, "file_server")) break :blk i;
-        }
-        break :blk srv.middlewares.items.len;
-    };
-    try srv.middlewares.insert(insert_idx, .{
-        .name = "md_wp_routes",
-        .ctx = &ctx,
-        .handler = mdWpRoutesMiddleware,
-    });
-
-    try app.run();
+    defer res.deinit(gpa);
 }

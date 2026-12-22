@@ -20,14 +20,15 @@ dist:
 testdata:
 	python3 scripts/make_testdata.py testdata
 
+# JS unit tests (placement math, shell/KDL quoting, header parsing) in headless Chromium.
 test:
-	$(ZIG) build test --summary all
+	python3 scripts/unit_test.py
 
 e2e: build testdata
 	python3 scripts/e2e_test.py
 
 run: build
-	./zig-out/bin/md-wallpaper $(TARGET)
+	./zig-out/bin/md-wallpaper $(FILE)
 
 install: build
 	install -d $(BINDIR) $(APPDIR) $(DESKTOPDIR) $(ICONDIR)
