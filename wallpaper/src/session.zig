@@ -130,39 +130,30 @@ pub fn detectSession(env: *const std.process.Environ.Map) SessionInfo {
     };
 }
 
-fn isExecutableFile(path: []const u8) bool {
-    if (path.len == 0 or path.len >= 4096) return false;
-    var buf: [4096]u8 = undefined;
-    @memcpy(buf[0..path.len], path);
-    buf[path.len] = 0;
-    const linux = std.os.linux;
-    var st: linux.Statx = undefined;
-    const rc = linux.statx(linux.AT.FDCWD, @ptrCast(&buf), 0, .{ .TYPE = true, .MODE = true }, &st);
-    if (linux.errno(rc) != .SUCCESS) return false;
-    if (!linux.S.ISREG(@intCast(st.mode))) return false;
-    return (st.mode & 0o111) != 0;
+/// True for a regular file with an execute bit set. Follows symlinks; never runs the file.
+fn isExecutableFile(io: std.Io, path: []const u8) bool {
+    const st = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
+    return st.kind == .file and (st.permissions.toMode() & 0o111) != 0;
 }
 
 /// Searches PATH (only) for an executable regular file named `bin`.
-pub fn findInPath(alloc: std.mem.Allocator, env: *const std.process.Environ.Map, bin: []const u8) !?[]u8 {
-    const path_env = envGet(env, "PATH");
-    if (path_env.len == 0) return null;
-    var it = std.mem.splitScalar(u8, path_env, ':');
+pub fn findInPath(alloc: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, bin: []const u8) !?[]u8 {
+    var it = std.mem.splitScalar(u8, envGet(env, "PATH"), ':');
     while (it.next()) |dir| {
         if (dir.len == 0) continue;
         const cand = try std.fs.path.join(alloc, &.{ dir, bin });
-        if (isExecutableFile(cand)) return cand;
+        if (isExecutableFile(io, cand)) return cand;
         alloc.free(cand);
     }
     return null;
 }
 
-pub fn detectBackends(alloc: std.mem.Allocator, env: *const std.process.Environ.Map) ![]BackendStatus {
+pub fn detectBackends(alloc: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) ![]BackendStatus {
     const out = try alloc.alloc(BackendStatus, BACKENDS.len);
     for (BACKENDS, 0..) |spec, i| {
         out[i] = .{ .id = spec.id, .available = false, .path = null, .bin = spec.bins[0] };
         for (spec.bins) |bin| {
-            if (try findInPath(alloc, env, bin)) |found| {
+            if (try findInPath(alloc, io, env, bin)) |found| {
                 out[i] = .{ .id = spec.id, .available = true, .path = found, .bin = bin };
                 break;
             }
@@ -181,7 +172,6 @@ fn testEnv(pairs: []const struct { []const u8, []const u8 }) !std.process.Enviro
     for (pairs) |p| try map.put(p[0], p[1]);
     return map;
 }
-
 test "detect niri Wayland session from env" {
     var env = try testEnv(&.{
         .{ "XDG_SESSION_TYPE", "wayland" },
@@ -234,61 +224,30 @@ test "detect compositor from desktop string and socket env" {
     try std.testing.expectEqualStrings("x11", detectSession(&env4).compositor);
 }
 
-fn zpath(buf: []u8, a: []const u8, b: []const u8) ![*:0]const u8 {
-    const p = try std.fmt.bufPrint(buf, "{s}{s}\x00", .{ a, b });
-    return @ptrCast(p.ptr);
-}
-
-fn writeFixtureFile(dir: []const u8, name: []const u8, mode: u32) !void {
-    var pz: [512]u8 = undefined;
-    const linux = std.os.linux;
-    const rc = linux.openat(linux.AT.FDCWD, try zpath(&pz, dir, name), .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, mode);
-    if (linux.errno(rc) != .SUCCESS) return error.OpenFailed;
-    const fd: c_int = @intCast(rc);
-    defer _ = std.c.close(fd);
-    const content = "#!/bin/sh\nexit 1\n";
-    _ = std.c.write(fd, content.ptr, content.len);
-}
-
-fn makeFixtureDir(buf: []u8) ![]const u8 {
-    const pid = std.os.linux.getpid();
-    // $TMPDIR if set (tests are run with it pointing at a scratch dir), else /tmp.
-    const tmp = std.c.getenv("TMPDIR");
-    const base: []const u8 = if (tmp) |t| std.mem.span(t) else "/tmp";
-    const path = try std.fmt.bufPrint(buf, "{s}/mdwp-session-{d}", .{ base, pid });
-    var pz: [512]u8 = undefined;
-    const linux = std.os.linux;
-    const rc = linux.mkdirat(linux.AT.FDCWD, try zpath(&pz, path, ""), 0o755);
-    if (linux.errno(rc) != .SUCCESS) return error.MakeDirFailed;
-    return path;
+fn writeFixtureFile(io: std.Io, dir: std.Io.Dir, name: []const u8, mode: u32) !void {
+    try dir.writeFile(io, .{
+        .sub_path = name,
+        .data = "#!/bin/sh\nexit 1\n",
+        .flags = .{ .permissions = .fromMode(mode) },
+    });
 }
 
 test "PATH-only backend detection finds only fixture executables" {
     const alloc = std.testing.allocator;
-    const linux = std.os.linux;
-    var dir_buf: [400]u8 = undefined;
-    const dir = try makeFixtureDir(&dir_buf);
-    const files = [_][]const u8{ "/feh", "/swaybg", "/awww" };
-    defer {
-        var pz: [512]u8 = undefined;
-        for (files) |f| {
-            if (zpath(&pz, dir, f)) |p| {
-                _ = linux.unlinkat(linux.AT.FDCWD, p, 0);
-            } else |_| {}
-        }
-        if (zpath(&pz, dir, "")) |p| {
-            _ = linux.unlinkat(linux.AT.FDCWD, p, linux.AT.REMOVEDIR);
-        } else |_| {}
-    }
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
     // Executable 'feh' and 'awww' (renamed swww); non-executable 'swaybg'.
     // The fixtures `exit 1`, and detection must never run them anyway.
-    try writeFixtureFile(dir, "/feh", 0o755);
-    try writeFixtureFile(dir, "/awww", 0o755);
-    try writeFixtureFile(dir, "/swaybg", 0o644);
+    try writeFixtureFile(io, tmp.dir, "feh", 0o755);
+    try writeFixtureFile(io, tmp.dir, "awww", 0o755);
+    try writeFixtureFile(io, tmp.dir, "swaybg", 0o644);
 
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+    defer alloc.free(dir);
     var env = try testEnv(&.{.{ "PATH", dir }});
     defer env.deinit();
-    const statuses = try detectBackends(alloc, &env);
+    const statuses = try detectBackends(alloc, io, &env);
     defer {
         for (statuses) |st| if (st.path) |p| alloc.free(p);
         alloc.free(statuses);

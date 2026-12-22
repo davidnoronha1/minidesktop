@@ -9,12 +9,6 @@ const outputs_mod = @import("outputs.zig");
 const pixbuf_mod = @import("pixbuf.zig");
 const session_mod = @import("session.zig");
 
-const PATH_MAX: usize = 4096;
-
-extern "c" fn realpath(path: [*:0]const u8, resolved_path: [*]u8) ?[*:0]u8;
-extern "c" fn readlink(path: [*:0]const u8, buf: [*]u8, bufsiz: usize) isize;
-extern "c" fn getcwd(buf: [*]u8, size: usize) ?[*:0]u8;
-
 const ExplicitImage = struct {
     path: []const u8,
     name: []const u8,
@@ -155,36 +149,18 @@ fn fileExists(io: std.Io, path: []const u8) bool {
     return true;
 }
 
-fn isDirPath(path: []const u8) bool {
-    if (path.len >= PATH_MAX) return false;
-    var buf: [PATH_MAX]u8 = undefined;
-    @memcpy(buf[0..path.len], path);
-    buf[path.len] = 0;
-    const linux = std.os.linux;
-    var st: linux.Statx = undefined;
-    const rc = linux.statx(linux.AT.FDCWD, @ptrCast(&buf), 0, .{ .TYPE = true }, &st);
-    if (linux.errno(rc) != .SUCCESS) return false;
-    return linux.S.ISDIR(@intCast(st.mode));
+fn isDirPath(io: std.Io, path: []const u8) bool {
+    const st = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
+    return st.kind == .directory;
 }
 
-fn resolveAbsPath(alloc: std.mem.Allocator, raw_arg: []const u8) ![]const u8 {
-    if (raw_arg.len >= PATH_MAX) return error.NameTooLong;
-    var path_buf: [PATH_MAX]u8 = undefined;
-    @memcpy(path_buf[0..raw_arg.len], raw_arg);
-    path_buf[raw_arg.len] = 0;
-
-    var real_buf: [PATH_MAX]u8 = undefined;
-    if (realpath(@ptrCast(&path_buf), &real_buf)) |p| {
-        return try alloc.dupe(u8, std.mem.span(p));
-    }
-    if (std.fs.path.isAbsolute(raw_arg)) {
-        return try alloc.dupe(u8, raw_arg);
-    }
-    var cwd_buf: [PATH_MAX]u8 = undefined;
-    if (getcwd(&cwd_buf, cwd_buf.len)) |cwd_p| {
-        return try std.fs.path.resolve(alloc, &.{ std.mem.span(cwd_p), raw_arg });
-    }
-    return try alloc.dupe(u8, raw_arg);
+/// Absolute, symlink-resolved path for `raw_arg`. Falls back to joining with
+/// the cwd when the path does not exist yet.
+fn resolveAbsPath(alloc: std.mem.Allocator, io: std.Io, raw_arg: []const u8) ![]const u8 {
+    if (std.Io.Dir.cwd().realPathFileAlloc(io, raw_arg, alloc)) |real| return real else |_| {}
+    if (std.fs.path.isAbsolute(raw_arg)) return try alloc.dupe(u8, raw_arg);
+    const cwd_path = std.process.currentPathAlloc(io, alloc) catch return try alloc.dupe(u8, raw_arg);
+    return try std.fs.path.resolve(alloc, &.{ cwd_path, raw_arg });
 }
 
 fn resolveAppDir(alloc: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) ![]const u8 {
@@ -194,23 +170,19 @@ fn resolveAppDir(alloc: std.mem.Allocator, io: std.Io, env: *const std.process.E
         }
     }
 
-    var exe_buf: [PATH_MAX]u8 = undefined;
-    const exe_len = readlink("/proc/self/exe", &exe_buf, exe_buf.len);
-    if (exe_len > 0) {
-        const exe_path = exe_buf[0..@intCast(exe_len)];
-        const exe_dir = std.fs.path.dirname(exe_path) orelse ".";
-
+    var exe_buf: [4096]u8 = undefined;
+    if (std.Io.Dir.readLinkAbsolute(io, "/proc/self/exe", &exe_buf)) |exe_len| {
+        const exe_dir = std.fs.path.dirname(exe_buf[0..exe_len]) orelse ".";
         const candidates = [_][]const u8{
             try std.fs.path.join(alloc, &.{ exe_dir, "..", "share", "md-wallpaper" }),
             try std.fs.path.join(alloc, &.{ exe_dir, "..", "..", "dist" }),
         };
         for (candidates) |cand| {
-            const idx = try std.fs.path.join(alloc, &.{ cand, "index.html" });
-            if (fileExists(io, idx)) {
+            if (fileExists(io, try std.fs.path.join(alloc, &.{ cand, "index.html" }))) {
                 return try std.fs.path.resolve(alloc, &.{cand});
             }
         }
-    }
+    } else |_| {}
 
     if (fileExists(io, "dist/index.html")) {
         return try std.fs.path.resolve(alloc, &.{"dist"});
@@ -236,21 +208,12 @@ fn containsStr(items: []const []const u8, needle: []const u8) bool {
     return false;
 }
 
-fn pickFreePort() u16 {
-    const linux = std.os.linux;
-    const sock_rc = linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-    if (linux.errno(sock_rc) != .SUCCESS) return 5190;
-    const fd: c_int = @intCast(sock_rc);
-    defer _ = std.c.close(fd);
-
-    var addr = linux.sockaddr.in{
-        .port = 0,
-        .addr = @bitCast([4]u8{ 127, 0, 0, 1 }),
-    };
-    var len: linux.socklen_t = @sizeOf(linux.sockaddr.in);
-    if (linux.errno(linux.bind(fd, @ptrCast(&addr), len)) != .SUCCESS) return 5190;
-    if (linux.errno(linux.getsockname(fd, @ptrCast(&addr), &len)) != .SUCCESS) return 5190;
-    const port = std.mem.bigToNative(u16, addr.port);
+/// Asks the kernel for an unused TCP port on loopback (bind to port 0, read it back).
+fn pickFreePort(io: std.Io) u16 {
+    const addr = std.Io.net.IpAddress.parse("127.0.0.1", 0) catch return 5190;
+    const sock = addr.bind(io, .{ .mode = .stream }) catch return 5190;
+    defer sock.close(io);
+    const port = sock.address.getPort();
     return if (port == 0) 5190 else port;
 }
 
@@ -260,15 +223,6 @@ fn extSupported(supported: []const []const u8, ext_with_dot: []const u8) bool {
         if (std.ascii.eqlIgnoreCase(s, clean)) return true;
     }
     return false;
-}
-
-fn writeAllFd(fd: c_int, data: []const u8) void {
-    var off: usize = 0;
-    while (off < data.len) {
-        const rc = std.c.write(fd, data.ptr + off, data.len - off);
-        if (rc <= 0) return;
-        off += @intCast(rc);
-    }
 }
 
 fn printUsage() void {
@@ -332,7 +286,7 @@ pub fn main(init: std.process.Init) !void {
         const det_disc = outputs_mod.discover(arena, init.io, init.environ_map);
         const det_outputs = try convertOutputs(arena, det_disc.outputs);
         const det_session = session_mod.detectSession(init.environ_map);
-        const det_backends = try session_mod.detectBackends(arena, init.environ_map);
+        const det_backends = try session_mod.detectBackends(arena, init.io, init.environ_map);
         const DetectPayload = struct {
             session: session_mod.SessionInfo,
             backends: []const session_mod.BackendStatus,
@@ -346,7 +300,7 @@ pub fn main(init: std.process.Init) !void {
             .outputs = det_outputs,
         };
         const out = try std.fmt.allocPrint(arena, "{f}\n", .{std.json.fmt(payload, .{})});
-        writeAllFd(1, out);
+        try std.Io.File.stdout().writeStreamingAll(init.io, out);
         return;
     }
 
@@ -371,11 +325,11 @@ pub fn main(init: std.process.Init) !void {
 
     if (raw_targets.items.len == 0) {
         const d = try defaultDir(arena, init.io, init.environ_map);
-        primary_dir = try resolveAbsPath(arena, d);
+        primary_dir = try resolveAbsPath(arena, init.io, d);
     } else {
         for (raw_targets.items) |raw| {
-            const abs = try resolveAbsPath(arena, raw);
-            if (isDirPath(abs)) {
+            const abs = try resolveAbsPath(arena, init.io, raw);
+            if (isDirPath(init.io, abs)) {
                 if (primary_dir == null) primary_dir = abs;
                 if (!containsStr(read_roots.items, abs)) try read_roots.append(arena, abs);
             } else {
@@ -399,7 +353,7 @@ pub fn main(init: std.process.Init) !void {
     // Probe session, backends, outputs, and installed gdk-pixbuf loaders
     // BEFORE Landlock locks down the process.
     const session_info = session_mod.detectSession(init.environ_map);
-    const backends = try session_mod.detectBackends(arena, init.environ_map);
+    const backends = try session_mod.detectBackends(arena, init.io, init.environ_map);
     const disc = outputs_mod.discover(arena, init.io, init.environ_map);
     const out_json = try convertOutputs(arena, disc.outputs);
     const supported_exts = try pixbuf_mod.detectSupportedExtensions(arena, init.io, init.environ_map);
@@ -432,7 +386,7 @@ pub fn main(init: std.process.Init) !void {
         .config = .{
             .appId = "org.minidesktop.wallpaper",
             .appName = "md-wallpaper",
-            .port = pickFreePort(),
+            .port = pickFreePort(init.io),
             .fileServer = true,
             .appDirectory = app_dir,
             .loadLibrary = &load_libs,

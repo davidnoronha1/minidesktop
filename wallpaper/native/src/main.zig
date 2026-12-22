@@ -5,16 +5,14 @@
 const std = @import("std");
 const aerogel = @import("aerogel");
 const imgmeta = @import("imgmeta.zig");
-const linux = std.os.linux;
 
-const PATH_MAX: usize = 4096;
 const MAX_IMAGES: usize = 2000;
 const MAX_DEPTH: usize = 8;
+const HEADER_BYTES: usize = 65536;
 
-extern "c" fn realpath(path: [*:0]const u8, resolved_path: [*]u8) ?[*:0]u8;
-extern "c" fn opendir(name: [*:0]const u8) ?*std.c.DIR;
-extern "c" fn readdir(dirp: *std.c.DIR) ?*std.c.dirent;
-extern "c" fn closedir(dirp: *std.c.DIR) c_int;
+// The native SDK has no Io handle (it runs inside aerogel's Landlock sandbox),
+// so file system calls use a process-wide single-threaded Io.
+var threaded: std.Io.Threaded = .init_single_threaded;
 
 // ---------------------------------------------------------------------------
 // Wire schemas
@@ -58,15 +56,6 @@ pub const RevokeTokensResult = extern struct {
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn toZ(buf: *[PATH_MAX]u8, s: []const u8) ![:0]const u8 {
-    if (s.len == 0) return error.EmptyPath;
-    if (s.len >= buf.len) return error.NameTooLong;
-    if (std.mem.indexOfScalar(u8, s, 0) != null) return error.InvalidPath;
-    @memcpy(buf[0..s.len], s);
-    buf[s.len] = 0;
-    return buf[0..s.len :0];
-}
-
 fn isInsideRoot(root: []const u8, candidate: []const u8) bool {
     if (std.mem.eql(u8, root, "/")) return candidate.len > 0 and candidate[0] == '/';
     if (!std.mem.startsWith(u8, candidate, root)) return false;
@@ -79,59 +68,39 @@ const StatResult = struct {
     is_reg: bool,
 };
 
-fn statPathZ(path_z: [*:0]const u8) ?StatResult {
-    var st: linux.Statx = undefined;
-    const mask = linux.STATX{ .TYPE = true, .SIZE = true };
-    const rc = linux.statx(linux.AT.FDCWD, path_z, 0, mask, &st);
-    if (linux.errno(rc) != .SUCCESS) return null;
-    const mode: u32 = @intCast(st.mode);
+fn statPath(io: std.Io, path: []const u8) ?StatResult {
+    const st = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
     return .{
         .size = st.size,
-        .is_dir = linux.S.ISDIR(mode),
-        .is_reg = linux.S.ISREG(mode),
+        .is_dir = st.kind == .directory,
+        .is_reg = st.kind == .file,
     };
 }
 
-fn readHeaderMeta(path_z: [*:0]const u8, ext_hint: []const u8) imgmeta.ImageMeta {
-    const rc = linux.openat(
-        linux.AT.FDCWD,
-        path_z,
-        .{ .ACCMODE = .RDONLY, .NOFOLLOW = true, .CLOEXEC = true },
-        0,
-    );
-    if (linux.errno(rc) != .SUCCESS) return .{};
-    const fd: c_int = @intCast(rc);
-    defer _ = std.c.close(fd);
-
-    var buf: [65536]u8 = undefined;
-    var total: usize = 0;
-    while (total < buf.len) {
-        const n = std.c.read(fd, @as([*]u8, &buf) + total, buf.len - total);
-        if (n < 0) {
-            if (std.c.errno(n) == .INTR) continue;
-            break;
-        }
-        if (n == 0) break;
-        total += @intCast(n);
-    }
-    return imgmeta.parseHeader(buf[0..total], ext_hint);
+fn readHeaderMeta(io: std.Io, path: []const u8, ext_hint: []const u8) imgmeta.ImageMeta {
+    const file = std.Io.Dir.cwd().openFile(io, path, .{ .follow_symlinks = false }) catch return .{};
+    defer file.close(io);
+    var buf: [HEADER_BYTES]u8 = undefined;
+    const n = file.readPositionalAll(io, &buf, 0) catch return .{};
+    return imgmeta.parseHeader(buf[0..n], ext_hint);
 }
 
+/// One image found by scanDir. All slices live in the scan arena.
 const ScannedItem = struct {
-    path: []u8,
-    rel_path: []u8,
-    name: []u8,
-    format: []u8,
+    path: []const u8,
+    rel_path: []const u8,
+    name: []const u8,
+    format: []const u8,
     width: u32,
     height: u32,
     size: u64,
     swaybg_ok: bool,
     token: [aerogel.AG_FILE_TOKEN_LEN]u8,
-    has_token: bool,
 };
 
 fn scanDir(
     alloc: std.mem.Allocator,
+    io: std.Io,
     root_real: []const u8,
     cur_dir: []const u8,
     rel_prefix: []const u8,
@@ -146,14 +115,12 @@ fn scanDir(
         return;
     }
 
-    var dir_z_buf: [PATH_MAX]u8 = undefined;
-    const dir_z = toZ(&dir_z_buf, cur_dir) catch return;
-    const dp = opendir(dir_z.ptr) orelse return;
-    defer _ = closedir(dp);
-
-    while (readdir(dp)) |ent| {
-        const name_z: [*:0]const u8 = @ptrCast(&ent.name);
-        const name = std.mem.span(name_z);
+    var dir = std.Io.Dir.cwd().openDir(io, cur_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
+    var it = dir.iterate();
+    while (true) {
+        const ent = (it.next(io) catch break) orelse break;
+        const name = ent.name;
         if (name.len == 0 or name[0] == '.') continue; // skip hidden files & . / ..
 
         if (out.items.len >= MAX_IMAGES) {
@@ -163,28 +130,20 @@ fn scanDir(
 
         const sep: []const u8 = if (std.mem.eql(u8, cur_dir, "/")) "" else "/";
         const full_path = std.fmt.allocPrint(alloc, "{s}{s}{s}", .{ cur_dir, sep, name }) catch continue;
-        defer alloc.free(full_path);
 
-        var full_z_buf: [PATH_MAX]u8 = undefined;
-        const full_z = toZ(&full_z_buf, full_path) catch continue;
-
-        const st = statPathZ(full_z.ptr) orelse continue;
-
-        // Enforce root containment on symlinks too.
-        var real_buf: [PATH_MAX]u8 = undefined;
-        const real_p = realpath(full_z.ptr, &real_buf) orelse continue;
-        const real_path = std.mem.span(real_p);
+        // realpath resolves symlinks, so containment is checked on the real path.
+        const real_path = std.Io.Dir.cwd().realPathFileAlloc(io, full_path, alloc) catch continue;
         if (!isInsideRoot(root_real, real_path)) continue;
+        const st = statPath(io, real_path) orelse continue;
 
-        const rel = if (rel_prefix.len == 0)
-            (alloc.dupe(u8, name) catch continue)
+        const rel = (if (rel_prefix.len == 0)
+            alloc.dupe(u8, name)
         else
-            (std.fmt.allocPrint(alloc, "{s}/{s}", .{ rel_prefix, name }) catch continue);
-        defer alloc.free(rel);
+            std.fmt.allocPrint(alloc, "{s}/{s}", .{ rel_prefix, name })) catch continue;
 
         if (st.is_dir) {
             if (recursive) {
-                scanDir(alloc, root_real, real_path, rel, true, depth + 1, supported_csv, out, truncated);
+                scanDir(alloc, io, root_real, real_path, rel, true, depth + 1, supported_csv, out, truncated);
             }
             continue;
         }
@@ -193,47 +152,26 @@ fn scanDir(
         const ext = std.fs.path.extension(name);
         if (!imgmeta.isKnownImageExt(ext)) continue;
 
-        var real_z_buf: [PATH_MAX]u8 = undefined;
-        const real_z = toZ(&real_z_buf, real_path) catch continue;
-        const meta = readHeaderMeta(real_z.ptr, ext);
+        const meta = readHeaderMeta(io, real_path, ext);
         const clean_ext = if (ext.len > 0 and ext[0] == '.') ext[1..] else ext;
         const swaybg_key = if (meta.swaybg_key.len > 0) meta.swaybg_key else clean_ext;
-        const swaybg_ok = imgmeta.isFormatSupported(supported_csv, swaybg_key);
-
         const fmt_str = if (meta.format.len > 0) meta.format else clean_ext;
+        const format = std.ascii.allocLowerString(alloc, fmt_str) catch continue;
 
         var tok: [aerogel.AG_FILE_TOKEN_LEN]u8 = undefined;
-        const has_tok = aerogel.ag_file_grant(real_z.ptr, aerogel.AG_FILE_READ, &tok);
-        if (!has_tok) continue;
+        if (!aerogel.ag_file_grant(real_path.ptr, aerogel.AG_FILE_READ, &tok)) continue;
 
-        const item = ScannedItem{
-            .path = alloc.dupe(u8, real_path) catch continue,
-            .rel_path = alloc.dupe(u8, rel) catch {
-                continue;
-            },
-            .name = alloc.dupe(u8, name) catch continue,
-            .format = blk: {
-                const f = alloc.alloc(u8, fmt_str.len) catch continue;
-                _ = std.ascii.lowerString(f, fmt_str);
-                break :blk f;
-            },
+        out.append(alloc, .{
+            .path = real_path,
+            .rel_path = rel,
+            .name = std.fs.path.basename(rel),
+            .format = format,
             .width = meta.width,
             .height = meta.height,
             .size = st.size,
-            .swaybg_ok = swaybg_ok,
+            .swaybg_ok = imgmeta.isFormatSupported(supported_csv, swaybg_key),
             .token = tok,
-            .has_token = has_tok,
-        };
-        out.append(alloc, item) catch continue;
-    }
-}
-
-fn freeScanned(alloc: std.mem.Allocator, items: []ScannedItem) void {
-    for (items) |it| {
-        alloc.free(it.path);
-        alloc.free(it.rel_path);
-        alloc.free(it.name);
-        alloc.free(it.format);
+        }) catch continue;
     }
 }
 
@@ -241,7 +179,18 @@ fn freeScanned(alloc: std.mem.Allocator, items: []ScannedItem) void {
 // Exported native functions
 // ---------------------------------------------------------------------------
 
+fn failed(arena: *aerogel.Arena, dir: []const u8, msg: []const u8) !ListImagesResult {
+    return .{
+        .ok = false,
+        .dir = try arena.string(dir),
+        .truncated = false,
+        .error_msg = try arena.string(msg),
+        .images = .{},
+    };
+}
+
 fn listImages(arena: *aerogel.Arena, input: *const ListImagesRequest, raw_in: []const u8) !ListImagesResult {
+    const io = threaded.io();
     const req_dir = input.dir.slice(raw_in);
     const supported = input.supported_exts.slice(raw_in);
 
@@ -249,51 +198,18 @@ fn listImages(arena: *aerogel.Arena, input: *const ListImagesRequest, raw_in: []
     defer scratch_arena.deinit();
     const scratch = scratch_arena.allocator();
 
-    var dir_buf: [PATH_MAX]u8 = undefined;
-    const dir_z = toZ(&dir_buf, req_dir) catch {
-        return .{
-            .ok = false,
-            .dir = try arena.string(req_dir),
-            .truncated = false,
-            .error_msg = try arena.string("Invalid directory path"),
-            .images = .{},
-        };
-    };
-
-    var root_buf: [PATH_MAX]u8 = undefined;
-    const root_p = realpath(dir_z.ptr, &root_buf) orelse {
-        return .{
-            .ok = false,
-            .dir = try arena.string(req_dir),
-            .truncated = false,
-            .error_msg = try arena.string("Directory not accessible"),
-            .images = .{},
-        };
-    };
-    const root_real = std.mem.span(root_p);
-
-    const st = statPathZ(root_p) orelse {
-        return .{
-            .ok = false,
-            .dir = try arena.string(root_real),
-            .truncated = false,
-            .error_msg = try arena.string("Cannot stat directory"),
-            .images = .{},
-        };
-    };
-    if (!st.is_dir) {
-        return .{
-            .ok = false,
-            .dir = try arena.string(root_real),
-            .truncated = false,
-            .error_msg = try arena.string("Path is not a directory"),
-            .images = .{},
-        };
+    if (req_dir.len == 0 or std.mem.indexOfScalar(u8, req_dir, 0) != null) {
+        return failed(arena, req_dir, "Invalid directory path");
     }
+    const root_real = std.Io.Dir.cwd().realPathFileAlloc(io, req_dir, scratch) catch {
+        return failed(arena, req_dir, "Directory not accessible");
+    };
+    const st = statPath(io, root_real) orelse return failed(arena, root_real, "Cannot stat directory");
+    if (!st.is_dir) return failed(arena, root_real, "Path is not a directory");
 
     var scanned: std.ArrayList(ScannedItem) = .empty;
     var truncated = false;
-    scanDir(scratch, root_real, root_real, "", input.recursive, 0, supported, &scanned, &truncated);
+    scanDir(scratch, io, root_real, root_real, "", input.recursive, 0, supported, &scanned, &truncated);
 
     std.mem.sort(ScannedItem, scanned.items, {}, struct {
         fn lessThan(_: void, a: ScannedItem, b: ScannedItem) bool {
@@ -303,12 +219,12 @@ fn listImages(arena: *aerogel.Arena, input: *const ListImagesRequest, raw_in: []
 
     // Build wire entries: allocate all strings BEFORE copyArray so Arena reallocs stay safe.
     const entries = try scratch.alloc(ImageEntry, scanned.items.len);
-    for (scanned.items, 0..) |it, idx| {
-        entries[idx] = .{
+    for (scanned.items, entries) |it, *e| {
+        e.* = .{
             .path = try arena.string(it.path),
             .rel_path = try arena.string(it.rel_path),
             .name = try arena.string(it.name),
-            .token = try arena.string(if (it.has_token) it.token[0..] else ""),
+            .token = try arena.string(&it.token),
             .format = try arena.string(it.format),
             .width = it.width,
             .height = it.height,
