@@ -94,3 +94,8 @@ The opencode sessions above are still there as a fallback.
   upload chunk writes and the first gzip still run on the loop thread; Windows/macOS
   compile-only; standalone doesn't exit when its Chromium exits; md-pdf still runs
   standalone, not through the daemon.
+- Follow-ups (followups.md): the single agent was stopped after items 1,2,3,5,7,8 (aerogel
+  cbea674..7919dc7, NOT yet verified or pushed; submodule not bumped). Now Haiku agents, one per
+  area (haiku-common.md + h-*.md): h-exit (aerogel), h-wallpaper, h-fuse. Then in order:
+  item 6 built-in fs (aerogel) -> 4 md-pdf daemon (+8 in pdf) -> 11 md-dialog; item 9 notes;
+  item 10 std cleanup of wallpaper after h-wallpaper.
