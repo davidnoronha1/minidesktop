@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Headless Chromium E2E test and screenshot capture for md-wallpaper.
 
-showDirectoryPicker() cannot be driven headlessly, so the page's picker is
-replaced by a shim that fills an Origin Private File System folder with the
-generated test images and returns its handle. Everything else is the real app.
+showDirectoryPicker() and showOpenFilePicker() cannot be driven headlessly, so
+the page's pickers are replaced by shims that fill an Origin Private File System
+folder with the generated test images and return its handles. Drag and drop is
+driven with synthetic drop events whose DataTransfer items return those same
+OPFS handles from getAsFileSystemHandle(). Everything else is the real app.
 
-Checks: folder grid and thumbnails, subfolders toggle, undecodable file, remembered
-folder reopened on reload, viewer zoom/pan keys and navigation, wallpaper layouts,
-the assumed $HOME path, resolution and setter controls, and the launch-argument
-path (a file handed over by the launcher, read-only).
+Checks: start page, folder grid and thumbnails, subfolders toggle, undecodable
+file, remembered folder offered on the start page after reload, viewer zoom/pan
+keys and navigation, wallpaper layouts, the assumed $HOME path, resolution and
+setter controls, the launch-argument path (a file handed over by the launcher,
+read-only), Select file, and dropping a folder or a file on the start page and
+while browsing.
 
 Writes screenshots into docs/. Never opens a window on the user's screen.
 """
@@ -50,7 +54,7 @@ def picker_shim(top_files, sub_files):
     return f"""
 window.__errors = [];
 window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
-window.showDirectoryPicker = async () => {{
+window.__fillWallpapers = async () => {{
   const root = await navigator.storage.getDirectory();
   const dir = await root.getDirectoryHandle('Wallpapers', {{ create: true }});
   const entries = {json.dumps(entries)};
@@ -67,6 +71,11 @@ window.showDirectoryPicker = async () => {{
   await bw.close();
   return dir;
 }};
+window.showDirectoryPicker = async () => window.__fillWallpapers();
+window.showOpenFilePicker = async () => {{
+  const dir = await window.__fillWallpapers();
+  return [await dir.getFileHandle('landscape-1920x1080.png')];
+}};
 """
 
 
@@ -79,10 +88,10 @@ def run_library(site, top, sub):
     try:
         chrome.add_init_script(picker_shim(top, sub))
         chrome.navigate(site.url)
-        chrome.wait_for("document.getElementById('grid-status').textContent.includes('Open folder')", what="empty state")
-        check(True, "fresh start shows the empty state")
+        chrome.wait_for("document.getElementById('view-start').hidden === false", what="start page")
+        check(True, "fresh start shows the start page")
 
-        chrome.evaluate("document.getElementById('btn-open').click()")
+        chrome.evaluate("document.getElementById('start-folder').click()")
         n_top = len(top) + 1  # plus broken.png
         chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="folder listing")
         names = card_names(chrome)
@@ -106,10 +115,13 @@ def run_library(site, top, sub):
         chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="back to top level")
         chrome.screenshot(DOCS / "grid.png")
 
-        # Reload: the remembered folder reopens by itself.
+        # Reload: the start page offers the remembered folder; one click reopens it.
         chrome.navigate(site.url)
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="remembered folder reopens")
-        check(True, "remembered folder reopens on reload without the picker")
+        chrome.wait_for("document.getElementById('view-start').hidden === false && document.querySelectorAll('#start-recent .recent-item').length === 1", what="recent folder on start page")
+        check(True, "remembered folder is offered on the start page after reload")
+        chrome.evaluate("document.querySelector('#start-recent .recent-item').click()")
+        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="recent folder reopens")
+        check(True, "clicking the recent folder reopens it without the picker")
 
         # Viewer.
         landscape_idx = card_names(chrome).index("landscape-1920x1080.png")
@@ -170,8 +182,87 @@ def run_library(site, top, sub):
         chrome.wait_for(f"document.getElementById('view-grid').hidden === false && document.querySelectorAll('.thumb-card').length === {n_top}", what="Esc to grid")
         check(True, "Esc steps back: wallpaper, viewer, grid")
 
+        # Drop a single image while the library is open: it opens in the viewer.
+        drop_file = "landscape-1920x1080.png"
+        chrome.evaluate(DROP_JS + f"""
+          (async () => {{
+            const dir = await window.__fillWallpapers();
+            const fh = await dir.getFileHandle('{drop_file}');
+            window.dispatchEvent(dropEvent('drop', [fh]));
+          }})()""")
+        chrome.wait_for("document.getElementById('view-viewer').hidden === false && document.getElementById('viewer-img').naturalWidth === 1920", what="file dropped while browsing")
+        check(chrome.evaluate("document.getElementById('header-title').textContent") == drop_file, "a file dropped while browsing opens in the viewer")
+        press(chrome, "w", "KeyW", 87)
+        chrome.wait_for("document.getElementById('view-wallpaper').hidden === false", what="wallpaper for dropped file")
+        cmd = chrome.evaluate("document.getElementById('cmd-shell').textContent")
+        check('"$HOME/Pictures/landscape-1920x1080.png"' in cmd, f"a dropped file has no folder, so it uses the assumed ~/Pictures path: {cmd}")
+        check("Assumed path" in chrome.evaluate("document.getElementById('cmd-note').textContent"), "the note says the path is assumed")
+        press(chrome, "Escape", "Escape", 27)
+        chrome.wait_for("document.getElementById('view-viewer').hidden === false", what="back to viewer after drop")
+        press(chrome, "Escape", "Escape", 27)
+        chrome.wait_for("document.getElementById('view-grid').hidden === false && document.querySelectorAll('.thumb-card').length === 1", what="dropped file in the library")
+        check(True, "Esc from a dropped file goes to its one-card library")
+
+        # Drop a folder while browsing: it replaces the library.
+        chrome.evaluate(DROP_JS + """
+          (async () => {
+            const dir = await window.__fillWallpapers();
+            window.dispatchEvent(dropEvent('drop', [dir]));
+          })()""")
+        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="folder dropped while browsing")
+        check(chrome.evaluate("document.getElementById('header-title').textContent") == "Wallpapers", "a folder dropped while browsing replaces the library")
+
         errors = chrome.evaluate("window.__errors")
         check(not errors, f"no page errors: {errors}")
+    finally:
+        chrome.close()
+
+
+DROP_JS = """
+window.dropEvent = (type, handles) => {
+  const ev = new Event(type, { bubbles: true, cancelable: true });
+  const items = handles.map((h) => ({ kind: 'file', getAsFileSystemHandle: async () => h }));
+  ev.dataTransfer = { types: ['Files'], items, files: [] };
+  return ev;
+};
+"""
+
+
+def run_start_page(site, top):
+    """Start page: Select file, the drop zone with a hint, and dropping a folder on it."""
+    chrome = Chromium(width=1920, height=1080, dpr=1)
+    try:
+        chrome.add_init_script(picker_shim(top, []))
+        chrome.navigate(site.url)
+        chrome.wait_for("document.getElementById('view-start').hidden === false", what="start page")
+        check(chrome.evaluate("document.getElementById('start-recent-wrap').hidden") is True, "no recent folders on a fresh start")
+        chrome.screenshot(DOCS / "start.png")
+
+        chrome.evaluate("document.getElementById('start-file').click()")
+        chrome.wait_for("document.getElementById('view-viewer').hidden === false && document.getElementById('viewer-img').naturalWidth === 1920", what="Select file opens viewer")
+        check(chrome.evaluate("document.getElementById('header-title').textContent") == "landscape-1920x1080.png", "Select file opens one image in the viewer")
+        check(chrome.evaluate("document.getElementById('btn-prev').disabled && document.getElementById('btn-next').disabled") is True, "a single picked file has no neighbours")
+        press(chrome, "Escape", "Escape", 27)
+        chrome.wait_for("document.getElementById('view-grid').hidden === false && document.querySelectorAll('.thumb-card').length === 1", what="Esc to one-card library")
+        check(True, "Select file lists the one image in the library")
+
+        # Back on a fresh page: the drop zone shows a hint while a file is dragged over.
+        chrome.navigate(site.url)
+        chrome.wait_for("document.getElementById('view-start').hidden === false", what="start page again")
+        chrome.evaluate("window.dispatchEvent(Object.assign(new Event('dragenter', {bubbles: true, cancelable: true}), {dataTransfer: {types: ['Files'], items: []}}))")
+        check(chrome.evaluate("document.getElementById('drop-hint').hidden") is False, "dragging a file over the page shows the drop hint")
+        chrome.evaluate("window.dispatchEvent(Object.assign(new Event('dragleave', {bubbles: true}), {dataTransfer: {types: ['Files'], items: []}}))")
+        check(chrome.evaluate("document.getElementById('drop-hint').hidden") is True, "leaving the page hides the hint")
+
+        chrome.evaluate(DROP_JS + """
+          (async () => {
+            const dir = await window.__fillWallpapers();
+            window.dispatchEvent(dropEvent('drop', [dir]));
+          })()""")
+        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {len(top) + 1}", what="folder dropped on start page")
+        check(True, "dropping a folder on the start page opens it as the library")
+        errors = chrome.evaluate("window.__errors")
+        check(not errors, f"no page errors on the start page: {errors}")
     finally:
         chrome.close()
 
@@ -217,6 +308,7 @@ def main() -> int:
     site = Site(tokens={token: str(launch_file)}, static={"/_testdata/": str(TESTDATA)})
     try:
         run_library(site, top, sub)
+        run_start_page(site, top)
         run_launch(site)
     finally:
         site.close()

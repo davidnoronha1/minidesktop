@@ -90,6 +90,14 @@ export async function listFolder(handle, { recursive = false } = {}) {
   return items;
 }
 
+/**
+ * An image picked or dropped on its own. The browser gives no path for it, so
+ * it is treated like a folder image at the top of ~/Pictures.
+ */
+export function pickedFileItem(fileHandle) {
+  return folderItem("", fileHandle.name, fileHandle);
+}
+
 function folderItem(folderName, relPath, fileHandle) {
   const parts = relPath.split("/");
   return {

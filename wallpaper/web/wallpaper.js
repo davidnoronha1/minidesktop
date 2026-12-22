@@ -318,7 +318,7 @@ function renderCommands() {
   $("cmd-config").textContent = snip.text;
 
   const pathNote = isHomePath(item.path)
-    ? `Assumed path: ${item.path}. Folder images are assumed to live in ~/Pictures, so copy the file there or edit the path.`
+    ? `Assumed path: ${item.path}. Images from a folder or opened by hand are assumed to live in ~/Pictures, so copy the file there or edit the path.`
     : `Image path: ${item.path} (from the command line).`;
   // applyNote is trusted, static HTML; everything derived from the user's
   // file names goes in as text.

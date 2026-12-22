@@ -2,11 +2,13 @@
 // Views: grid (a folder or launch files), viewer (one image), wallpaper (layouts).
 // Everything runs in the page; the launcher only grants the files it was given.
 
-import { ensureReadPermission, launchItems, listFolder, recentFolders, rememberFolder } from "./library.js";
+import { ensureReadPermission, launchItems, listFolder, pickedFileItem, recentFolders, rememberFolder } from "./library.js";
 import { createThumbGrid } from "./thumbs.js";
 import { createViewer } from "./viewer.js";
 import { closeWallpaper, initWallpaper, openWallpaper, wallpaperKey } from "./wallpaper.js";
-import { formatBytes } from "./imageinfo.js";
+import { formatBytes, IMAGE_EXTENSIONS, isImageName } from "./imageinfo.js";
+
+const IMAGE_ACCEPT = { "image/*": IMAGE_EXTENSIONS.map((ext) => `.${ext}`) };
 
 const $ = (id) => document.getElementById(id);
 
@@ -56,10 +58,19 @@ function setGridStatus(text) {
 
 function showView(name) {
   state.view = name;
-  for (const v of ["grid", "viewer", "wallpaper"]) $(`view-${v}`).hidden = v !== name;
-  $("btn-open").hidden = name !== "grid";
+  for (const v of ["start", "grid", "viewer", "wallpaper"]) $(`view-${v}`).hidden = v !== name;
+  const opensHere = name === "start" || name === "grid";
+  $("btn-open").hidden = !opensHere;
+  $("btn-file").hidden = !opensHere;
   $("recent-wrap").hidden = name !== "grid";
+  if (name !== "start") $("start-status").textContent = "";
   updateHeader();
+}
+
+/** Shows a message where the user is looking: the start page or the library. */
+function say(text) {
+  if (state.view === "start") $("start-status").textContent = text;
+  else setGridStatus(text);
 }
 
 // --- Folder and launch sources --------------------------------------------------
@@ -116,10 +127,64 @@ async function openFolderPicker() {
   try {
     handle = await window.showDirectoryPicker({ mode: "read" });
   } catch (err) {
-    if (err.name !== "AbortError") setGridStatus(`Could not open folder: ${err.message || err}`);
+    if (err.name !== "AbortError") say(`Could not open folder: ${err.message || err}`);
     return;
   }
   await useFolder(handle);
+}
+
+/** Opens one image, read-only, in the viewer. Several dropped images become a short list. */
+async function useFiles(handles) {
+  const images = handles.filter((h) => h.kind === "file" && isImageName(h.name));
+  if (images.length === 0) {
+    say("No images there. md-wallpaper opens PNG, JPEG, GIF, WebP, BMP, AVIF and SVG files.");
+    return;
+  }
+  state.source = {
+    kind: "file",
+    name: images.length === 1 ? images[0].name : `${images.length} images`,
+    items: images.map(pickedFileItem),
+  };
+  state.pendingRecent = null;
+  $("btn-reopen").hidden = true;
+  thumbs.setItems(state.source.items);
+  showViewer(0);
+}
+
+async function openFilePicker() {
+  let handles;
+  try {
+    handles = await window.showOpenFilePicker({
+      multiple: false,
+      types: [{ description: "Images", accept: IMAGE_ACCEPT }],
+    });
+  } catch (err) {
+    if (err.name !== "AbortError") say(`Could not open file: ${err.message || err}`);
+    return;
+  }
+  await useFiles(handles);
+}
+
+/**
+ * Drop a folder (it becomes the library) or one or more images (they open in the
+ * viewer). The handles are requested inside the drop event, as the browser requires.
+ */
+async function handleDrop(dataTransfer) {
+  const pending = [...((dataTransfer && dataTransfer.items) || [])]
+    .filter((item) => item.kind === "file" && typeof item.getAsFileSystemHandle === "function")
+    .map((item) => item.getAsFileSystemHandle());
+  const settled = await Promise.allSettled(pending);
+  const handles = settled.filter((r) => r.status === "fulfilled" && r.value).map((r) => r.value);
+  if (handles.length === 0) {
+    say("Drop an image or a folder from your file manager.");
+    return;
+  }
+  const folder = handles.find((h) => h.kind === "directory");
+  if (folder) {
+    await useFolder(folder);
+    return;
+  }
+  await useFiles(handles);
 }
 
 /** Opens a remembered folder, or offers a one-click re-grant if permission lapsed. */
@@ -137,6 +202,26 @@ async function openRecent(record, { ask = false } = {}) {
   $("btn-reopen").textContent = `Reopen ${record.name}`;
   $("btn-reopen").hidden = false;
   setGridStatus(`Permission to read ${record.name} was not kept. Click Reopen to grant it again.`);
+}
+
+/** Fills the start page with the remembered folders. */
+async function refreshStartRecents() {
+  const rows = await recentFolders().catch(() => []);
+  const list = $("start-recent");
+  list.replaceChildren(
+    ...rows.map((r) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn recent-item";
+      btn.textContent = r.name;
+      btn.title = `Open ${r.name}`;
+      btn.addEventListener("click", () => openRecent(r, { ask: true }));
+      li.append(btn);
+      return li;
+    })
+  );
+  $("start-recent-wrap").hidden = rows.length === 0;
 }
 
 function openLaunchFiles(files) {
@@ -248,6 +333,9 @@ async function copyFrom(targetId, btn) {
 
 function bindEvents() {
   $("btn-open").addEventListener("click", openFolderPicker);
+  $("btn-file").addEventListener("click", openFilePicker);
+  $("start-file").addEventListener("click", openFilePicker);
+  $("start-folder").addEventListener("click", openFolderPicker);
   $("btn-reopen").addEventListener("click", () => {
     if (state.pendingRecent) openRecent(state.pendingRecent, { ask: true });
   });
@@ -291,10 +379,41 @@ function bindEvents() {
   });
 }
 
+/** Drag and drop works on every view, so a file can be dropped while one is open. */
+function bindDrop() {
+  let depth = 0;
+  const hint = $("drop-hint");
+  const hasFiles = (e) => Boolean(e.dataTransfer) && Array.from(e.dataTransfer.types || []).includes("Files");
+  window.addEventListener("dragenter", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth += 1;
+    hint.hidden = false;
+  });
+  window.addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  window.addEventListener("dragleave", (e) => {
+    if (!hasFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) hint.hidden = true;
+  });
+  window.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    hint.hidden = true;
+    handleDrop(e.dataTransfer);
+  });
+}
+
 async function init() {
   initWallpaper({ copyFrom });
   bindEvents();
-  showView("grid");
+  bindDrop();
+  showView("start");
 
   // Files named on the command line (or handed over to a reused window).
   const aerogel = window.aerogel;
@@ -311,13 +430,8 @@ async function init() {
     }
   }
 
-  // Otherwise offer the last folder: open it straight away if still readable.
-  const rows = await refreshRecents().catch(() => []);
-  if (rows.length > 0) {
-    await openRecent(rows[0]);
-  } else {
-    setGridStatus("Click “Open folder” to choose a folder of images.");
-  }
+  // No files given: the start page, with recent folders one click away.
+  await refreshStartRecents();
 }
 
 init();
