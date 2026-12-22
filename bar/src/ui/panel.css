@@ -66,3 +66,7 @@ main.stats { padding: 4px 12px; }
 .stats li { min-height: 0; height: 19px; padding: 0 6px; border-radius: 4px;
   background: linear-gradient(to right, color-mix(in srgb, var(--series) 18%, transparent) var(--share), transparent var(--share)); }
 .stats i { color: #9399b2; font-style: normal; }
+
+li.parts, li.parts:hover { background: none; align-items: stretch; }
+.part { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; background: #313244; white-space: nowrap; }
+.part.absent { opacity: 0.45; }

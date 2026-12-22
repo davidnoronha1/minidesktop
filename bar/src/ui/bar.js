@@ -2,7 +2,7 @@
 // State arrives from GET /_md/state and as key patches over the aerogel bridge.
 
 import { html, render, useEffect, useState } from "./ui/index.js";
-import { batteryIcon, batteryLevel, connect, deviceIcon, sendAction, state, volumeIcon } from "./common.js";
+import { batteries, batteryIcon, batteryLevel, connect, deviceIcon, sendAction, state, volumeIcon } from "./common.js";
 
 const openPanel = (panel) => sendAction("panel", { panel });
 
@@ -111,12 +111,13 @@ function Bluetooth() {
   const bt = state.bluetooth.value;
   if (!bt) return null;
   const connected = bt.devices.filter((d) => d.connected);
-  const title = connected.map((d) => `${d.name}${d.battery === null ? "" : `: ${d.battery}%`}`).join("\n");
+  const figures = (d) => batteries(d).map((b) => `${b.label}${b.label && " "}${b.percent}%`).join(" ");
+  const title = connected.map((d) => `${d.name}: ${figures(d) || "connected"}`).join("\n");
   return html`<button class="bluetooth" title=${title || "Bluetooth"} onClick=${() => openPanel("bluetooth")}>
     ${!bt.powered ? "\ue00b off" : "\ue00b"}
     ${bt.powered && connected.map((d) => html`
-      <span key=${d.mac} class=${d.battery === null ? "device" : `device ${batteryLevel(d.battery)}`}>
-        ${deviceIcon(d.icon)}${d.battery === null ? "" : ` ${d.battery}%`}</span>`)}
+      <span key=${d.mac} class="device">${deviceIcon(d.icon)}${batteries(d).map((b) => html`
+<span class=${batteryLevel(b.percent)}> ${b.label}${b.label && " "}${b.percent}%</span>`)}</span>`)}
   </button>`;
 }
 

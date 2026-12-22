@@ -1,5 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const earbuds = @import("earbuds.zig");
 
 pub const Workspace = struct {
     id: u64,
@@ -46,6 +47,10 @@ pub const BluetoothDevice = struct {
     paired: bool = false,
     connected: bool = false,
     battery: ?u8 = null,
+    /// Left, right and case, for earbuds that report them.
+    parts: ?earbuds.Parts = null,
+    /// Speaks the earbud protocol. Not sent to the page.
+    has_parts: bool = false,
 };
 
 pub const Bluetooth = struct {

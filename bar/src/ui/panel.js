@@ -1,7 +1,7 @@
 // The popout panels. One page serves all of them; its URL says which to show.
 
 import { html, render, useEffect, useRef, useState } from "./ui/index.js";
-import { batteryIcon, batteryLevel, connect, deviceIcon, rpc, sendAction, state, volumeIcon } from "./common.js";
+import { batteryIcon, earbudParts, batteryLevel, connect, deviceIcon, rpc, sendAction, state, volumeIcon } from "./common.js";
 import { Stats } from "./stats.js";
 
 /**
@@ -41,6 +41,17 @@ function Panel({ title, action, children }) {
 
 const Empty = ({ children }) => html`<p class="empty">${children}</p>`;
 
+/** Left, right and case side by side; a part the earbuds don't report is shown as absent. */
+function Parts({ device }) {
+  return html`<li class="parts">${earbudParts(device).map(([label, part]) => html`
+    <span key=${label} class=${part ? "part" : "part absent"}>
+      <span class="sub">${{ L: "Left", R: "Right" }[label] ?? label}</span>
+      ${part
+        ? html`<span class=${batteryLevel(part.battery)}>${batteryIcon(part.battery, part.charging)} ${part.battery}%</span>`
+        : html`<span>not seen</span>`}
+    </span>`)}</li>`;
+}
+
 function BluetoothRow({ device, busy }) {
   const { mac, name, icon, paired, connected, battery } = device;
   const working = busy === mac;
@@ -53,14 +64,15 @@ function BluetoothRow({ device, busy }) {
         <span class="name">${name}</span>
         <span class="sub">
           ${working ? "Working…" : connected ? "Connected" : paired ? "Paired" : "Not paired"}
-          ${battery !== null && connected && html` · <span class=${batteryLevel(battery)}>${batteryIcon(battery)} ${battery}%</span>`}
+          ${battery !== null && connected && !device.parts && html` · <span class=${batteryLevel(battery)}>${batteryIcon(battery)} ${battery}%</span>`}
         </span>
       </span>
       ${paired && !connected && html`<button class="quiet" title="Forget this device" disabled=${!!busy}
         onClick=${() => act("remove")}>${"\ue1e6"}</button>`}
       <button class=${!connected && "primary"} disabled=${!!busy} onClick=${() => act(primary)}>
         ${primary[0].toUpperCase() + primary.slice(1)}</button>
-    </li>`;
+    </li>
+    ${connected && device.parts && html`<${Parts} device=${device} />`}`;
 }
 
 function Bluetooth() {
@@ -180,8 +192,9 @@ function Battery() {
           <li key=${d.mac}>
             <span class="glyph">${deviceIcon(d.icon)}</span>
             <span class="grow name">${d.name}</span>
-            <span class=${batteryLevel(d.battery)}>${batteryIcon(d.battery)} ${d.battery}%</span>
-          </li>`)}</ul>`}
+            ${!d.parts && html`<span class=${batteryLevel(d.battery)}>${batteryIcon(d.battery)} ${d.battery}%</span>`}
+          </li>
+          ${d.parts && html`<${Parts} device=${d} />`}`)}</ul>`}
     <//>`;
 }
 

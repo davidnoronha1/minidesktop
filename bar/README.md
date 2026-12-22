@@ -25,6 +25,8 @@ Click panels close on Esc, ✕, a click elsewhere or a second click on their rea
 - Processes are grouped by application (`src/groups.zig`): each belongs to its topmost ancestor
   below a shell, terminal, compositor or supervisor.
 - CPU is a share of all threads. Memory per application is proportional (PSS).
+- Nothing and CMF earbuds also report left, right and case (`src/earbuds.zig`), asked every
+  30 s. A part they can't currently see shows as "not seen".
 - VRAM comes from `nvidia-smi` (run every 4 s, about 1% of one core); without it that readout
   is hidden. Loading NVIDIA's library instead would add about 25 MB to md-bar.
 - Pairing uses a "just works" agent: devices that need a passkey have to be paired elsewhere.

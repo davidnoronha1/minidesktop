@@ -63,6 +63,19 @@ export function batteryIcon(percent, charging) {
 
 export const batteryLevel = (percent) => (percent <= 10 ? "critical" : percent <= 25 ? "warning" : "");
 
+/** Earbud parts as [label, part or null], or null for devices that don't report them. */
+export function earbudParts(device) {
+  const parts = device.parts;
+  return parts && [["L", parts.left], ["R", parts.right], ["Case", parts.case]];
+}
+
+/** The figures to show for a connected device: each earbud if known, else the one BlueZ has. */
+export function batteries(device) {
+  const buds = (earbudParts(device) ?? []).filter(([label, part]) => part && label !== "Case");
+  if (buds.length) return buds.map(([label, part]) => ({ label, percent: part.battery }));
+  return device.battery === null ? [] : [{ label: "", percent: device.battery }];
+}
+
 export function volumeIcon(device) {
   if (device.muted) return "\ue202";
   return device.headphone ? "\ue04d" : ["\ue204", "\ue050", "\ue203"][Math.min(2, Math.floor(device.volume / 33))];

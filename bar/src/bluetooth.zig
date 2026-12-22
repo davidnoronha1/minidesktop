@@ -6,6 +6,12 @@ const Allocator = std.mem.Allocator;
 const c = std.c;
 const state_mod = @import("state.zig");
 const spawn_mod = @import("spawn.zig");
+const earbuds = @import("earbuds.zig");
+
+/// Earbuds don't announce changes to their parts, so ask this often while connected.
+const earbuds_every_ms = 30_000;
+const max_earbuds = 4;
+const Earbuds = struct { mac: [17]u8, parts: ?earbuds.Parts = null };
 
 /// BlueZ sends a burst of signals for one change; refresh once it has been quiet this long.
 const quiet_ms = 250;
@@ -37,6 +43,15 @@ fn boolProp(props: Properties, name: []const u8) bool {
 fn stringProp(props: Properties, name: []const u8) ?[]const u8 {
     const p = props.map.get(name) orelse return null;
     return if (p.data == .string) p.data.string else null;
+}
+
+fn hasUuid(props: Properties, uuid: []const u8) bool {
+    const p = props.map.get("UUIDs") orelse return false;
+    if (p.data != .array) return false;
+    for (p.data.array.items) |item| {
+        if (item == .string and std.ascii.eqlIgnoreCase(item.string, uuid)) return true;
+    }
+    return false;
 }
 
 fn deviceOrder(_: void, a: state_mod.BluetoothDevice, b: state_mod.BluetoothDevice) bool {
@@ -76,6 +91,7 @@ pub fn parseObjects(arena: Allocator, json: []const u8) !?state_mod.Bluetooth {
             .paired = paired,
             .connected = connected,
             .battery = battery,
+            .has_parts = hasUuid(props, earbuds.service_uuid),
         });
     }
     const props = adapter orelse return null;
@@ -101,10 +117,19 @@ pub const Watcher = struct {
     failure: ?[]const u8 = null,
     action_thread: ?std.Thread = null,
 
+    /// Connected earbuds and their last answer. Guarded by `mutex`.
+    buds: [max_earbuds]Earbuds = undefined,
+    buds_len: usize = 0,
+    buds_thread: ?std.Thread = null,
+    /// Written when earbuds connect, and to stop the thread.
+    buds_wake: [2]c_int = .{ -1, -1 },
+
     pub fn start(allocator: Allocator, io: std.Io, store: *state_mod.Store) !*Watcher {
         const self = try allocator.create(Watcher);
         errdefer allocator.destroy(self);
         self.* = .{ .allocator = allocator, .io = io, .store = store };
+        if (c.pipe(&self.buds_wake) != 0) return error.PipeFailed;
+        self.buds_thread = try std.Thread.spawn(.{}, budsLoop, .{self});
         self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
         return self;
     }
@@ -116,6 +141,9 @@ pub const Watcher = struct {
         if (self.thread) |t| t.join();
         // Bounded by the --timeout given to bluetoothctl.
         if (self.action_thread) |t| t.join();
+        _ = c.write(self.buds_wake[1], "x", 1);
+        if (self.buds_thread) |t| t.join();
+        for (self.buds_wake) |fd| _ = c.close(fd);
         self.allocator.destroy(self);
     }
 
@@ -199,7 +227,65 @@ pub const Watcher = struct {
         };
         if (self.busy) |*mac| state.busy = mac;
         state.failure = self.failure;
+        self.addParts(a, &state) catch {};
         self.store.setBluetooth(state) catch {};
+    }
+
+    /// Keep `buds` in step with what is connected, and attach the last answers. `mutex` held.
+    fn addParts(self: *Watcher, arena: Allocator, state: *state_mod.Bluetooth) !void {
+        const devices = try arena.dupe(state_mod.BluetoothDevice, state.devices);
+        var next: [max_earbuds]Earbuds = undefined;
+        var len: usize = 0;
+        var added = false;
+        for (devices) |*device| {
+            if (!device.connected or !device.has_parts or !isAddress(device.mac) or len == next.len) continue;
+            next[len] = .{ .mac = device.mac[0..17].* };
+            for (self.buds[0..self.buds_len]) |old| {
+                if (std.mem.eql(u8, &old.mac, &next[len].mac)) {
+                    next[len].parts = old.parts;
+                    break;
+                }
+            } else added = true;
+            device.parts = next[len].parts;
+            len += 1;
+        }
+        @memcpy(self.buds[0..len], next[0..len]);
+        self.buds_len = len;
+        state.devices = devices;
+        if (added) _ = c.write(self.buds_wake[1], "n", 1);
+    }
+
+    fn budsLoop(self: *Watcher) void {
+        var fds = [1]std.posix.pollfd{.{ .fd = self.buds_wake[0], .events = std.posix.POLL.IN, .revents = 0 }};
+        while (true) {
+            self.mutex.lockUncancelable(self.io);
+            const buds = self.buds;
+            const len = self.buds_len;
+            self.mutex.unlock(self.io);
+
+            var changed = false;
+            for (buds[0..len]) |bud| {
+                // A failed query keeps the last answer: the channel may be busy.
+                const parts = earbuds.query(&bud.mac) orelse continue;
+                self.mutex.lockUncancelable(self.io);
+                defer self.mutex.unlock(self.io);
+                for (self.buds[0..self.buds_len]) |*current| {
+                    if (!std.mem.eql(u8, &current.mac, &bud.mac)) continue;
+                    if (current.parts == null or !std.meta.eql(current.parts.?, parts)) changed = true;
+                    current.parts = parts;
+                }
+            }
+            if (changed) self.refresh();
+
+            if (c.poll(&fds, fds.len, if (len > 0) earbuds_every_ms else -1) > 0) {
+                var buf: [16]u8 = undefined;
+                const n = c.read(self.buds_wake[0], &buf, buf.len);
+                if (n <= 0 or self.stopping.load(.acquire)) return;
+                // A device that has just connected may not accept the channel at once.
+                std.Io.sleep(self.io, .{ .nanoseconds = 2 * std.time.ns_per_s }, .awake) catch {};
+            }
+            if (self.stopping.load(.acquire)) return;
+        }
     }
 
     fn runLoop(self: *Watcher) void {
