@@ -5,8 +5,9 @@ WEB ?= false
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 BIN := zig-out/bin/md-dialog
+# Runtime state for `make run` lives in one folder, outside the repo.
 
-.PHONY: all build install uninstall test test-unit test-integration clean
+.PHONY: all build install uninstall run test test-unit test-integration clean
 
 all: build
 
@@ -18,6 +19,11 @@ install: build
 
 uninstall:
 	rm -f $(BINDIR)/md-dialog
+
+# Shows a sample dialog from this checkout. Writes nothing.
+run: build
+	./$(BIN) --info --title "md-dialog" \
+		--text "Sample dialog from make run. Press OK to close."
 
 test-unit:
 	$(ZIG) build test

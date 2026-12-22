@@ -40,10 +40,23 @@ Double-clicking an archive (or choosing **Open With > md-archive**) mounts it re
 make              # Build release binary (with RAR support)
 make RAR=false    # Build without RAR codecs/handlers
 make test         # Run Zig unit tests + Python integration tests
+make run          # Build, then mount an archive as double-clicking it would (FILE=path; a sample zip if empty)
 make install      # Install ~/.local/bin/md-archive and ~/.local/share/applications/md-archive.desktop
 make install-tap  # Print the sudo command to install md-archive.tap
 make uninstall    # Remove user-level install
 ```
+
+### Trying it from the checkout (`make run`)
+
+`make run FILE=/path/to/archive.7z` mounts that archive read-only and opens Thunar on it, the same as `md-archive open`. With no `FILE`, a small sample zip is written to `${XDG_CACHE_HOME:-~/.cache}/md-archive/samples/sample.zip` and mounted. Nothing is installed and nothing is written into the repo.
+
+To unmount, close Thunar and run:
+
+```sh
+./zig-out/bin/md-archive umount /path/to/archive.7z   # or the mountpoint under $XDG_RUNTIME_DIR/minidesktop/archives/
+```
+
+The mount also unmounts itself after an idle timeout (see `--idle-timeout`).
 
 ### Setting up thunar-archive-plugin
 

@@ -5,6 +5,7 @@ BINDIR := $(PREFIX)/bin
 APPDIR := $(PREFIX)/share/md-wallpaper
 DESKTOPDIR := $(PREFIX)/share/applications
 ICONDIR := $(PREFIX)/share/icons/hicolor/scalable/apps
+AEROGEL_DIR ?= ../aerogel
 
 .PHONY: all build dist testdata test e2e run install uninstall clean
 
@@ -27,8 +28,15 @@ test:
 e2e: build testdata
 	python3 scripts/e2e_test.py
 
+# Opens the app from this checkout (no install). Builds the aerogel daemon from the
+# submodule and runs it from there. Its web app profile is aerogel's own (webapps/ under
+# aerogel's data folder), the same one `make install` uses. FILE is an image opened
+# read-only; without it the start page is shown.
 run: build
-	./zig-out/bin/md-wallpaper $(FILE)
+	$(MAKE) -C $(AEROGEL_DIR) build
+	env MD_WALLPAPER_APP_DIR=$(CURDIR)/dist \
+		PATH=$(abspath $(AEROGEL_DIR))/zig-out/bin:$$PATH \
+		./zig-out/bin/md-wallpaper $(if $(FILE),"$(abspath $(FILE))")
 
 install: build
 	install -d $(BINDIR) $(APPDIR) $(DESKTOPDIR) $(ICONDIR)

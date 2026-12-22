@@ -2,17 +2,31 @@ ZIG ?= $(shell command -v zig 2>/dev/null || echo $(HOME)/.local/bin/zig)
 PREFIX ?= $(HOME)/.local
 BINDIR = $(PREFIX)/bin
 DESKTOPDIR = $(PREFIX)/share/applications
+# Runtime state for `make run` lives in one folder, outside the repo.
+SAMPLE_DIR ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/md-archive/samples
+SAMPLE = $(SAMPLE_DIR)/sample.zip
 OPTIMIZE ?= ReleaseFast
 RAR ?= true
 
 ZIG_FLAGS = -Doptimize=$(OPTIMIZE) -Drar=$(RAR)
 
-.PHONY: all build test test-unit test-integration install install-tap uninstall clean
+.PHONY: all build run test test-unit test-integration install install-tap uninstall clean
 
 all: build
 
 build:
 	$(ZIG) build $(ZIG_FLAGS)
+
+# Mounts an archive the way double-clicking it does (md-archive open). FILE is the
+# archive; without it a small sample zip is written under $(SAMPLE_DIR).
+# Unmount with: ./zig-out/bin/md-archive umount <archive-or-mountpoint>
+run: build
+	@mkdir -p $(SAMPLE_DIR)
+	@if [ -n "$(FILE)" ]; then f="$(abspath $(FILE))"; else f="$(SAMPLE)"; fi; \
+	if [ -z "$(FILE)" ] && [ ! -f "$$f" ]; then \
+		python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("hello.txt","Hello from make run\n"); z.writestr("folder/notes.txt","Sample archive written by make run.\n"); z.close()' "$$f"; \
+	fi; \
+	./zig-out/bin/md-archive open "$$f"
 
 test: test-unit test-integration
 

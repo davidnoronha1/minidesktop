@@ -138,9 +138,12 @@ Startup (`MD_DIALOG_TRACE_STARTUP=1`, 3 runs of `--info --text bench`):
 
 ## Build, install, and test
 
+`make run` builds and shows a sample `--info` dialog from this checkout. It installs nothing and writes no files.
+
 ```sh
 make                         # builds zig-out/bin/md-dialog (GTK=true WEB=false)
 make GTK=true WEB=true       # builds with both frontends
+make run                     # shows a sample dialog from this checkout (opens a window)
 make install                 # installs to ~/.local/bin/md-dialog
 make uninstall               # removes ~/.local/bin/md-dialog
 make test                    # runs Zig unit tests + tests/integration.sh
