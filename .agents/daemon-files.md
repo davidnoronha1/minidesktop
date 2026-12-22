@@ -1,4 +1,6 @@
-RESUMING. You worked on aerogel's daemon mode earlier in this conversation. Since then your work was verified, merged onto the file-grants branch, and committed. Re-read the current code before changing anything.
+You're continuing earlier work on aerogel's daemon mode, done by another agent. That work was verified, merged onto the file-grants branch, and committed. Read the current code before changing anything.
+
+DO ONLY TASK 1 for now. Task 2 (non-blocking HTTP) is on hold until the user picks a design; it will follow in this session. Don't start it, and don't restructure acceptHttpConnections/handleConnection.
 
 Where things stand:
 - Work in /home/david/Projects/aerogel on branch `file-capability`. It's now at 105c7d8 and pushed to GitHub. The /home/david/Projects/aerogel-daemon worktree and the daemon-mode branch no longer exist.
@@ -25,12 +27,12 @@ Right now `acceptHttpConnections` calls `handleConnection` synchronously on the 
   - grants isolated across app origins (404)
   - revocation on window close and on app unload
   - launch-argument files getting tokens
-  - a stalled reader not blocking a second request
+  - (the stalled-reader test belongs to Task 2: skip it for now)
 - Live, with /usr/bin/chromium, your own --socket, and an isolated XDG_DATA_HOME:
   - launch a daemon app with a file argument
-  - fetch a large sparse file (1 GiB) by Range from the page while a second window keeps loading and responding
+  - fetch ranges of a large sparse file (1 GiB) from the page through the grant
   - cold, warm and reuse launch times (now 490 / 96 / 6 ms; must not regress noticeably)
-  - threads and RSS idle, with 1 app, and during a large transfer
+  - threads and RSS idle and with 1 app
 - Shut down every daemon and Chromium you start. Kill only processes you started.
 
 ## Report back

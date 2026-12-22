@@ -62,3 +62,14 @@ The opencode sessions above are still there as a fallback.
   log logs/daemon-files-agy.log, working in ~/Projects/aerogel (uncommitted).
 - agy agent: md-wallpaper on any Wayland compositor + X11 (new
   conversation), brief wallpaper-portable.md, log logs/wallpaper-portable-agy.log.
+
+## Update 2026-12-22 (agy quota out again; on opencode)
+- agy hit its 429 quota limit (reset about 4 h later); both agents moved to opencode DeepSeek.
+- Daemon Task 1 (file grants): opencode session ses_d636869e0ffeePqoIhr1qw6QKW,
+  log logs/daemon-files-oc.log. When it finishes: check it, then continue the SAME
+  session with daemon-transfer.md (Task 2, the design the user approved: portable
+  platform layer, non-blocking sliced transfers, one save worker on demand, and
+  fixing the older macOS/Windows build errors).
+- md-wallpaper portable: opencode, log logs/wallpaper-portable-oc.log.
+- User rule: aerogel (and the daemon) must be easy to port: OS calls only behind
+  src-zig/daemon/platform/. minidesktop itself may stay Linux-only.
