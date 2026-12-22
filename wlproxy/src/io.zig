@@ -211,6 +211,20 @@ pub fn connectUpstream(path: []const u8) !linux.fd_t {
     return fd;
 }
 
+/// Bind the widgets' control socket (datagrams, mode 0600), replacing a stale one.
+pub fn createControlSocket(path: []const u8) !linux.fd_t {
+    const sa = try makeSockaddrUn(path);
+    const rc = linux.socket(linux.AF.UNIX, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
+    if (linux.errno(rc) != .SUCCESS) return error.SocketFailed;
+    const fd: linux.fd_t = @intCast(rc);
+    errdefer _ = linux.close(fd);
+    _ = linux.unlink(@ptrCast(&sa.addr.path));
+    const old_umask = setUmask(0o177);
+    defer _ = setUmask(old_umask);
+    if (linux.errno(linux.bind(fd, @ptrCast(&sa.addr), sa.len)) != .SUCCESS) return error.BindFailed;
+    return fd;
+}
+
 pub const ByteQueue = struct {
     buf: std.ArrayList(u8) = .empty,
     head: usize = 0,
@@ -538,6 +552,17 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
         _ = linux.close(opts.pidfd);
     };
 
+    var control_fd: linux.fd_t = -1;
+    if (opts.config.controlPath()) |path| {
+        control_fd = createControlSocket(path) catch |err| blk: {
+            logStderrFmt("control socket '{s}': {s}", .{ path, @errorName(err) });
+            break :blk -1;
+        };
+    }
+    defer if (control_fd >= 0) {
+        _ = linux.close(control_fd);
+    };
+
     var clients: std.ArrayList(*Client) = .empty;
     defer {
         for (clients.items) |c| c.deinit(alloc);
@@ -603,6 +628,12 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
             break :idx i;
         } else null;
 
+        const control_idx: ?usize = if (control_fd >= 0) idx: {
+            const i = pfds.items.len;
+            pfds.append(alloc, .{ .fd = control_fd, .events = linux.POLL.IN, .revents = 0 }) catch break;
+            break :idx i;
+        } else null;
+
         // Per-client slots (2 per client: client_fd, upstream_fd).
         const clients_base = pfds.items.len;
         var ok_pfds = true;
@@ -648,6 +679,22 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
             }
         }
 
+        if (control_idx) |i| {
+            if ((pfds.items[i].revents & linux.POLL.IN) != 0) {
+                var datagram: [128]u8 = undefined;
+                while (true) {
+                    const rc = linux.read(control_fd, &datagram, datagram.len);
+                    if (linux.errno(rc) != .SUCCESS) break;
+                    // Flushed with the rest of each client's requests below.
+                    for (clients.items) |c| {
+                        c.translator.control(datagram[0..rc], &c.c2s_out.buf) catch {
+                            c.dead = true;
+                        };
+                    }
+                }
+            }
+        }
+
         // Service existing clients.
         for (clients.items, 0..) |c, ci| {
             const c_rev = pfds.items[clients_base + ci * 2].revents;
@@ -675,6 +722,9 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
                         .data => |d| {
                             if (c.rec_c2s_fd >= 0) writeAllFd(c.rec_c2s_fd, recv_buf[0..d.nbytes]);
                             if (d.nfds > 0) {
+                                if (opts.config.hasKeys()) {
+                                    for (fd_buf[0..d.nfds]) |f| c.translator.keyer.offerFd(f);
+                                }
                                 c.c2s_fds.appendSlice(alloc, fd_buf[0..d.nfds]) catch {
                                     for (fd_buf[0..d.nfds]) |f| _ = linux.close(f);
                                     c.dead = true;

@@ -8,7 +8,7 @@ protocols untouched.
 See `../WL_PROXY_DESIGN.md` for the full design. This directory implements
 steps 1 and 2 (pass-through with `SCM_RIGHTS` forwarding, and widget
 conversion with config file, popups, decorations, synthetic configures, and
-`delete_id` tracking). No control socket is implemented yet.
+`delete_id` tracking). Of the control socket, only resizing exists (`control=` below).
 
 ## Build and test
 
@@ -57,6 +57,12 @@ Supported keys:
 - `exclusive=N` (default `0`)
 - `keyboard=none|on-demand|exclusive` (default `none`)
 - `output=NAME` (optional `wl_output` name)
+- `control=PATH` (optional): a datagram socket the proxy creates. `HEIGHT KEYBOARD [X Y WIDTH HEIGHT]`
+  sets the surface height (never below `size`), whether it takes the keyboard on demand, and a
+  rectangle that takes input besides the top `size` rows. The rest lets clicks through.
+- `key=RRGGBB:RRGGBBAA` (optional, up to 4): rewrite pixels of exactly the first colour as the
+  second, in the client's shm buffers, for see-through widgets. Frames stay blank until one
+  contains a key.
 
 ## Behavior notes
 

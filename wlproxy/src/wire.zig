@@ -164,10 +164,32 @@ pub const wl_compositor = struct {
 pub const wl_surface = struct {
     // requests
     pub const req_destroy: u16 = 0;
+    pub const req_attach: u16 = 1; // (buffer: object<wl_buffer>?, x: int, y: int)
+    pub const req_set_opaque_region: u16 = 4; // (region: object<wl_region>?)
+    pub const req_set_input_region: u16 = 5; // (region: object<wl_region>?)
     pub const req_commit: u16 = 6;
 };
 
 pub const wl_region = struct {
+    // requests
+    pub const req_destroy: u16 = 0;
+    pub const req_add: u16 = 1; // (x: int, y: int, width: int, height: int)
+    pub const req_subtract: u16 = 2; // (x: int, y: int, width: int, height: int)
+};
+
+pub const wl_shm = struct {
+    // requests
+    pub const req_create_pool: u16 = 0; // (id: new_id<wl_shm_pool>, fd, size: int)
+};
+
+pub const wl_shm_pool = struct {
+    // requests
+    pub const req_create_buffer: u16 = 0; // (id: new_id<wl_buffer>, offset, width, height, stride: int, format: uint)
+    pub const req_destroy: u16 = 1;
+    pub const req_resize: u16 = 2; // (size: int)
+};
+
+pub const wl_buffer = struct {
     // requests
     pub const req_destroy: u16 = 0;
 };

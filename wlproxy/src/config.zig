@@ -12,6 +12,8 @@
 //!   exclusive=N
 //!   keyboard=none|on-demand|exclusive
 //!   output=NAME
+//!   control=PATH         datagrams sent to this socket set height, keyboard and input area
+//!   key=RRGGBB:RRGGBBAA  show pixels of the first (opaque) colour as the second; repeatable
 
 const std = @import("std");
 const wire = @import("wire.zig");
@@ -29,6 +31,24 @@ pub const Keyboard = enum(u32) {
     on_demand = wire.zwlr_layer_surface_v1.kb_on_demand,
 };
 
+pub const max_keys = 4;
+
+/// One key colour, as little-endian ARGB8888 words; `to` has premultiplied alpha.
+pub const Key = struct { from: u32, to: u32 };
+
+fn parseKey(val: []const u8) !Key {
+    if (val.len != 15 or val[6] != ':') return error.InvalidKey;
+    const from = try std.fmt.parseInt(u24, val[0..6], 16);
+    const to = try std.fmt.parseInt(u32, val[7..], 16);
+    const a = to & 0xff;
+    var out: u32 = a << 24;
+    for ([_]u5{ 0, 8, 16 }) |shift| {
+        const channel = (to >> (shift + 8)) & 0xff;
+        out |= ((channel * a + 127) / 255) << shift;
+    }
+    return .{ .from = 0xff00_0000 | @as(u32, from), .to = out };
+}
+
 pub const Rule = struct {
     pattern: []const u8,
     is_prefix: bool,
@@ -43,6 +63,14 @@ pub const Rule = struct {
     exclusive: i32 = 0,
     keyboard: Keyboard = .none,
     output: ?[]const u8 = null,
+    /// Path of the datagram socket that resizes this widget (see translator.Request).
+    control: ?[]const u8 = null,
+    key_buf: [max_keys]Key = undefined,
+    key_count: usize = 0,
+
+    pub fn keys(self: *const Rule) []const Key {
+        return self.key_buf[0..self.key_count];
+    }
 
     pub fn matches(self: *const Rule, app_id: []const u8) bool {
         if (self.is_prefix) {
@@ -75,6 +103,21 @@ pub const Config = struct {
 
     pub fn deinit(self: *Config) void {
         self.arena.deinit();
+    }
+
+    pub fn hasKeys(self: *const Config) bool {
+        for (self.rules) |r| {
+            if (r.key_count > 0) return true;
+        }
+        return false;
+    }
+
+    /// The control socket to create. All rules that have one share it.
+    pub fn controlPath(self: *const Config) ?[]const u8 {
+        for (self.rules) |r| {
+            if (r.control) |path| return path;
+        }
+        return null;
     }
 
     pub fn match(self: *const Config, app_id: []const u8) ?*const Rule {
@@ -245,6 +288,20 @@ pub const Config = struct {
                         return error.InvalidConfig;
                     }
                     rule.output = try aa.dupe(u8, val);
+                } else if (std.mem.eql(u8, key, "control")) {
+                    if (val.len == 0) {
+                        if (err_out) |eb| eb.set("line {d}: control cannot be empty", .{line_no});
+                        return error.InvalidConfig;
+                    }
+                    rule.control = try aa.dupe(u8, val);
+                } else if (std.mem.eql(u8, key, "key")) {
+                    const parsed = parseKey(val) catch null;
+                    if (parsed == null or rule.key_count == max_keys) {
+                        if (err_out) |eb| eb.set("line {d}: invalid or too many key '{s}'", .{ line_no, val });
+                        return error.InvalidConfig;
+                    }
+                    rule.key_buf[rule.key_count] = parsed.?;
+                    rule.key_count += 1;
                 } else {
                     if (err_out) |eb| eb.set("line {d}: unknown key '{s}'", .{ line_no, key });
                     return error.InvalidConfig;

@@ -1,7 +1,7 @@
 # md-layer-proxy: design
 
 **Status:** 2026-12-22. Steps 1 and 2 of the plan, plus popups, decorations and keyboard focus, work in a
-nested niri (`wlproxy/`). The control socket is not started. aerogel has the two hooks this needs
+nested niri (`wlproxy/`). The control socket only resizes (see [Popouts and transparency](#popouts-and-transparency)). aerogel has the two hooks this needs
 (`--browser-wrapper` and `windowIdentity`). [What is verified](#what-is-verified-and-what-is-not)
 separates checked facts from assumptions.
 
@@ -32,14 +32,15 @@ Chromium believes it has a normal window. niri believes it has a normal panel.
 
 - No Chromium patch and no `LD_PRELOAD`.
 - Ordinary windows on the same connection behave exactly as without the proxy.
-- No pixel copies: buffers are file descriptors, which are passed on.
+- No pixel copies: buffers are file descriptors, which are passed on. Only `key` rules touch pixels,
+  in place.
 - Unknown protocols pass through without the proxy having to understand them.
 
 ### Non-goals
 
 - Turning arbitrary apps into panels. Only aerogel widgets are targeted.
 - X11, or compositors without `zwlr_layer_shell_v1`.
-- Making Chromium pages transparent (see [Open questions](#open-questions)).
+- Real Chromium transparency; `key` rules imitate it (see [Popouts and transparency](#popouts-and-transparency)).
 
 ## Choosing which windows to convert
 
@@ -205,6 +206,30 @@ place chrome-<id>-Default anchor=top,right margin=4,8,0,0 size=400x600
 Live changes are sent as layer-surface requests followed by a surface commit. That commit could
 also apply state Chromium has queued but not committed, so the proxy should wait for Chromium's
 next commit, and force one only after a short timeout.
+
+### Popouts and transparency
+
+Two optional rule keys let one widget show popouts without a second window (md-bar's panels):
+
+```
+control=PATH          datagram socket: "HEIGHT KEYBOARD [X Y WIDTH HEIGHT]"
+key=RRGGBB:RRGGBBAA   show pixels of the first colour as the second (up to 4)
+```
+
+A datagram sends `set_size`, `set_keyboard_interactivity` and an input region (the rule's strip
+plus the rectangle) and commits, unless the client is between `attach` and `commit`. The
+exclusive zone is unchanged. The region is the `wl_region` that stands in for the decoration,
+because the proxy can't allocate object IDs of its own. A window title would need no socket, but
+Chromium delays title changes by 200 ms.
+
+niri gives an on-demand surface the keyboard only on a click made while it is already on-demand,
+so a page asks for the keyboard as the pointer reaches a button that opens a popout.
+
+With `key`, the proxy maps the client's shm pools, rewrites exact key pixels in each committed
+ARGB buffer (all of it, as Chromium carries pixels between buffers) and clears the surface's
+opaque region. Frames are blanked until one holds a key, which hides Chromium's white first
+frame. Pools are paired with descriptors by kind: `create_pool` is the only request that passes
+a regular file.
 
 ## Process and launching
 

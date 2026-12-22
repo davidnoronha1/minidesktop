@@ -5,6 +5,10 @@ const config_mod = @import("config.zig");
 const translator_mod = @import("translator.zig");
 const io = @import("io.zig");
 
+test {
+    _ = @import("keyer.zig");
+}
+
 const Msg = struct {
     header: wire.Header,
     bytes: []const u8,
@@ -630,6 +634,92 @@ test "split at every byte offset produces identical output" {
 
         try std.testing.expectEqualSlices(u8, ref_c2s.items, c2s.items);
         try std.testing.expectEqualSlices(u8, ref_s2c.items, s2c.items);
+    }
+}
+
+/// The opcodes sent to `object`, in order.
+fn opcodesFor(msgs: []const Msg, object: u32, out: []u16) []u16 {
+    var n: usize = 0;
+    for (msgs) |m| {
+        if (m.header.object_id != object) continue;
+        out[n] = m.header.opcode;
+        n += 1;
+    }
+    return out[0..n];
+}
+
+test "a control datagram resizes a widget, sets its input region and keyboard" {
+    const alloc = std.testing.allocator;
+    var cfg = try config_mod.Config.parse(alloc, "bar layer=top anchor=top,left,right size=0x34 exclusive=34 control=/run/bar.sock key=010302:00000000 key=1d1e2f:ff000080\n");
+    defer cfg.deinit();
+    try std.testing.expectEqualSlices(config_mod.Key, &.{ .{ .from = 0xff010302, .to = 0 }, .{ .from = 0xff1d1e2f, .to = 0x80800000 } }, cfg.rules[0].keys());
+
+    var t = translator_mod.Translator.init(alloc, &cfg);
+    defer t.deinit();
+    try setupGlobals(&t, alloc, true);
+
+    var req: std.ArrayList(u8) = .empty;
+    defer req.deinit(alloc);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(alloc);
+    var events: std.ArrayList(u8) = .empty;
+    defer events.deinit(alloc);
+    try appendGetXdgSurface(&req, alloc, 6, 44, 39);
+    try appendGetToplevel(&req, alloc, 44, 45);
+    try appendGetToplevelDecoration(&req, alloc, 7, 46, 45);
+    try appendSetAppId(&req, alloc, 45, "bar");
+    try appendU32Msg(&req, alloc, 39, wire.wl_surface.req_set_opaque_region, 50); // dropped
+    try appendU32Msg(&req, alloc, 39, wire.wl_surface.req_attach, 51);
+    try appendCommit(&req, alloc, 39);
+    try t.feedClient(req.items, 0, &out, &events);
+    var buf: [16]u16 = undefined;
+    {
+        const msgs = try parseAll(alloc, out.items);
+        defer alloc.free(msgs);
+        // attach, then the proxy's own opaque and input regions, then the commit.
+        try std.testing.expectEqualSlices(u16, &.{
+            wire.wl_surface.req_attach,
+            wire.wl_surface.req_set_opaque_region,
+            wire.wl_surface.req_set_input_region,
+            wire.wl_surface.req_commit,
+        }, opcodesFor(msgs, 39, &buf));
+    }
+
+    out.clearRetainingCapacity();
+    try t.control("400 1 500 34 360 366", &out);
+    {
+        const msgs = try parseAll(alloc, out.items);
+        defer alloc.free(msgs);
+        try std.testing.expectEqualSlices(u16, &.{
+            wire.zwlr_layer_surface_v1.req_set_size,
+            wire.zwlr_layer_surface_v1.req_set_keyboard_interactivity,
+        }, opcodesFor(msgs, 45, &buf));
+        // The decoration's stand-in region: emptied, the bar's strip, the panel.
+        try std.testing.expectEqualSlices(u16, &.{
+            wire.wl_region.req_subtract,
+            wire.wl_region.req_add,
+            wire.wl_region.req_add,
+        }, opcodesFor(msgs, 46, &buf));
+        try std.testing.expectEqualSlices(u16, &.{
+            wire.wl_surface.req_set_input_region,
+            wire.wl_surface.req_commit,
+        }, opcodesFor(msgs, 39, &buf));
+    }
+
+    // Between an attach and its commit, the proxy must not commit for the client.
+    req.clearRetainingCapacity();
+    out.clearRetainingCapacity();
+    try appendU32Msg(&req, alloc, 39, wire.wl_surface.req_attach, 51);
+    try t.feedClient(req.items, 0, &out, &events);
+    try t.control("34 0", &out);
+    try t.control("nonsense", &out);
+    {
+        const msgs = try parseAll(alloc, out.items);
+        defer alloc.free(msgs);
+        try std.testing.expectEqualSlices(u16, &.{
+            wire.wl_surface.req_attach,
+            wire.wl_surface.req_set_input_region,
+        }, opcodesFor(msgs, 39, &buf));
     }
 }
 

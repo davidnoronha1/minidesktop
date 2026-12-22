@@ -8,10 +8,39 @@
 const std = @import("std");
 const wire = @import("wire.zig");
 const config_mod = @import("config.zig");
+const Keyer = @import("keyer.zig").Keyer;
 
 pub const hold_timeout_ms: u64 = 100;
 const max_synth_serials: usize = 64;
 const synth_serial_base: u32 = 0xF000_0001;
+/// Larger than any output; the compositor clips input regions to the surface.
+const region_huge: i32 = 1 << 20;
+const max_surface_height: u32 = 4096;
+
+const Rect = struct { x: i32, y: i32, w: i32, h: i32 };
+
+/// A datagram on a widget's control socket: `HEIGHT KEYBOARD [X Y WIDTH HEIGHT]`. The
+/// rectangle takes input besides the rule's own strip at the top.
+const Request = struct {
+    height: u32,
+    keyboard: bool,
+    area: ?Rect = null,
+
+    fn parse(text: []const u8) ?Request {
+        var it = std.mem.tokenizeAny(u8, text, " \n");
+        var out: Request = .{
+            .height = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null,
+            .keyboard = std.mem.eql(u8, it.next() orelse return null, "1"),
+        };
+        var nums: [4]i32 = undefined;
+        for (&nums, 0..) |*n, i| {
+            const tok = it.next() orelse return if (i == 0) out else null;
+            n.* = std.fmt.parseInt(i32, tok, 10) catch return null;
+        }
+        out.area = .{ .x = nums[0], .y = nums[1], .w = nums[2], .h = nums[3] };
+        return out;
+    }
+};
 
 pub const LogFn = *const fn (ctx: ?*anyopaque, msg: []const u8) void;
 
@@ -26,7 +55,15 @@ const WidgetState = struct {
     wl_surface_id: u32,
     ls_version: u32,
     rule: *const config_mod.Rule,
-    ref_count: u8 = 2, // 1 for A, 1 for B; freed on delete_id when 0
+    ref_count: u8 = 2, // 1 each for A, B and the wl_surface; freed on delete_id when 0
+    /// The wl_region standing in for the decoration, reused to hold the input region.
+    region_id: ?u32 = null,
+    /// Buffer attached since the last commit (0 detaches).
+    pending_buffer: ?u32 = null,
+    mapped: bool = false,
+    /// A frame with a key colour has been seen, so the page has painted.
+    painted: bool = false,
+    input_region_set: bool = false,
     configured: bool = false,
     last_w: u32 = 0,
     last_h: u32 = 0,
@@ -63,6 +100,10 @@ const ObjectInfo = union(enum) {
     wl_compositor,
     wl_output,
     wl_seat,
+    wl_shm,
+    wl_shm_pool,
+    wl_buffer,
+    wl_surface: *WidgetState, // a widget's surface
     wl_keyboard,
     wl_pointer,
     xdg_wm_base,
@@ -122,14 +163,19 @@ pub const Translator = struct {
     // Synthetic configure serial generator.
     next_synth_serial: u32 = synth_serial_base,
 
+    /// Only fed when a rule has key colours.
+    keyer: Keyer,
+
     pub fn init(alloc: std.mem.Allocator, config: *const config_mod.Config) Translator {
         return .{
             .alloc = alloc,
             .config = config,
+            .keyer = .init(alloc),
         };
     }
 
     pub fn deinit(self: *Translator) void {
+        self.keyer.deinit();
         self.c2s_partial.deinit(self.alloc);
         self.s2c_partial.deinit(self.alloc);
         self.hold_buf.deinit(self.alloc);
@@ -155,6 +201,7 @@ pub const Translator = struct {
         const ws = switch (info) {
             .layer_shell => |w| w,
             .layer_surface => |w| w,
+            .wl_surface => |w| w,
             else => return,
         };
         ws.ref_count -= 1;
@@ -480,6 +527,10 @@ pub const Translator = struct {
                 owns_ws = false;
                 try self.putObject(tid, .{ .layer_surface = ws });
                 ws.ref_count = 2;
+                if (rule.control != null or rule.key_count > 0) {
+                    try self.putObject(h.wl_surface_id, .{ .wl_surface = ws });
+                    ws.ref_count = 3;
+                }
 
                 skip_a_off = h.get_xdg_surface_offset;
                 skip_b_off = h.get_toplevel_offset;
@@ -568,6 +619,127 @@ pub const Translator = struct {
         }
     }
 
+    fn writeRequest(self: *Translator, out: *std.ArrayList(u8), object: u32, opcode: u16, args: []const u32) Error!void {
+        const s = try wire.beginMessage(out, self.alloc, object, opcode);
+        for (args) |a| try wire.writeU32(out, self.alloc, a);
+        wire.endMessage(out, s);
+    }
+
+    fn writeRect(self: *Translator, out: *std.ArrayList(u8), region: u32, opcode: u16, rect: Rect) Error!void {
+        try self.writeRequest(out, region, opcode, &.{ @bitCast(rect.x), @bitCast(rect.y), @bitCast(rect.w), @bitCast(rect.h) });
+    }
+
+    /// Fill the widget's input region: the rule's strip at the top, plus `area`. The rest of a
+    /// grown surface lets clicks through.
+    fn writeInputRegion(self: *Translator, ws: *const WidgetState, area: ?Rect, c2s_out: *std.ArrayList(u8)) Error!void {
+        const region = ws.region_id orelse return;
+        try self.writeRect(c2s_out, region, wire.wl_region.req_subtract, .{ .x = 0, .y = 0, .w = region_huge, .h = region_huge });
+        try self.writeRect(c2s_out, region, wire.wl_region.req_add, .{ .x = 0, .y = 0, .w = region_huge, .h = @intCast(@min(ws.rule.height, max_surface_height)) });
+        if (area) |a| try self.writeRect(c2s_out, region, wire.wl_region.req_add, a);
+    }
+
+    /// Handle a datagram from the control socket, for every controlled widget of this client.
+    pub fn control(self: *Translator, text: []const u8, c2s_out: *std.ArrayList(u8)) Error!void {
+        const req = Request.parse(text) orelse return;
+        var it = self.objects.valueIterator();
+        while (it.next()) |info| {
+            if (info.* == .layer_surface and info.layer_surface.rule.control != null) {
+                try self.applyRequest(info.layer_surface, req, c2s_out);
+            }
+        }
+    }
+
+    fn applyRequest(self: *Translator, ws: *WidgetState, req: Request, c2s_out: *std.ArrayList(u8)) Error!void {
+        const height = std.math.clamp(req.height, ws.rule.height, @max(ws.rule.height, max_surface_height));
+        const keyboard: u32 = if (req.keyboard and ws.ls_version >= 4)
+            wire.zwlr_layer_surface_v1.kb_on_demand
+        else
+            @intFromEnum(ws.rule.keyboard);
+        try self.writeRequest(c2s_out, ws.surface_id, wire.zwlr_layer_surface_v1.req_set_size, &.{ ws.rule.width, height });
+        try self.writeRequest(c2s_out, ws.surface_id, wire.zwlr_layer_surface_v1.req_set_keyboard_interactivity, &.{keyboard});
+        try self.writeInputRegion(ws, if (height > ws.rule.height) req.area else null, c2s_out);
+        if (ws.region_id) |region| {
+            try self.writeRequest(c2s_out, ws.wl_surface_id, wire.wl_surface.req_set_input_region, &.{region});
+            ws.input_region_set = true;
+        }
+        // The client may not repaint, so commit now; unless that would apply a half-sent frame.
+        if (ws.mapped and ws.pending_buffer == null) {
+            try self.writeRequest(c2s_out, ws.wl_surface_id, wire.wl_surface.req_commit, &.{});
+        }
+        self.log("widget B={d} asked for height {d}, keyboard {d}", .{ ws.surface_id, height, keyboard });
+    }
+
+    fn processSurfaceMsg(self: *Translator, ws: *WidgetState, msg: []const u8, hdr: wire.Header, c2s_out: *std.ArrayList(u8)) Error!void {
+        const keyed = ws.rule.key_count > 0;
+        switch (hdr.opcode) {
+            wire.wl_surface.req_attach => {
+                var r = try wire.Reader.init(msg);
+                ws.pending_buffer = try r.readU32();
+            },
+            // Chromium declares the whole window opaque, which keyed pixels aren't.
+            wire.wl_surface.req_set_opaque_region => if (keyed) return,
+            wire.wl_surface.req_set_input_region => if (ws.rule.control != null) {
+                if (ws.region_id) |region| {
+                    try self.writeRequest(c2s_out, hdr.object_id, hdr.opcode, &.{region});
+                    ws.input_region_set = true;
+                    return;
+                }
+            },
+            wire.wl_surface.req_commit => {
+                if (ws.pending_buffer) |buffer| {
+                    if (buffer != 0) {
+                        if (keyed) {
+                            // Until the page has painted, the window is Chromium's blank white.
+                            if (self.keyer.apply(buffer, ws.rule.keys())) {
+                                ws.painted = true;
+                            } else if (!ws.painted) {
+                                self.keyer.clear(buffer);
+                            }
+                            // Also undoes an opaque region set before this was known to be a widget.
+                            if (!ws.mapped) try self.writeRequest(c2s_out, hdr.object_id, wire.wl_surface.req_set_opaque_region, &.{0});
+                        }
+                        if (ws.rule.control != null and !ws.input_region_set) {
+                            if (ws.region_id) |region| {
+                                try self.writeRequest(c2s_out, hdr.object_id, wire.wl_surface.req_set_input_region, &.{region});
+                                ws.input_region_set = true;
+                            }
+                        }
+                    }
+                    ws.mapped = buffer != 0;
+                    ws.pending_buffer = null;
+                }
+            },
+            else => {},
+        }
+        try c2s_out.appendSlice(self.alloc, msg);
+    }
+
+    /// Follow the shm objects, to know the memory behind a widget's buffers.
+    fn trackShm(self: *Translator, obj: ObjectInfo, msg: []const u8, hdr: wire.Header) Error!void {
+        var r = try wire.Reader.init(msg);
+        switch (obj) {
+            .wl_shm => if (hdr.opcode == wire.wl_shm.req_create_pool) {
+                const id = try r.readU32();
+                const size = try r.readU32();
+                try self.putObject(id, .wl_shm_pool);
+                try self.keyer.createPool(id, size);
+            },
+            .wl_shm_pool => switch (hdr.opcode) {
+                wire.wl_shm_pool.req_create_buffer => {
+                    var v: [6]u32 = undefined;
+                    for (&v) |*x| x.* = try r.readU32();
+                    try self.putObject(v[0], .wl_buffer);
+                    try self.keyer.createBuffer(v[0], hdr.object_id, v[1], v[2], v[3], v[4], v[5]);
+                },
+                wire.wl_shm_pool.req_destroy => self.keyer.destroyPool(hdr.object_id),
+                wire.wl_shm_pool.req_resize => self.keyer.resizePool(hdr.object_id, try r.readU32()),
+                else => {},
+            },
+            .wl_buffer => if (hdr.opcode == wire.wl_buffer.req_destroy) self.keyer.destroyBuffer(hdr.object_id),
+            else => unreachable,
+        }
+    }
+
     fn emitSynthConfigure(self: *Translator, ws: *WidgetState, s2c_out: *std.ArrayList(u8)) Error!void {
         if (!ws.configured) return;
         const serial = self.next_synth_serial;
@@ -648,6 +820,8 @@ pub const Translator = struct {
                         try self.putObject(new_id, .wl_output);
                     } else if (std.mem.eql(u8, iface, "wl_seat")) {
                         try self.putObject(new_id, .wl_seat);
+                    } else if (std.mem.eql(u8, iface, "wl_shm") and self.config.hasKeys()) {
+                        try self.putObject(new_id, .wl_shm);
                     }
                 }
                 try c2s_out.appendSlice(self.alloc, msg);
@@ -664,6 +838,11 @@ pub const Translator = struct {
                 }
                 try c2s_out.appendSlice(self.alloc, msg);
             },
+            .wl_shm, .wl_shm_pool, .wl_buffer => {
+                try self.trackShm(obj, msg, hdr);
+                try c2s_out.appendSlice(self.alloc, msg);
+            },
+            .wl_surface => |ws| try self.processSurfaceMsg(ws, msg, hdr, c2s_out),
             .wl_compositor, .wl_output, .wl_keyboard, .wl_pointer => {
                 try c2s_out.appendSlice(self.alloc, msg);
             },
@@ -763,11 +942,16 @@ pub const Translator = struct {
                     if (self.objects.get(toplevel_id)) |tobj| {
                         if (tobj == .layer_surface) {
                             const comp_id = self.wl_compositor_id orelse return error.MalformedMessage;
+                            const ws = tobj.layer_surface;
                             try self.putObject(dec_id, .fake_decoration);
                             // Create a harmless wl_region with ID D to keep ID numbering intact.
                             const s1 = try wire.beginMessage(c2s_out, self.alloc, comp_id, wire.wl_compositor.req_create_region);
                             try wire.writeU32(c2s_out, self.alloc, dec_id);
                             wire.endMessage(c2s_out, s1);
+                            if (ws.rule.control != null) {
+                                ws.region_id = dec_id;
+                                try self.writeInputRegion(ws, null, c2s_out);
+                            }
                             // Reply with server-side decorations.
                             const s2 = try wire.beginMessage(s2c_out, self.alloc, dec_id, wire.zxdg_toplevel_decoration_v1.ev_configure);
                             try wire.writeU32(s2c_out, self.alloc, wire.zxdg_toplevel_decoration_v1.mode_server_side);
@@ -864,6 +1048,12 @@ pub const Translator = struct {
                     wire.zxdg_toplevel_decoration_v1.req_destroy => {
                         const s = try wire.beginMessage(c2s_out, self.alloc, hdr.object_id, wire.wl_region.req_destroy);
                         wire.endMessage(c2s_out, s);
+                        var it = self.objects.valueIterator();
+                        while (it.next()) |info| {
+                            if (info.* == .layer_surface and info.layer_surface.region_id == hdr.object_id) {
+                                info.layer_surface.region_id = null;
+                            }
+                        }
                     },
                     wire.zxdg_toplevel_decoration_v1.req_set_mode,
                     wire.zxdg_toplevel_decoration_v1.req_unset_mode,
