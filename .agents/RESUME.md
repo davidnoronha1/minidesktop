@@ -84,3 +84,8 @@ The opencode sessions above are still there as a fallback.
 - opencode's free limit is reached too (2026-12-22), so both tasks moved to Claude's own
   subagents: step A (platform layer) and md-wallpaper portable, which continues opencode's
   partial work (session/wayland/x11.zig; test count dropped from 22 to 10, to fix).
+- Step A verified and committed as aerogel ebce7e2 (94/94 tests passed, 4 cross-builds,
+  grep clean). Submodule bumped (3d1ee84). md-wallpaper portable committed (0822334).
+  Step B running on the same Claude subagent as step A.
+- Known pre-existing bug (not fixed yet): in standalone mode the aerogel process keeps
+  running after its Chromium exits (it logs "shutting down" but doesn't exit).
