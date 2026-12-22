@@ -356,8 +356,8 @@ test "widget conversion message-by-message, decoration, synthetic configure, clo
         try std.testing.expectEqual(@as(i32, 320), try r.readI32());
         try std.testing.expectEqual(@as(i32, 240), try r.readI32());
         const arr = try r.readArray();
-        try std.testing.expectEqual(@as(usize, 8), arr.len);
-        const want = [_]u32{ wire.xdg_toplevel.state_activated, wire.xdg_toplevel.state_fullscreen };
+        const want = [_]u32{ wire.xdg_toplevel.state_activated, 5, 6, 7, 8 }; // tiled on all edges
+        try std.testing.expectEqual(want.len * 4, arr.len);
         for (want, 0..) |w, idx| {
             try std.testing.expectEqual(w, std.mem.readInt(u32, arr[idx * 4 ..][0..4], .little));
         }
@@ -744,7 +744,7 @@ test "no set_window_geometry sequence can ever cause a set_size" {
     }
 }
 
-test "unset_fullscreen replies with synthetic fullscreen configure and swallows ack" {
+test "fullscreen requests are answered with a tiled configure and the ack is swallowed" {
     const alloc = std.testing.allocator;
     var cfg = try config_mod.Config.parse(alloc, "chrome-w* layer=top anchor=top,right size=360x260\n");
     defer cfg.deinit();
@@ -805,9 +805,12 @@ test "unset_fullscreen replies with synthetic fullscreen configure and swallows 
         try std.testing.expectEqual(@as(i32, 360), try tr.readI32());
         try std.testing.expectEqual(@as(i32, 260), try tr.readI32());
         const arr = try tr.readArray();
-        try std.testing.expectEqual(@as(usize, 8), arr.len);
-        try std.testing.expectEqual(wire.xdg_toplevel.state_activated, std.mem.readInt(u32, arr[0..4], .little));
-        try std.testing.expectEqual(wire.xdg_toplevel.state_fullscreen, std.mem.readInt(u32, arr[4..8], .little));
+        // Never reports fullscreen, whatever the client asked for.
+        const want = [_]u32{ wire.xdg_toplevel.state_activated, 5, 6, 7, 8 };
+        try std.testing.expectEqual(want.len * 4, arr.len);
+        for (want, 0..) |w, idx| {
+            try std.testing.expectEqual(w, std.mem.readInt(u32, arr[idx * 4 ..][0..4], .little));
+        }
 
         var sr = try wire.Reader.init(evs[1].bytes);
         const synth_serial = try sr.readU32();

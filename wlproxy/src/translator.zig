@@ -588,7 +588,10 @@ pub const Translator = struct {
     ) Error!void {
         const states = [_]u32{
             wire.xdg_toplevel.state_activated,
-            wire.xdg_toplevel.state_fullscreen,
+            wire.xdg_toplevel.state_tiled_left,
+            wire.xdg_toplevel.state_tiled_right,
+            wire.xdg_toplevel.state_tiled_top,
+            wire.xdg_toplevel.state_tiled_bottom,
         };
         {
             const s = try wire.beginMessage(s2c_out, self.alloc, ws.surface_id, wire.xdg_toplevel.ev_configure);
@@ -792,7 +795,7 @@ pub const Translator = struct {
                     },
                     wire.xdg_surface.req_set_window_geometry => {
                         // Configured size is authoritative; forwarding set_window_geometry
-                        // in fullscreen state causes Chromium and niri to resize each other forever.
+                        // would let the client resize the panel, which can loop with the compositor.
                         if (self.log_fn != null) {
                             var r = try wire.Reader.init(msg);
                             const x = try r.readI32();
@@ -837,7 +840,7 @@ pub const Translator = struct {
                                 wire.xdg_toplevel.req_unset_fullscreen => "unset_fullscreen",
                                 else => "state",
                             };
-                            self.log("widget B={d} {s} -> synth fullscreen configure", .{ ws.surface_id, req_name });
+                            self.log("widget B={d} {s} -> synth configure", .{ ws.surface_id, req_name });
                         }
                         try self.emitSynthConfigure(ws, s2c_out);
                     },

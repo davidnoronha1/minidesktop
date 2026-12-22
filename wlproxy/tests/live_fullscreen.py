@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Live test: unset_fullscreen (Esc, F11, JS exitFullscreen) must reply with
-synthetic fullscreen configure and settle without looping.
+"""Live test: a page that asks for fullscreen keeps its configured size, and the
+proxy and Chromium settle without looping.
 """
 
 import os
@@ -40,24 +40,19 @@ def main():
         dims_before = sess.eval_js(sid, "[innerWidth,innerHeight]")
         check("initial exact size", dims_before == [want_w, want_h], str(dims_before))
 
-        # Send Escape (tap and hold) and F11 via CDP.
-        for key, code, vk in [("Escape", "Escape", 27), ("F11", "F11", 122)]:
-            sess.call("Input.dispatchKeyEvent", sid, type="rawKeyDown", key=key, code=code, windowsVirtualKeyCode=vk)
-            if key == "Escape":
-                time.sleep(1.2)
-            sess.call("Input.dispatchKeyEvent", sid, type="keyUp", key=key, code=code, windowsVirtualKeyCode=vk)
-            time.sleep(0.6)
-
-        # Also attempt JS exitFullscreen() (safe no-op if not element-fullscreen).
-        js_res = sess.eval_js(sid, "(async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();return 'ok';}catch(e){return String(e);}})()")
-        print(f"[{tag}] INFO: JS exitFullscreen -> {js_res}")
+        js_res = sess.call("Runtime.evaluate", sid, expression="document.documentElement.requestFullscreen().then(()=>'ok',e=>String(e))", userGesture=True)
+        print(f"[{tag}] INFO: requestFullscreen -> {js_res}")
+        time.sleep(1.0)
+        dims_mid = sess.eval_js(sid, "[innerWidth,innerHeight]")
+        check("size unchanged after requestFullscreen", dims_mid == [want_w, want_h], str(dims_mid))
+        sess.call("Runtime.evaluate", sid, expression="document.exitFullscreen().catch(()=>0)", userGesture=True)
         time.sleep(1.0)
 
         # Verify widget settled at exact configured size and still lives on top layer.
         dims_after = sess.eval_js(sid, "[innerWidth,innerHeight]")
         dmode_after = sess.eval_js(sid, "['standalone','fullscreen','browser'].find(m=>matchMedia(`(display-mode:${m})`).matches)")
-        check("size unchanged after Esc/F11/exitFullscreen", dims_after == [want_w, want_h], f"after={dims_after}")
-        check("still in fullscreen display-mode", dmode_after == "fullscreen", f"mode={dmode_after}")
+        check("size unchanged after exitFullscreen", dims_after == [want_w, want_h], f"after={dims_after}")
+        check("back in standalone display-mode", dmode_after == "standalone", f"mode={dmode_after}")
 
         layers = sess.niri_msg("layers")
         wins = sess.niri_msg("windows")
@@ -70,15 +65,16 @@ def main():
         check("proxy socket removed", sock_gone)
 
         lines = sess.proxy_log_lines()
-        unset_lines = [l for l in lines if "unset_fullscreen" in l]
+        unset_lines = [l for l in lines if "set_fullscreen" in l]
         synth_lines = [l for l in lines if "synth configure" in l]
         swallowed = [l for l in lines if "swallowed synth ack_configure" in l]
         cfg_lines = [l for l in lines if "layer_surface#" in l and " configure " in l]
 
-        print(f"[{tag}] INFO: unset_fullscreen={len(unset_lines)} synth_configure={len(synth_lines)} swallowed_acks={len(swallowed)} real_configures={len(cfg_lines)}")
+        print(f"[{tag}] INFO: fullscreen_requests={len(unset_lines)} synth_configure={len(synth_lines)} swallowed_acks={len(swallowed)} real_configures={len(cfg_lines)}")
         for l in unset_lines + synth_lines + swallowed:
             print(f"[{tag}]   {l}")
 
+        check("Chromium really asked for fullscreen", len(unset_lines) >= 1, f"count={len(unset_lines)}")
         check("no synthetic configure loop", len(synth_lines) <= 10, f"count={len(synth_lines)}")
         check("every synthetic configure was acked or bounded", len(swallowed) <= len(synth_lines), f"swallowed={len(swallowed)} synth={len(synth_lines)}")
         check("no real layer_surface reconfigure loop", len(cfg_lines) <= 2, f"count={len(cfg_lines)}")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live test: inspect <select> dropdown lifetime in fullscreen state using
+"""Live test: inspect <select> dropdown lifetime using
 both real pointer input (zwlr_virtual_pointer_v1) and CDP click, logging
 timestamped xdg_popup events and saving screenshots over time.
 """
@@ -26,7 +26,7 @@ def run_case(proxy, mode, size):
     tag = f"popup-{mode}"
     want_w, want_h = (int(x) for x in size.lower().split("x"))
     margin_top, margin_right = 20, 20
-    # Wait past the ~3.8s fullscreen exit bubble by default.
+    # Let the window settle before clicking (seconds).
     wait_s = float(os.environ.get("W", "4.5"))
 
     conf = f"chrome-* layer=top anchor=top,right size={want_w}x{want_h} margin={margin_top},{margin_right},0,0 exclusive=0 keyboard=on-demand\n"
@@ -48,7 +48,7 @@ def run_case(proxy, mode, size):
         has_vp, out_size = vpointer.probe(sess.rt, sess.wl)
         print(f"[{tag}] INFO: virtual_pointer={has_vp} output_size={out_size}")
 
-        # Let fullscreen exit bubble clear (if W >= 4s).
+        # Let the window settle.
         if wait_s > 0:
             time.sleep(wait_s)
 

@@ -60,13 +60,18 @@ Supported keys:
 
 ## Behavior notes
 
-- Widget configures send `xdg_toplevel` states `{activated, fullscreen}` (no
-  `tiled_*`), and `xdg_surface.set_window_geometry` is dropped so the
-  configured size is authoritative.
-- `set_maximized`, `unset_maximized`, `set_fullscreen`, and `unset_fullscreen`
-  from the client are dropped and answered with a synthetic configure still
-  carrying `{activated, fullscreen}`; matching `ack_configure` serials are
-  swallowed.
+- Open widgets as plain app windows (`chromium --app=URL`), not installed PWAs.
+  Chromium always draws its own title bar and margin on PWAs. The app ID is
+  `chrome-<host>__<path>-<profile>`, so give each widget its own URL path.
+- Builds of Chromium without Google API keys show a warning bar above the page.
+  Setting `GOOGLE_API_KEY`, `GOOGLE_DEFAULT_CLIENT_ID` and
+  `GOOGLE_DEFAULT_CLIENT_SECRET` to any value (e.g. `no`) removes it.
+- Widget configures send `xdg_toplevel` states `{activated, tiled_*}`, and
+  `xdg_surface.set_window_geometry` is dropped so the configured size is
+  authoritative.
+- Maximize and fullscreen requests from the client are dropped and answered with
+  a synthetic configure carrying the same states and size; matching
+  `ack_configure` serials are swallowed.
 - `--log` prefixes lines with monotonic `[+<ms>ms]` timestamps and logs
   `xdg_popup` lifecycle, `wl_pointer`/`wl_keyboard` enter/leave/button events,
   dropped `set_window_geometry`, and synthetic configures.

@@ -83,6 +83,10 @@ class Session:
             "WAYLAND_DISPLAY": self.host_wayland,
             "RUST_LOG": "warn",
             "DBUS_SESSION_BUS_ADDRESS": "disabled:",
+            # Any value stops the "Google API keys are missing" bar, which would shrink the page.
+            "GOOGLE_API_KEY": "no",
+            "GOOGLE_DEFAULT_CLIENT_ID": "no",
+            "GOOGLE_DEFAULT_CLIENT_SECRET": "no",
         }
 
     def start(self, launch_wait=3.0):
@@ -137,7 +141,6 @@ class Session:
                 "--ozone-platform=wayland",
                 "--no-first-run",
                 "--no-default-browser-check",
-                "--enable-devtools-pwa-handler",
                 "--no-startup-window",
                 "--remote-debugging-pipe",
             ],
@@ -152,11 +155,18 @@ class Session:
         self.w3 = w3
         self.r4 = r4
 
-        self.call("PWA.install", manifestId=self.url, installUrlOrBundleUrl=self.url)
-        self.call("PWA.changeAppUserSettings", manifestId=self.url, displayMode="standalone")
-        res = self.call("PWA.launch", manifestId=self.url)
+        # An --app window, not an installed PWA: Chromium always draws its own frame on PWAs.
+        # This second process hands the URL to the running browser and exits.
+        self.call("Browser.getVersion")
+        res = subprocess.run(
+            ["chromium", f"--user-data-dir={self.tmp}/p", "--ozone-platform=wayland", f"--app={self.url}"],
+            env=dict(self.env, WAYLAND_DISPLAY=self.wl),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+        )
         time.sleep(launch_wait)
-        return res
+        return res.returncode
 
     def call(self, method, sid=None, timeout=12.0, **params):
         self.seq += 1

@@ -124,27 +124,35 @@ the matching `ack_configure`.
 | `layer_surface.configure(serial, w, h)` | `xdg_toplevel.configure(w, h, states)`, then `xdg_surface.configure(serial)` |
 | `layer_surface.closed` | `xdg_toplevel.close` |
 
-`states` contains `activated` and `fullscreen`. Tested with Chromium 159:
+`states` contains `activated` and the four `tiled_*` states.
 
-| States sent | Result for a 360x260 widget |
+### Which kind of Chromium window
+
+Widgets must be plain app windows (`chromium --app=URL`), **not installed PWAs**. In Chromium 159,
+`BrowserNativeWidgetAuraLinux::UseCustomFrame()` returns true for every PWA window, whatever the page,
+the manifest or the "use system title bar" setting says. A plain app window gets no Chromium frame as
+long as the compositor offers server-side decorations, and the proxy answers that it does.
+
+Tested with a 360x260 widget unless noted:
+
+| Window | Result |
 |---|---|
-| all four `tiled_*` | title bar with menu and close button, 10 px margin, never narrower than 500 px |
-| `fullscreen` | page only: no title bar, no margin, exactly 360x260 |
+| **`--app=URL`** | page only, exactly the configured size (160x60 also works), `display-mode: standalone` |
+| PWA | title bar, 10 px margin, never narrower than 500 px |
+| PWA with `browser.custom_chrome_frame = false` | same as PWA |
+| PWA with `window-controls-overlay` and `DesktopPWAsWindowControlsOverlayWithNoToggle` (600x400) | page fills the window, but Chromium draws an address, menu and close button in the corner; the margin stays |
+| PWA with `borderless` or `unframed` (600x400) | same as PWA; the code requires an Isolated Web App |
+| PWA told it is `fullscreen` | page only, but shows "To exit full screen" for about 4 seconds |
 
-Known side effects of `fullscreen`: Chromium shows its "To exit full screen" bubble for a few seconds
-when the widget opens, and the page sees `display-mode: fullscreen`.
+Consequences:
 
-Other ways to remove the title bar, tested with the same widget:
-
-| Approach | Result |
-|---|---|
-| `browser.custom_chrome_frame = false` (system title bar) | works for ordinary windows; PWA windows ignore it |
-| `display_override: window-controls-overlay` | ignored until switched on per app |
-| the same with `DesktopPWAsWindowControlsOverlayWithNoToggle` enabled | page fills the window, but Chromium still draws an address, menu and close button in the corner, and the 10 px margin stays |
-| `display_override: borderless` or `unframed` | ignored; Chromium limits it to Isolated Web Apps |
-
-So `fullscreen` stays. `--kiosk` would hide the bubble but, from Chromium's source as summarised by web
-search, applies to the whole browser (untested).
+- The app ID is `chrome-<host>__<path>-<profile>`, for example
+  `chrome-127.0.0.1__widget-a_index.html-Default`. The port and query are not part of it, so each widget
+  needs its own path or host.
+- To open a widget in a running browser, start a second `chromium --app=URL` with the same
+  `--user-data-dir`. It hands the URL over and exits. CDP's `Target.createTarget` opens ordinary windows.
+- Chromium builds without Google API keys show a warning bar that shrinks the page. Setting
+  `GOOGLE_API_KEY`, `GOOGLE_DEFAULT_CLIENT_ID` and `GOOGLE_DEFAULT_CLIENT_SECRET` to any value removes it.
 
 ### Window decorations
 
@@ -269,20 +277,19 @@ Checked on this machine (niri 26.04, Chromium 159):
   `niri msg windows`, and stays when the workspace changes.
 - Real pointer clicks, typing with `keyboard=on-demand`, and dropdowns work. With `keyboard=none` the
   widget never gets the keyboard.
-- Chromium asks for client-side decorations (`set_mode(1)`).
+- PWA windows ask for client-side decorations (`set_mode(1)`).
+- A page that calls `requestFullscreen()` keeps its configured size, and nothing loops.
 - One Chromium process opens two Wayland connections; only one creates the window.
 
 Not tested:
 
-- How to suppress the full-screen bubble.
-- What happens when Chromium itself asks to leave full screen. The reply is unit tested, but Esc, F11
-  and `exitFullscreen()` sent over CDP never triggered the request.
+- aerogel can't open widgets this way yet: its daemon uses `PWA.launch` or `Target.createTarget`.
 - Message names and versions above were written from knowledge of the protocols and must be
   checked against the XML files during implementation.
 
 ## Open questions
 
-1. **Transparency.** Can a PWA window have a transparent background? If not, niri layer rules may
+1. **Transparency.** Can an app window have a transparent background? If not, niri layer rules may
    still give rounded corners, but not see-through panels.
 2. **Background widgets.** Does Chromium throttle a widget that never has keyboard focus?
 3. **Fractional scaling.** Expected to pass through, but untested.

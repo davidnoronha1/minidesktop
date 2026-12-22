@@ -41,13 +41,14 @@ def main():
 
     try:
         launch_res = sess.start(launch_wait=3.0)
-        check("PWA.launch succeeded", isinstance(launch_res, dict) and "targetId" in launch_res, str(launch_res))
+        check("app window launched", launch_res == 0, str(launch_res))
         sid = sess.attach_widget()
 
-        dims = sess.eval_js(sid, "[innerWidth,innerHeight]")
+        dims = sess.eval_js(sid, "[innerWidth,innerHeight,outerWidth,outerHeight]")
         dmode = sess.eval_js(sid, "['standalone','fullscreen','browser'].find(m=>matchMedia(`(display-mode:${m})`).matches)")
         has_focus = sess.eval_js(sid, "document.hasFocus()")
-        check("exact page size", dims == [want_w, want_h], f"got={dims} want={[want_w, want_h]}")
+        check("page fills the window exactly, no frame", dims == [want_w, want_h] * 2, f"got={dims}")
+        check("display-mode is standalone", dmode == "standalone", str(dmode))
         print(f"[{tag}] INFO: display-mode={dmode} hasFocus={has_focus}")
 
         layers1 = sess.niri_msg("layers")
