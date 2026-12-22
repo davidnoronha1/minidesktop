@@ -129,6 +129,8 @@ const BarHost = struct {
             }
         } else if (std.mem.eql(u8, act, "power")) {
             spawn_mod.spawnDetached(self.allocator, &.{ "wlogout", "-b", "5" }) catch {};
+        } else if (std.mem.eql(u8, act, "stats-prefetch")) {
+            if (self.monitor) |m| m.prefetch();
         } else if (std.mem.startsWith(u8, act, "panel")) {
             const name = str(obj, "panel") orelse return error.InvalidAction;
             const panel = std.meta.stringToEnum(panels_mod.Panel, name) orelse return error.InvalidAction;

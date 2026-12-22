@@ -122,24 +122,34 @@ pub fn parsePidStat(text: []const u8) ?PidStat {
     return null;
 }
 
+const Memory = struct { resident: u64 = 0, bytes: u64 = 0, at: i64 = 0 };
+
+/// Proportional memory is slow to get (the kernel walks the page tables), so a figure is kept
+/// while the process stays about the same size.
+const pss_max_age_ms = 30_000;
+
 /// Proportional memory, which counts shared pages once across a group. Small processes and
 /// other users' (unreadable) get the cheap figure: resident minus shared.
-fn processMemory(pid: u32, page_size: u64) u64 {
+fn processMemory(pid: u32, page_size: u64, previous: ?Memory, now: i64) Memory {
     var path_buf: [64]u8 = undefined;
     var buf: [2048]u8 = undefined;
-    const statm = std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/statm", .{pid}, 0) catch return 0;
-    const text = readSmall(statm, &buf) orelse return 0;
+    const statm = std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/statm", .{pid}, 0) catch return .{};
+    const text = readSmall(statm, &buf) orelse return .{};
     var it = std.mem.tokenizeAny(u8, text, " \n");
     _ = it.next();
-    const resident = std.fmt.parseInt(u64, it.next() orelse return 0, 10) catch return 0;
-    const shared = std.fmt.parseInt(u64, it.next() orelse return 0, 10) catch return 0;
+    const resident = std.fmt.parseInt(u64, it.next() orelse return .{}, 10) catch return .{};
+    const shared = std.fmt.parseInt(u64, it.next() orelse return .{}, 10) catch return .{};
     if (resident * page_size > 8 * 1024 * 1024) {
-        const rollup = std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/smaps_rollup", .{pid}, 0) catch return 0;
+        if (previous) |old| {
+            const changed = if (resident > old.resident) resident - old.resident else old.resident - resident;
+            if (changed <= old.resident / 32 and now - old.at < pss_max_age_ms) return old;
+        }
+        const rollup = std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/smaps_rollup", .{pid}, 0) catch return .{};
         if (readSmall(rollup, &buf)) |smaps| {
-            if (parseKb(smaps, "Pss:")) |pss| return pss;
+            if (parseKb(smaps, "Pss:")) |pss| return .{ .resident = resident, .bytes = pss, .at = now };
         }
     }
-    return (resident -| shared) * page_size;
+    return .{ .resident = resident, .bytes = (resident -| shared) * page_size, .at = now };
 }
 
 // ---------------------------------------------------------------------------
@@ -153,7 +163,12 @@ const Totals = struct {
     vram_total: u64 = 0,
 };
 
-const Ticks = struct { start: u64, ticks: u64 };
+const Seen = struct { start: u64, ticks: u64, memory: Memory = .{} };
+
+/// A scan this recent is served as it is.
+const fresh_ms = 1500;
+/// Shortest span CPU use is measured over.
+const min_span_ms = 250;
 
 pub const Row = struct { name: []const u8, count: u32, value: f64 };
 
@@ -183,9 +198,16 @@ pub const Monitor = struct {
     totals: Totals = .{},
     last_cpu: ?CpuTimes = null,
 
-    /// CPU ticks of each process at the previous scan. HTTP server thread only.
-    seen: std.AutoArrayHashMapUnmanaged(u32, Ticks) = .empty,
+    /// Guards the scan's state and its last result.
+    scan_mutex: std.Io.Mutex = .init,
+    /// What each process had used at the previous scan.
+    seen: std.AutoArrayHashMapUnmanaged(u32, Seen) = .empty,
     seen_at: i64 = 0,
+    top: ?Top = null,
+    top_arena: std.heap.ArenaAllocator,
+    /// The scan started by hovering. The handle is the HTTP server thread's alone.
+    scanner: ?std.Thread = null,
+    scanning: std.atomic.Value(bool) = .init(false),
 
     pub fn start(allocator: Allocator, io: std.Io, store: *state_mod.Store) !*Monitor {
         const self = try allocator.create(Monitor);
@@ -194,6 +216,7 @@ pub const Monitor = struct {
             .allocator = allocator,
             .io = io,
             .store = store,
+            .top_arena = .init(allocator),
             .cores = @intCast(std.Thread.getCpuCount() catch 1),
         };
         if (c.pipe(&self.wake) != 0) return error.PipeFailed;
@@ -204,6 +227,8 @@ pub const Monitor = struct {
     pub fn stop(self: *Monitor) void {
         _ = c.write(self.wake[1], "x", 1);
         if (self.thread) |t| t.join();
+        if (self.scanner) |t| t.join();
+        self.top_arena.deinit();
         for (self.wake) |fd| _ = c.close(fd);
         self.seen.deinit(self.allocator);
         self.allocator.destroy(self);
@@ -272,8 +297,42 @@ pub const Monitor = struct {
         }
     }
 
+    /// Start a scan in the background, so that it is done by the time a panel that is about
+    /// to open asks for it. HTTP server thread only.
+    pub fn prefetch(self: *Monitor) void {
+        if (self.scanning.swap(true, .acq_rel)) return;
+        if (self.scanner) |t| t.join();
+        self.scanner = std.Thread.spawn(.{}, scanInBackground, .{self}) catch null;
+        if (self.scanner == null) self.scanning.store(false, .release);
+    }
+
+    fn scanInBackground(self: *Monitor) void {
+        defer self.scanning.store(false, .release);
+        self.scan_mutex.lockUncancelable(self.io);
+        defer self.scan_mutex.unlock(self.io);
+        _ = self.freshTop() catch {};
+    }
+
+    fn milliseconds(self: *const Monitor) i64 {
+        return std.Io.Timestamp.now(self.io, .awake).toMilliseconds();
+    }
+
+    /// The last scan if it is recent, else a new one. `scan_mutex` held; the result is valid
+    /// until it is released.
+    fn freshTop(self: *Monitor) !Top {
+        if (self.top) |top| {
+            if (self.milliseconds() - self.seen_at < fresh_ms) return top;
+        }
+        var arena: std.heap.ArenaAllocator = .init(self.allocator);
+        errdefer arena.deinit();
+        const top = try self.scan(arena.allocator());
+        self.top_arena.deinit();
+        self.top_arena = arena;
+        self.top = top;
+        return top;
+    }
+
     /// The panel's data: history (oldest first), totals and the largest groups of processes.
-    /// `cpu` is null on the first request, which has nothing to compare against.
     pub fn statsJson(self: *Monitor, arena: Allocator) ![]u8 {
         var cpu: [history_len]u8 = undefined;
         var mem: [history_len]u8 = undefined;
@@ -294,7 +353,9 @@ pub const Monitor = struct {
                 gpu_busy[i] = s.gpu;
             }
         }
-        const top = try self.scan(arena);
+        self.scan_mutex.lockUncancelable(self.io);
+        defer self.scan_mutex.unlock(self.io);
+        const top = try self.freshTop();
         // std.json writes a []u8 as a string, so widen the series.
         return std.json.Stringify.valueAlloc(arena, .{
             .seconds = history_len * interval_ms / 1000,
@@ -315,22 +376,55 @@ pub const Monitor = struct {
         return out;
     }
 
-    const Top = struct { cpu: ?[]Row, mem: []Row, vram: []Row };
+    const Top = struct { cpu: []Row, mem: []Row, vram: []Row };
+
+    /// Ticks only, to have something to measure CPU use against.
+    fn baseline(self: *Monitor) !void {
+        var dir = try std.Io.Dir.openDirAbsolute(self.io, "/proc", .{ .iterate = true });
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        while (it.next(self.io) catch null) |entry| {
+            const pid = std.fmt.parseInt(u32, entry.name, 10) catch continue;
+            var path_buf: [64]u8 = undefined;
+            var buf: [2048]u8 = undefined;
+            const path = try std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/stat", .{pid}, 0);
+            const stat = parsePidStat(readSmall(path, &buf) orelse continue) orelse continue;
+            const old = try self.seen.getOrPut(self.allocator, pid);
+            const memory = if (old.found_existing and old.value_ptr.start == stat.start) old.value_ptr.memory else Memory{};
+            old.value_ptr.* = .{ .start = stat.start, .ticks = stat.ticks, .memory = memory };
+        }
+        self.seen_at = self.milliseconds();
+    }
 
     fn scan(self: *Monitor, arena: Allocator) !Top {
-        const now = std.Io.Timestamp.now(self.io, .awake).toMilliseconds();
-        const elapsed = now - self.seen_at;
         // A stale baseline would average over however long the panel was closed.
-        const compare = self.seen_at != 0 and elapsed > 200 and elapsed < 10_000;
+        if (self.seen_at == 0 or self.milliseconds() - self.seen_at > 10_000) try self.baseline();
         const page_size: u64 = std.heap.pageSize();
         var vram_by_pid: std.AutoArrayHashMapUnmanaged(u32, u64) = .empty;
         if (spawn_mod.runCapture(arena, self.io, &.{ "nvidia-smi", "pmon", "-c", "1", "-s", "m" }, 64 * 1024)) |text| {
             vram_by_pid = try parsePmon(arena, text);
         } else |_| {}
 
+        // Memory first: it takes longest, and the time counts towards the CPU measurement.
+        var memory: std.AutoArrayHashMapUnmanaged(u32, Memory) = .empty;
+        {
+            var dir = try std.Io.Dir.openDirAbsolute(self.io, "/proc", .{ .iterate = true });
+            defer dir.close(self.io);
+            var it = dir.iterate();
+            while (it.next(self.io) catch null) |entry| {
+                const pid = std.fmt.parseInt(u32, entry.name, 10) catch continue;
+                const previous = if (self.seen.get(pid)) |old| (if (old.memory.at > 0) old.memory else null) else null;
+                try memory.put(arena, pid, processMemory(pid, page_size, previous, self.milliseconds()));
+            }
+        }
+        const short = min_span_ms - (self.milliseconds() - self.seen_at);
+        if (short > 0) try std.Io.sleep(self.io, .{ .nanoseconds = @intCast(short * std.time.ns_per_ms) }, .awake);
+        const now = self.milliseconds();
+        const elapsed = now - self.seen_at;
+
         var procs: std.ArrayList(groups_mod.Proc) = .empty;
         var usage: std.ArrayList(groups_mod.Usage) = .empty;
-        var seen: std.AutoArrayHashMapUnmanaged(u32, Ticks) = .empty;
+        var seen: std.AutoArrayHashMapUnmanaged(u32, Seen) = .empty;
         errdefer seen.deinit(self.allocator);
 
         var dir = try std.Io.Dir.openDirAbsolute(self.io, "/proc", .{ .iterate = true });
@@ -346,19 +440,18 @@ pub const Monitor = struct {
             const cmd_path = try std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/cmdline", .{pid}, 0);
             const cmdline = try arena.dupe(u8, readSmall(cmd_path, &buf) orelse "");
 
-            try seen.put(self.allocator, pid, .{ .start = stat.start, .ticks = stat.ticks });
-            var used: u64 = 0;
-            if (compare) {
-                if (self.seen.get(pid)) |old| {
-                    if (old.start == stat.start) used = stat.ticks -| old.ticks;
-                } else used = stat.ticks;
-            }
+            const mem: Memory = memory.get(pid) orelse .{};
+            try seen.put(self.allocator, pid, .{ .start = stat.start, .ticks = stat.ticks, .memory = mem });
+            const used = if (self.seen.get(pid)) |old|
+                (if (old.start == stat.start) stat.ticks -| old.ticks else stat.ticks)
+            else
+                stat.ticks;
             try procs.append(arena, .{ .pid = pid, .ppid = stat.ppid, .comm = comm, .cmdline = cmdline });
             try usage.append(arena, .{
                 // Ticks are 1/100 s; as a share of every core over the elapsed time.
-                .cpu = if (compare) @as(f64, @floatFromInt(used)) * 1000 /
-                    (@as(f64, @floatFromInt(elapsed)) * @as(f64, @floatFromInt(self.cores))) else 0,
-                .mem = processMemory(pid, page_size),
+                .cpu = @as(f64, @floatFromInt(used)) * 1000 /
+                    (@as(f64, @floatFromInt(elapsed)) * @as(f64, @floatFromInt(self.cores))),
+                .mem = mem.bytes,
                 .vram = vram_by_pid.get(pid) orelse 0,
             });
         }
@@ -369,7 +462,7 @@ pub const Monitor = struct {
 
         const list = try groups_mod.group(arena, procs.items, usage.items);
         return .{
-            .cpu = if (compare) try largest(arena, list, .cpu) else null,
+            .cpu = try largest(arena, list, .cpu),
             .mem = try largest(arena, list, .mem),
             .vram = try largest(arena, list, .vram),
         };

@@ -86,7 +86,11 @@ function hoverLater(action, panel, ms) {
   clearTimeout(hoverTimer);
   hoverTimer = setTimeout(() => sendAction(action, { panel }), ms);
 }
-const hoverEnter = (panel) => hoverLater("panel-show", panel, 150);
+function hoverEnter(panel) {
+  // Collecting the process list takes a moment: start before the panel is asked for.
+  sendAction("stats-prefetch");
+  hoverLater("panel-show", panel, 60);
+}
 const hoverLeave = (panel) => hoverLater("panel-hide", panel, 350);
 new BroadcastChannel("md-bar-hover").onmessage = ({ data }) =>
   data.inside ? clearTimeout(hoverTimer) : hoverLeave(data.panel);

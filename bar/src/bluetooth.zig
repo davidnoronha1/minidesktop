@@ -139,7 +139,7 @@ pub const Watcher = struct {
         const pid = self.child_pid.load(.acquire);
         if (pid > 0) _ = c.kill(pid, .TERM);
         if (self.thread) |t| t.join();
-        // Bounded by the --timeout given to bluetoothctl.
+        // Bounded by the `timeout` around bluetoothctl.
         if (self.action_thread) |t| t.join();
         _ = c.write(self.buds_wake[1], "x", 1);
         if (self.buds_thread) |t| t.join();
@@ -175,6 +175,8 @@ pub const Watcher = struct {
         self.refresh();
     }
 
+    /// Not bluetoothctl's own --timeout, which makes it wait that long even after it has
+    /// succeeded. Without any limit, some failures never exit.
     fn bluetoothctl(self: *Watcher, argv: []const []const u8) bool {
         const out = spawn_mod.runCapture(self.allocator, self.io, argv, 64 * 1024) catch return false;
         self.allocator.free(out);
@@ -184,13 +186,13 @@ pub const Watcher = struct {
     fn runAction(self: *Watcher, action: Action, mac: [17]u8) void {
         const m: []const u8 = &mac;
         const ok = switch (action) {
-            .connect => self.bluetoothctl(&.{ "bluetoothctl", "--timeout", "15", "connect", m }),
-            .disconnect => self.bluetoothctl(&.{ "bluetoothctl", "--timeout", "10", "disconnect", m }),
-            .remove => self.bluetoothctl(&.{ "bluetoothctl", "--timeout", "10", "remove", m }),
+            .connect => self.bluetoothctl(&.{ "timeout", "15", "bluetoothctl", "connect", m }),
+            .disconnect => self.bluetoothctl(&.{ "timeout", "10", "bluetoothctl", "disconnect", m }),
+            .remove => self.bluetoothctl(&.{ "timeout", "10", "bluetoothctl", "remove", m }),
             // Trust lets the device reconnect by itself later.
-            .pair => self.bluetoothctl(&.{ "bluetoothctl", "--agent", "NoInputNoOutput", "--timeout", "30", "pair", m }) and
-                self.bluetoothctl(&.{ "bluetoothctl", "--timeout", "10", "trust", m }) and
-                self.bluetoothctl(&.{ "bluetoothctl", "--timeout", "15", "connect", m }),
+            .pair => self.bluetoothctl(&.{ "timeout", "30", "bluetoothctl", "--agent", "NoInputNoOutput", "pair", m }) and
+                self.bluetoothctl(&.{ "timeout", "10", "bluetoothctl", "trust", m }) and
+                self.bluetoothctl(&.{ "timeout", "15", "bluetoothctl", "connect", m }),
         };
         {
             self.mutex.lockUncancelable(self.io);

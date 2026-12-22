@@ -40,7 +40,7 @@ function Card({ kind, title, detail, data, rows, format }) {
   const [picked, setPicked] = useState(null);
   const values = data[kind];
   const now = values.at(-1) ?? 0;
-  const max = rows?.[0]?.value ?? 1;
+  const max = rows[0]?.value ?? 1;
   return html`
     <section class=${kind}>
       <h2>
@@ -49,12 +49,11 @@ function Card({ kind, title, detail, data, rows, format }) {
         <strong>${picked ? picked.value : now}%</strong>
       </h2>
       <${Graph} values=${values} points=${data.points} seconds=${data.seconds} onPick=${setPicked} />
-      ${rows === null ? html`<p class="empty">Measuring…</p>` : html`
-        <ol>${rows.map((row) => html`
-          <li key=${row.name} style=${`--share: ${(row.value / max) * 100}%`}>
-            <span class="grow name">${row.name}${row.count > 1 && html`<i> ×${row.count}</i>`}</span>
-            <span>${format(row.value)}</span>
-          </li>`)}</ol>`}
+      <ol>${rows.map((row) => html`
+        <li key=${row.name} style=${`--share: ${(row.value / max) * 100}%`}>
+          <span class="grow name">${row.name}${row.count > 1 && html`<i> ×${row.count}</i>`}</span>
+          <span>${format(row.value)}</span>
+        </li>`)}</ol>
     </section>`;
 }
 
@@ -67,8 +66,7 @@ function useStats() {
       const next = await rpc("/_md/stats").catch(() => null);
       if (stopped) return;
       if (next) setData(next);
-      // The first answer has no per-process CPU yet: ask again soon.
-      timer = setTimeout(load, next?.top.cpu ? 2000 : 700);
+      timer = setTimeout(load, 2000);
     };
     load();
     return () => { stopped = true; clearTimeout(timer); };
