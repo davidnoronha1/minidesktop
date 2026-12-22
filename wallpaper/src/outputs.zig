@@ -1,9 +1,20 @@
-//! Wayland output discovery & JSON parsers for niri, sway, and wlr-randr.
+//! Compositor-independent output discovery.
+//!
+//! Primary paths are native protocol clients: pure-Zig Wayland (wl_output +
+//! xdg-output) and pure-Zig X11/RandR GetMonitors. Fallbacks: dlopen'd
+//! libX11/libXrandr, `xrandr --listmonitors`, then `niri msg`, `swaymsg`, and
+//! `wlr-randr`, then manual entry.
 
 const std = @import("std");
+const wayland_mod = @import("wayland.zig");
+const x11_mod = @import("x11.zig");
 
 pub const OutputInfo = struct {
     name: []const u8,
+    /// Position in the global (logical) layout; used by backends whose
+    /// tiling is anchored to the whole screen (feh/X root tiling, GNOME).
+    x: i32 = 0,
+    y: i32 = 0,
     logical_width: u32,
     logical_height: u32,
     scale: f64,
@@ -39,6 +50,15 @@ fn jsonU32(v: std.json.Value) ?u32 {
         .integer => |i| if (i >= 0 and i <= std.math.maxInt(u32)) @intCast(i) else null,
         .float => |f| if (f >= 0 and f <= @as(f64, std.math.maxInt(u32))) @intFromFloat(@round(f)) else null,
         else => null,
+    };
+}
+
+fn jsonI32(v: ?std.json.Value) i32 {
+    const val = v orelse return 0;
+    return switch (val) {
+        .integer => |i| std.math.cast(i32, i) orelse 0,
+        .float => |f| if (std.math.isFinite(f) and @abs(f) < 1e9) @intFromFloat(@round(f)) else 0,
+        else => 0,
     };
 }
 
@@ -82,6 +102,8 @@ pub fn parseNiriOutputs(alloc: std.mem.Allocator, json_text: []const u8) ![]Outp
 
         try list.append(alloc, .{
             .name = name,
+            .x = jsonI32(logical.get("x")),
+            .y = jsonI32(logical.get("y")),
             .logical_width = lw,
             .logical_height = lh,
             .scale = scale,
@@ -126,6 +148,8 @@ pub fn parseSwayOutputs(alloc: std.mem.Allocator, json_text: []const u8) ![]Outp
 
         try list.append(alloc, .{
             .name = try alloc.dupe(u8, name_raw),
+            .x = jsonI32(rect.get("x")),
+            .y = jsonI32(rect.get("y")),
             .logical_width = lw,
             .logical_height = lh,
             .scale = scale,
@@ -190,8 +214,11 @@ pub fn parseWlrRandrOutputs(alloc: std.mem.Allocator, json_text: []const u8) ![]
         const lw: u32 = @intFromFloat(@round(@as(f64, @floatFromInt(eff_w)) / (if (scale > 0) scale else 1.0)));
         const lh: u32 = @intFromFloat(@round(@as(f64, @floatFromInt(eff_h)) / (if (scale > 0) scale else 1.0)));
 
+        const pos = if (obj.get("position")) |pv| (if (pv == .object) pv.object else null) else null;
         try list.append(alloc, .{
             .name = try alloc.dupe(u8, name_raw),
+            .x = if (pos) |p| jsonI32(p.get("x")) else 0,
+            .y = if (pos) |p| jsonI32(p.get("y")) else 0,
             .logical_width = lw,
             .logical_height = lh,
             .scale = scale,
@@ -229,29 +256,123 @@ fn runCapture(alloc: std.mem.Allocator, io: std.Io, argv: []const []const u8) ![
     return error.CommandFailed;
 }
 
-/// Discovers outputs using niri -> swaymsg -> wlr-randr -> empty (manual fallback).
-pub fn discover(alloc: std.mem.Allocator, io: std.Io) DiscoveryResult {
-    if (runCapture(alloc, io, &.{ "niri", "msg", "--json", "outputs" })) |out| {
+fn fromWayland(alloc: std.mem.Allocator, raw: []const wayland_mod.RawOutput) ![]OutputInfo {
+    const list = try alloc.alloc(OutputInfo, raw.len);
+    for (raw, 0..) |o, i| {
+        list[i] = .{
+            .name = o.name,
+            .x = o.x,
+            .y = o.y,
+            .logical_width = o.logical_width,
+            .logical_height = o.logical_height,
+            .scale = o.scale,
+            .buffer_width = o.buffer_width,
+            .buffer_height = o.buffer_height,
+            .make = o.make,
+            .model = o.model,
+        };
+    }
+    return list;
+}
+
+fn fromX11(alloc: std.mem.Allocator, raw: []const x11_mod.X11Output) ![]OutputInfo {
+    const list = try alloc.alloc(OutputInfo, raw.len);
+    for (raw, 0..) |o, i| {
+        list[i] = .{
+            .name = o.name,
+            .x = o.x,
+            .y = o.y,
+            .logical_width = o.logical_width,
+            .logical_height = o.logical_height,
+            .scale = o.scale,
+            .buffer_width = o.buffer_width,
+            .buffer_height = o.buffer_height,
+            .make = o.make,
+            .model = o.model,
+        };
+    }
+    return list;
+}
+
+fn nonEmpty(env: *const std.process.Environ.Map, key: []const u8) bool {
+    const v = env.get(key) orelse return false;
+    return v.len > 0;
+}
+
+fn tryWayland(alloc: std.mem.Allocator, env: *const std.process.Environ.Map) ?DiscoveryResult {
+    if (!nonEmpty(env, "WAYLAND_DISPLAY")) return null;
+    const raw = wayland_mod.queryOutputs(alloc, env) catch return null;
+    if (raw.len == 0) return null;
+    const list = fromWayland(alloc, raw) catch return null;
+    return .{ .source = "wayland", .outputs = list };
+}
+
+fn tryX11(alloc: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) ?DiscoveryResult {
+    if (!nonEmpty(env, "DISPLAY")) return null;
+    if (x11_mod.queryPureZig(alloc, env)) |raw| {
+        if (raw.len > 0) {
+            if (fromX11(alloc, raw)) |list| return .{ .source = "x11", .outputs = list } else |_| {}
+        }
+    } else |_| {}
+    if (x11_mod.queryViaLibXrandr(alloc)) |raw| {
+        if (raw.len > 0) {
+            if (fromX11(alloc, raw)) |list| return .{ .source = "libXrandr", .outputs = list } else |_| {}
+        }
+    } else |_| {}
+    if (runCapture(alloc, io, &.{ "xrandr", "--listmonitors" })) |out| {
         defer alloc.free(out);
-        if (parseNiriOutputs(alloc, out)) |list| {
-            if (list.len > 0) return .{ .source = "niri", .outputs = list };
+        if (x11_mod.parseXrandrMonitors(alloc, out)) |raw| {
+            if (raw.len > 0) {
+                if (fromX11(alloc, raw)) |list| return .{ .source = "xrandr", .outputs = list } else |_| {}
+            }
         } else |_| {}
     } else |_| {}
+    return null;
+}
 
-    if (runCapture(alloc, io, &.{ "swaymsg", "-t", "get_outputs" })) |out| {
+/// Compositor CLIs, kept only as fallbacks for when the native Wayland
+/// client fails (e.g. a compositor without wl_output v4 names).
+fn tryCompositorCli(alloc: std.mem.Allocator, io: std.Io) ?DiscoveryResult {
+    const Cli = struct {
+        argv: []const []const u8,
+        source: []const u8,
+        parse: *const fn (std.mem.Allocator, []const u8) anyerror![]OutputInfo,
+    };
+    const clis = [_]Cli{
+        .{ .argv = &.{ "niri", "msg", "--json", "outputs" }, .source = "niri", .parse = parseNiriOutputs },
+        .{ .argv = &.{ "swaymsg", "-t", "get_outputs" }, .source = "sway", .parse = parseSwayOutputs },
+        .{ .argv = &.{ "wlr-randr", "--json" }, .source = "wlr-randr", .parse = parseWlrRandrOutputs },
+    };
+    for (clis) |cli| {
+        const out = runCapture(alloc, io, cli.argv) catch continue;
         defer alloc.free(out);
-        if (parseSwayOutputs(alloc, out)) |list| {
-            if (list.len > 0) return .{ .source = "sway", .outputs = list };
-        } else |_| {}
-    } else |_| {}
+        const list = cli.parse(alloc, out) catch continue;
+        if (list.len > 0) return .{ .source = cli.source, .outputs = list };
+    }
+    return null;
+}
 
-    if (runCapture(alloc, io, &.{ "wlr-randr", "--json" })) |out| {
-        defer alloc.free(out);
-        if (parseWlrRandrOutputs(alloc, out)) |list| {
-            if (list.len > 0) return .{ .source = "wlr-randr", .outputs = list };
-        } else |_| {}
-    } else |_| {}
+/// Discovers outputs without depending on any one compositor. For the
+/// session's own display server the native protocol client runs first:
+///   Wayland: pure-Zig wl_output/xdg-output -> niri msg / swaymsg /
+///            wlr-randr -> (Xwayland RandR as a last resort)
+///   X11:     pure-Zig RandR GetMonitors -> dlopen libXrandr ->
+///            xrandr --listmonitors
+/// and finally an empty list, which makes the UI offer manual entry.
+/// `alloc` should be an arena: results are not individually freeable.
+pub fn discover(alloc: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) DiscoveryResult {
+    const xdg_type = env.get("XDG_SESSION_TYPE") orelse "";
+    const prefer_x11 = std.ascii.eqlIgnoreCase(xdg_type, "x11") or
+        (!nonEmpty(env, "WAYLAND_DISPLAY") and nonEmpty(env, "DISPLAY"));
 
+    if (prefer_x11) {
+        if (tryX11(alloc, io, env)) |r| return r;
+        if (tryWayland(alloc, env)) |r| return r;
+    } else {
+        if (tryWayland(alloc, env)) |r| return r;
+        if (tryCompositorCli(alloc, io)) |r| return r;
+        if (tryX11(alloc, io, env)) |r| return r;
+    }
     return .{ .source = "manual", .outputs = &.{} };
 }
 
@@ -290,6 +411,8 @@ test "parse niri outputs with multiple monitors and fractional/integer scales" {
     try std.testing.expectEqual(@as(usize, 2), list.len);
     // Sorted alphabetically: DP-1 then eDP-1
     try std.testing.expectEqualStrings("DP-1", list[0].name);
+    try std.testing.expectEqual(@as(i32, 1536), list[0].x);
+    try std.testing.expectEqual(@as(i32, 0), list[0].y);
     try std.testing.expectEqual(@as(u32, 1920), list[0].logical_width);
     try std.testing.expectEqual(@as(u32, 1080), list[0].logical_height);
     try std.testing.expectApproxEqAbs(@as(f64, 2.0), list[0].scale, 1e-6);
@@ -307,7 +430,7 @@ test "parse niri outputs with multiple monitors and fractional/integer scales" {
 test "parse swaymsg outputs ignores inactive outputs" {
     const sample =
         \\[
-        \\  { "name": "eDP-1", "active": true, "scale": 1.0, "rect": { "width": 1920, "height": 1080 }, "make": "BOE", "model": "Panel" },
+        \\  { "name": "eDP-1", "active": true, "scale": 1.0, "rect": { "x": -1920, "y": 120, "width": 1920, "height": 1080 }, "make": "BOE", "model": "Panel" },
         \\  { "name": "HDMI-A-1", "active": false, "scale": 1.0, "rect": { "width": 1920, "height": 1080 } }
         \\]
     ;
@@ -316,6 +439,8 @@ test "parse swaymsg outputs ignores inactive outputs" {
     const list = try parseSwayOutputs(arena_state.allocator(), sample);
     try std.testing.expectEqual(@as(usize, 1), list.len);
     try std.testing.expectEqualStrings("eDP-1", list[0].name);
+    try std.testing.expectEqual(@as(i32, -1920), list[0].x);
+    try std.testing.expectEqual(@as(i32, 120), list[0].y);
     try std.testing.expectEqual(@as(u32, 1920), list[0].buffer_width);
 }
 

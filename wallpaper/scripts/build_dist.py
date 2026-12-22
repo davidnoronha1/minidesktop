@@ -20,6 +20,7 @@ def main() -> int:
         "md-wallpaper.css",
         "md-wallpaper.js",
         "swaybg-math.js",
+        "backends.js",
         "manifest.json",
         "icon.svg",
     ):

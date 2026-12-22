@@ -21,6 +21,7 @@
       </div>
 
       <div class="topbar-controls">
+        <span id="session-chip" class="session-chip" title="Detected session"></span>
         <label id="recursive-wrap" class="toggle-chip" title="Scan subfolders recursively">
           <input id="chk-recursive" type="checkbox" />
           <span>Subfolders</span>
@@ -44,7 +45,7 @@
           <input id="manual-scale" type="number" min="0.5" max="4" step="0.05" value="1" aria-label="Scale" title="Output scale" />
         </div>
 
-        <label class="color-control" title="Background color (swaybg -c)">
+        <label id="color-control" class="color-control" title="Background color (swaybg -c)">
           <input id="color-picker" type="color" value="#1e1e2e" aria-label="Background color" />
           <input id="color-hex" type="text" value="#1e1e2e" maxlength="7" spellcheck="false" aria-label="Background hex color" />
         </label>
@@ -87,18 +88,17 @@
       <section class="command-panel">
         <div class="cmd-row">
           <span class="cmd-label">Command</span>
+          <select id="backend-select" class="cmd-select" aria-label="Wallpaper backend" title="Wallpaper setter (installed ones are found on PATH, never run)"></select>
           <code id="cmd-shell" class="cmd-code" tabindex="0"></code>
           <button id="copy-shell" class="btn btn-copy" type="button" data-target="cmd-shell">Copy</button>
         </div>
         <div class="cmd-row">
-          <span class="cmd-label">niri config</span>
-          <code id="cmd-niri" class="cmd-code" tabindex="0"></code>
-          <button id="copy-niri" class="btn btn-copy" type="button" data-target="cmd-niri">Copy</button>
+          <span id="config-label" class="cmd-label" title="Autostart / config snippet">Autostart</span>
+          <select id="env-select" class="cmd-select" aria-label="Autostart / config environment" title="Where the snippet goes (detected from your session)"></select>
+          <code id="cmd-config" class="cmd-code" tabindex="0"></code>
+          <button id="copy-config" class="btn btn-copy" type="button" data-target="cmd-config">Copy</button>
         </div>
-        <p class="cmd-note">
-          To apply now, restart swaybg: run <code>pkill swaybg</code>, then run the command above.
-          No wallpaper or config files are modified by this tool.
-        </p>
+        <p id="cmd-note" class="cmd-note"></p>
       </section>
     </main>
 

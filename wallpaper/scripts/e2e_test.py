@@ -128,6 +128,119 @@ def screenshot(ws_url: str, out_path: Path) -> None:
     out_path.write_bytes(base64.b64decode(res["data"]))
 
 
+# --- Independent re-parsers for the generated snippets -----------------------
+# These mirror the consumers' own parsing (sources cited in web/backends.js)
+# and end in a real /bin/sh with `printf` standing in for the setter, so a
+# quoting mistake shows up as a wrong path. No wallpaper setter is ever run.
+
+def sh_argv(cmdline: str) -> list[str]:
+    """argv a POSIX shell would pass to the program of `cmdline` (argv[0] dropped)."""
+    prog, _, rest = cmdline.partition(" ")
+    assert prog and "'" not in prog and '"' not in prog, cmdline
+    out = subprocess.run(
+        ["/bin/sh", "-c", "printf '%s\\0' " + rest],
+        capture_output=True, check=True, env={"HOME": "/should/not/expand", "PATH": "/usr/bin:/bin"},
+    ).stdout.decode()
+    return out.split("\0")[:-1]
+
+
+def sh_words(text: str) -> list[str]:
+    """Shell word expansion of `text` (what wordexp(3) does with flags 0)."""
+    out = subprocess.run(
+        ["/bin/sh", "-c", "printf '%s\\0' " + text],
+        capture_output=True, check=True, env={"HOME": "/should/not/expand", "PATH": "/usr/bin:/bin"},
+    ).stdout.decode()
+    return out.split("\0")[:-1]
+
+
+def kdl_strings(line: str) -> list[str]:
+    """Decode the KDL v2 quoted strings on a niri spawn-at-startup line."""
+    assert line.startswith("spawn-at-startup "), line
+    out, i, rest = [], 0, line[len("spawn-at-startup "):]
+    while i < len(rest):
+        if rest[i] == " ":
+            i += 1
+            continue
+        assert rest[i] == '"', rest[i:]
+        i += 1
+        buf = ""
+        while rest[i] != '"':
+            if rest[i] == "\\":
+                esc = rest[i + 1]
+                buf += {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "b": "\b", "f": "\f"}[esc]
+                i += 2
+            else:
+                buf += rest[i]
+                i += 1
+        out.append(buf)
+        i += 1
+    return out
+
+
+def sway_unescape(s: str) -> str:
+    """sway common/stringop.c unescape_string() for the escapes we emit."""
+    out, i = "", 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s) and s[i + 1] in "\\'\"?":
+            out += s[i + 1] if s[i + 1] != "\\" else "\\"
+            i += 2
+        else:
+            out += s[i]
+            i += 1
+    return out
+
+
+def sway_var_replace(s: str) -> str:
+    """sway/config.c do_var_replacement() with no variables defined: only `$$` -> `$`."""
+    out, i = "", 0
+    while i < len(s):
+        if s[i] == "$":
+            escaped = i > 0 and s[i - 1] == "\\" and not (i > 1 and s[i - 2] == "\\")
+            if not escaped and i + 1 < len(s) and s[i + 1] == "$":
+                out += "$"
+                i += 2
+                continue
+        out += s[i]
+        i += 1
+    return out
+
+
+def sway_strip_quotes(s: str) -> str:
+    """sway common/stringop.c strip_quotes()."""
+    out, in_str, in_chr, escaped = "", False, False, False
+    for ch in s:
+        if ch == "'" and not in_str and not escaped:
+            in_chr = not in_chr
+            continue
+        if ch == '"' and not in_chr and not escaped:
+            in_str = not in_str
+            continue
+        if ch == "\\":
+            escaped = not escaped
+            out += ch
+            continue
+        escaped = False
+        out += ch
+    return out
+
+
+def sway_output_bg_path(line: str) -> str:
+    """Path sway would hand swaybg for `output X bg "<token>" mode color`."""
+    m = re.match(r'output (\S+) bg ("(?:[^"\\]|\\.)*") (\w+) (#[0-9a-f]{6})$', line)
+    assert m, line
+    token = sway_unescape(sway_strip_quotes(sway_var_replace(m.group(2))))
+    words = sh_words(token)
+    assert len(words) == 1, words
+    return words[0]
+
+
+def sway_exec_argv(line: str) -> list[str]:
+    for prefix in ("exec_always ", "exec "):
+        if line.startswith(prefix):
+            return sh_argv(sway_unescape(sway_var_replace(line[len(prefix):])))
+    raise AssertionError(line)
+
+
 def wait_for_server(proc: subprocess.Popen, timeout: float = 10.0) -> str:
     start = time.monotonic()
     while time.monotonic() - start < timeout:
@@ -288,6 +401,188 @@ def main() -> int:
         assert math_check["solidCmd"] == "swaybg -o eDP-1 -c '#1e1e2e'"
         print("JS swaybg-math.js checks: PASS")
 
+        # 2b. Every backend's command and every environment's snippet, for the
+        # tricky path, re-parsed by the real consumers' rules (see helpers).
+        tricky = "/home/u/Pictures/it's $HOME `café`.png"
+        gen = eval_js(
+            ws_url,
+            """(async () => {
+              const b = await import('/backends.js');
+              const p = %s;
+              const base = { outputName: 'eDP-1', imagePath: p, mode: 'fill', color: '#1e1e2e' };
+              const cmd = (id, extra = {}) => b.formatCommand(id, { ...base, ...extra });
+              const snip = (env, id, extra = {}) => b.formatSnippet(env, id, { ...base, ...extra }).text;
+              return {
+                swaybg: cmd('swaybg'),
+                feh: cmd('feh', { mode: 'fit' }),
+                fehFill: cmd('feh'),
+                xwallpaper: cmd('xwallpaper'),
+                xwallpaperAll: cmd('xwallpaper', { outputName: null, mode: 'tile' }),
+                gsettings: cmd('gsettings'),
+                gsettingsSolid: cmd('gsettings', { mode: 'solid_color' }),
+                swww: cmd('swww', { mode: 'fit', bin: 'awww' }),
+                swwwClear: cmd('swww', { mode: 'solid_color' }),
+                plasma: cmd('plasma'),
+                plasmaOk: cmd('plasma', { imagePath: '/home/u/a b.png', mode: 'center' }),
+                hyprpaper: cmd('hyprpaper', { imagePath: '/home/u/#1 wall.png', mode: 'fit' }),
+                fehSolid: cmd('feh', { mode: 'solid_color' }),
+                niri: snip('niri', 'swaybg'),
+                swayOutput: snip('sway-output', 'swaybg'),
+                swayOutputAll: snip('sway-output', 'swaybg', { outputName: null, imagePath: '/a/x"y\\\\z.png' }),
+                swaySolid: snip('sway-output', 'swaybg', { mode: 'solid_color' }),
+                swayExec: snip('sway', 'swaybg'),
+                swayExecFeh: snip('sway-output', 'swww'),
+                hyprland: snip('hyprland', 'swaybg'),
+                hyprlandHyprpaper: snip('hyprland', 'hyprpaper'),
+                river: snip('river', 'swaybg'),
+                labwc: snip('labwc', 'swaybg'),
+                i3: snip('i3', 'feh'),
+                xprofile: snip('x11', 'xwallpaper'),
+                gnome: snip('gnome', 'gsettings'),
+                gnomeSwaybg: snip('gnome', 'swaybg'),
+                uri: b.fileUri(p),
+                unsupported: ['feh','xwallpaper','hyprpaper','swww','plasma'].map(id => b.MODE_IDS.filter(m => !b.modeSupported(id, m)).join(',')),
+                env: [b.environmentForSession({compositor:'sway', session_type:'wayland'}),
+                      b.environmentForSession({compositor:'x11', session_type:'x11'}),
+                      b.environmentForSession({compositor:'wayfire', session_type:'wayland'})],
+                defaults: [b.defaultBackend('gnome', {}), b.defaultBackend('x11', {xwallpaper: true}),
+                           b.defaultBackend('hyprland', {swaybg: true}), b.defaultBackend('niri', {swaybg: true})],
+              };
+            })()""" % json.dumps(tricky),
+        )
+        print("Generated commands/snippets:")
+        for k, v in gen.items():
+            print(f"  {k}: {v}")
+
+        # swaybg: exact text (unchanged from the swaybg-only version) + shell parse.
+        assert gen["swaybg"] == "swaybg -o eDP-1 -i '/home/u/Pictures/it'\\''s $HOME `café`.png' -m fill -c '#1e1e2e'"
+        assert sh_argv(gen["swaybg"]) == ["-o", "eDP-1", "-i", tricky, "-m", "fill", "-c", "#1e1e2e"]
+        # feh: --bg-max takes --image-bg; --bg-fill doesn't need it.
+        assert sh_argv(gen["feh"]) == ["--bg-max", "--image-bg", "#1e1e2e", tricky]
+        assert sh_argv(gen["fehFill"]) == ["--bg-fill", tricky]
+        assert gen["fehSolid"].startswith("# feh has no solid color mode")
+        # xwallpaper: always an explicit --output (none = whole X screen).
+        assert sh_argv(gen["xwallpaper"]) == ["--output", "eDP-1", "--zoom", tricky]
+        assert sh_argv(gen["xwallpaperAll"]) == ["--output", "all", "--tile", tricky]
+        # gsettings: percent-encoded URI inside a GVariant string literal.
+        uri = "file:///home/u/Pictures/it%27s%20%24HOME%20%60caf%C3%A9%60.png"
+        assert gen["uri"] == uri
+        g_lines = gen["gsettings"].split("\n")
+        parsed = [sh_argv(line) for line in g_lines]
+        assert parsed == [
+            ["set", "org.gnome.desktop.background", "picture-uri", f"'{uri}'"],
+            ["set", "org.gnome.desktop.background", "picture-uri-dark", f"'{uri}'"],
+            ["set", "org.gnome.desktop.background", "picture-options", "'zoom'"],
+            ["set", "org.gnome.desktop.background", "color-shading-type", "'solid'"],
+            ["set", "org.gnome.desktop.background", "primary-color", "'#1e1e2e'"],
+        ], parsed
+        assert "picture-uri" not in gen["gsettingsSolid"] and "picture-options \"'none'\"" in gen["gsettingsSolid"]
+        from urllib.parse import unquote
+        assert unquote(uri[len("file://"):]) == tricky
+        # swww / awww
+        assert gen["swww"].startswith("awww img ")
+        assert sh_argv(gen["swww"]) == ["img", "-o", "eDP-1", "--resize", "fit", "--fill-color", "1e1e2e", tricky]
+        assert sh_argv(gen["swwwClear"]) == ["clear", "-o", "eDP-1", "1e1e2e"]
+        # Plasma refuses ' in paths (plasma-apply-wallpaperimage.cpp).
+        assert gen["plasma"].startswith("# KDE Plasma: plasma-apply-wallpaperimage refuses paths containing '")
+        assert sh_argv(gen["plasmaOk"]) == ["--fill-mode", "pad", "/home/u/a b.png"]
+        # hyprpaper.conf: hyprlang needs ## for #.
+        assert gen["hyprpaper"] == "wallpaper {\n    monitor = eDP-1\n    path = /home/u/##1 wall.png\n    fit_mode = contain\n}"
+        assert gen["unsupported"] == ["solid_color", "solid_color", "center,solid_color", "tile", "tile,solid_color"], gen["unsupported"]
+        assert gen["env"] == ["sway-output", "x11", "wayland"]
+        assert gen["defaults"] == ["gsettings", "xwallpaper", "swaybg", "swaybg"]
+
+        # niri: KDL strings decode back to the exact argv.
+        assert kdl_strings(gen["niri"]) == ["swaybg", "-o", "eDP-1", "-i", tricky, "-m", "fill", "-c", "#1e1e2e"]
+        # sway `output bg`: through sway's tokenizer, unescape and wordexp.
+        assert sway_output_bg_path(gen["swayOutput"]) == tricky, gen["swayOutput"]
+        assert gen["swayOutput"].endswith(" fill #1e1e2e") and gen["swayOutput"].startswith("output eDP-1 bg ")
+        assert gen["swayOutputAll"].startswith("output * bg ")
+        assert sway_output_bg_path(gen["swayOutputAll"]) == '/a/x"y\\z.png', gen["swayOutputAll"]
+        assert gen["swaySolid"] == "output eDP-1 bg #1e1e2e solid_color"
+        # sway exec: do_var_replacement + unescape_string, then sh -c.
+        assert sway_exec_argv(gen["swayExec"]) == ["-o", "eDP-1", "-i", tricky, "-m", "fill", "-c", "#1e1e2e"]
+        assert gen["swayExecFeh"] == "exec swww-daemon"
+        # Hyprland: hyprlang turns ## into #, then sh -c.
+        assert gen["hyprland"].startswith("exec-once = swaybg ")
+        hypr_cmd = gen["hyprland"][len("exec-once = "):].replace("##", "#")
+        assert sh_argv(hypr_cmd) == ["-o", "eDP-1", "-i", tricky, "-m", "fill", "-c", "#1e1e2e"]
+        assert gen["hyprlandHyprpaper"] == "exec-once = hyprpaper"
+        # river init: riverctl spawn gets one shell string that sh -c runs.
+        river_words = sh_words(gen["river"][len("riverctl "):])
+        assert river_words[0] == "spawn" and len(river_words) == 2
+        assert sh_argv(river_words[1]) == ["-o", "eDP-1", "-i", tricky, "-m", "fill", "-c", "#1e1e2e"]
+        # labwc autostart / ~/.xprofile are shell scripts.
+        assert gen["labwc"].endswith(" &") and sh_argv(gen["labwc"][:-2]) == ["-o", "eDP-1", "-i", tricky, "-m", "fill", "-c", "#1e1e2e"]
+        assert sh_argv(gen["xprofile"]) == ["--output", "eDP-1", "--zoom", tricky]
+        assert gen["i3"].startswith("exec_always --no-startup-id feh ")
+        assert sh_argv(gen["i3"][len("exec_always --no-startup-id "):]) == ["--bg-fill", tricky]
+        assert gen["gnome"].startswith("# gsettings stores the setting itself")
+        assert gen["gnomeSwaybg"].startswith("# GNOME has no layer-shell")
+        print("Backend commands & environment snippets: PASS")
+
+        # 2c. Per-backend placement math (buffer pixels), against the C/Rust sources.
+        pm = eval_js(
+            ws_url,
+            """(async () => {
+              const b = await import('/backends.js');
+              const out = { name: 'eDP-1', x: 0, y: 0, logicalWidth: 1920, logicalHeight: 1080, scale: 1, bufferWidth: 1920, bufferHeight: 1080 };
+              const right = { ...out, name: 'HDMI-A-1', x: 1920 };
+              const hidpi = { ...out, logicalWidth: 960, logicalHeight: 540, scale: 2 };
+              const P = (id, mode, w, h, o = out, opts = {}) => b.placement(id, mode, w, h, o, { color: '#123456', ...opts });
+              return {
+                fehFill: P('feh', 'fill', 1000, 2000).ops[0],
+                fehMax: P('feh', 'fit', 333, 211).ops[0],
+                fehCenter: P('feh', 'center', 1001, 501).ops[0],
+                fehTileRight: P('feh', 'tile', 160, 160, right).ops[0],
+                xwpCenter: P('xwallpaper', 'center', 1001, 501),
+                gnomeZoom: P('gsettings', 'fill', 1000, 2000).ops[0],
+                gnomeScaled: P('gsettings', 'fit', 333, 211).ops[0],
+                gnomeCenter: P('gsettings', 'center', 1001, 501).ops[0],
+                gnomeTile: P('gsettings', 'tile', 160, 160, right, { screen: { width: 3840, height: 1080 } }).ops[0],
+                hyprTile: P('hyprpaper', 'tile', 160, 160, hidpi).ops[0],
+                hyprFit: P('hyprpaper', 'fit', 1000, 2000),
+                swwwFit: P('swww', 'fit', 333, 211).ops[0],
+                swwwNo: P('swww', 'center', 2560, 800).ops[0],
+                swwwFitEq: P('swww', 'fit', 1920, 600).ops[0],
+                plasmaPad: P('plasma', 'center', 100, 50, hidpi).ops[0],
+                solid: P('gsettings', 'solid_color', 100, 100),
+                unsupported: P('feh', 'solid_color', 100, 100).ops.length,
+              };
+            })()""",
+        )
+        print("Placement checks:", json.dumps(pm))
+        # feh fill: cut_y; render_h = 1000*1080/1920 = 562 (int), render_y = (2000-562)>>1 = 719
+        assert pm["fehFill"] == {"kind": "image", "sx": 0, "sy": 719, "sw": 1000, "sh": 562, "dx": 0, "dy": 0, "dw": 1920, "dh": 1080}
+        # feh max: border_x (333*1080 <= 211*1920); render_w = 333*1080/211 = 1704; margin (1920-1704)>>1 = 108
+        assert (pm["fehMax"]["dx"], pm["fehMax"]["dy"], pm["fehMax"]["dw"], pm["fehMax"]["dh"]) == (108, 0, 1704, 1080)
+        # feh centre: (1920-1001)>>1 = 459 (integer, unlike swaybg's 459.5)
+        assert (pm["fehCenter"]["dx"], pm["fehCenter"]["dy"]) == (459, 289)
+        # feh tile is anchored at the X root origin: right monitor starts at -1920
+        assert (pm["fehTileRight"]["ox"], pm["fehTileRight"]["oy"]) == (-1920, 0)
+        assert pm["xwpCenter"]["bg"] == "#000000" and pm["xwpCenter"]["ops"][0]["dx"] == 459.5
+        # mutter zoom: xs=1.92 > ys=0.54 -> width 1920, height (int)(2000*1.92)=3840, y = 540 - 1920
+        assert (pm["gnomeZoom"]["dx"], pm["gnomeZoom"]["dy"], pm["gnomeZoom"]["dw"], pm["gnomeZoom"]["dh"]) == (0, -1380, 1920, 3840)
+        # mutter scaled: xs=5.7657 > ys=5.1185 -> vertical fit: w=(int)(333*5.11848)=1704, x = 960-852 = 108
+        assert (pm["gnomeScaled"]["dx"], pm["gnomeScaled"]["dw"], pm["gnomeScaled"]["dh"]) == (108, 1704, 1080)
+        # mutter centred: 960 - 500 = 460, 540 - 250 = 290 (int halves)
+        assert (pm["gnomeCenter"]["dx"], pm["gnomeCenter"]["dy"]) == (460, 290)
+        # mutter wallpaper: tile centred on the 3840x1080 screen: x = (3840-160)/2 - 1920 = -80
+        assert (pm["gnomeTile"]["ox"], pm["gnomeTile"]["oy"]) == (-80, 460)
+        # hyprtoolkit tileImage: image size in logical px -> 320 buffer px at scale 2
+        assert (pm["hyprTile"]["tw"], pm["hyprTile"]["th"]) == (320, 320)
+        assert pm["hyprFit"]["bg"] == "#000000"
+        # swww fit: f32 scale 1080/211 -> 333*5.118483 = 1704.45 -> 1704; pad (1920-1704)/2 = 108
+        assert (pm["swwwFit"]["dx"], pm["swwwFit"]["dy"], pm["swwwFit"]["dw"], pm["swwwFit"]["dh"]) == (108, 0, 1704, 1080)
+        # swww no-resize: crop centred (2560-1920)/2 = 320; pad (1080-800)/2 = 140
+        assert (pm["swwwNo"]["dx"], pm["swwwNo"]["dy"]) == (-320, 140)
+        # swww fit when one side already matches: img_pad without resizing
+        assert (pm["swwwFitEq"]["dx"], pm["swwwFitEq"]["dy"], pm["swwwFitEq"]["dw"]) == (0, 240, 1920)
+        # Plasma pad: natural size in logical px, centred: 100x50 -> 200x100 buffer px at (860, 490)
+        assert (pm["plasmaPad"]["dx"], pm["plasmaPad"]["dy"], pm["plasmaPad"]["dw"]) == (860, 490, 200)
+        assert pm["solid"] == {"bg": "#123456", "ops": []} and pm["unsupported"] == 0
+        print("Per-backend placement math: PASS")
+
         # 3. Verify Subfolders toggle reveals nested image
         eval_js(ws_url, "document.getElementById('chk-recursive').click()")
         for _ in range(50):
@@ -320,7 +615,7 @@ def main() -> int:
                 modeCount: modes.length,
                 modes,
                 shell: document.getElementById('cmd-shell').textContent,
-                niri: document.getElementById('cmd-niri').textContent,
+                niri: document.getElementById('cmd-config').textContent,
                 warnings: [...document.querySelectorAll('.banner')].map(b => b.textContent)
               };
             })()""",
@@ -379,7 +674,7 @@ def main() -> int:
         eval_js(ws_url, "document.querySelector('.mode-card[data-mode=\"fit\"]').click()")
         time.sleep(0.2)
         tricky_shell = eval_js(ws_url, "document.getElementById('cmd-shell').textContent")
-        tricky_niri = eval_js(ws_url, "document.getElementById('cmd-niri').textContent")
+        tricky_niri = eval_js(ws_url, "document.getElementById('cmd-config').textContent")
         print("Tricky shell:", tricky_shell)
         print("Tricky niri :", tricky_niri)
         assert "it'\\''s $HOME `café`.png" in tricky_shell
@@ -387,7 +682,103 @@ def main() -> int:
         # Capture light mode screenshot too!
         cdp_ws_call(ws_url, [("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "light"}]})])
         time.sleep(0.15)
+        fits = eval_js(ws_url, "(() => { const v = document.getElementById('view-preview'); return v.scrollHeight <= v.clientHeight; })()")
+        assert fits, "preview should fit a 1280x820 window without scrolling"
         screenshot(ws_url, DOCS_DIR / "preview-light.png")
+        cdp_ws_call(ws_url, [("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})])
+
+        # 7b. Switch backend/environment in the real UI.
+        def pick(sel_id: str, value: str) -> None:
+            eval_js(ws_url, f"""(() => {{ const s = document.getElementById('{sel_id}'); s.value = '{value}'; s.dispatchEvent(new Event('change')); }})()""")
+            time.sleep(0.15)
+
+        ui0 = eval_js(ws_url, """(() => ({
+            chip: document.getElementById('session-chip').textContent,
+            backend: document.getElementById('backend-select').value,
+            env: document.getElementById('env-select').value,
+            envText: document.getElementById('env-select').selectedOptions[0].textContent,
+        }))()""")
+        print("Detected UI state:", ui0)
+        assert ui0["chip"], "session chip should name the session"
+        assert "(detected)" in ui0["envText"]
+
+        pick("backend-select", "feh")
+        pick("env-select", "x11")
+        ui1 = eval_js(ws_url, """(() => ({
+            cmd: document.getElementById('cmd-shell').textContent,
+            cfg: document.getElementById('cmd-config').textContent,
+            note: document.getElementById('cmd-note').textContent,
+            solidDisabled: document.querySelector('.mode-card[data-mode="solid_color"]').disabled,
+            fitDesc: document.querySelector('.mode-card[data-mode="fit"] .mode-desc').textContent,
+        }))()""")
+        print("feh / X11:", ui1)
+        assert ui1["solidDisabled"] and ui1["fitDesc"] == "--bg-max"
+        assert sh_argv(ui1["cmd"])[-1].endswith("it's $HOME `café`.png") and "--bg-max" in ui1["cmd"]
+        assert sh_argv(ui1["cfg"]) == sh_argv(ui1["cmd"])
+        assert "pkill swaybg" not in ui1["note"] and "~/.fehbg" in ui1["note"]
+
+        pick("backend-select", "swaybg")
+        pick("env-select", "sway-output")
+        ui2 = eval_js(ws_url, "document.getElementById('cmd-config').textContent")
+        print("sway output bg:", ui2)
+        assert sway_output_bg_path(ui2).endswith("/it's $HOME `café`.png")
+
+        pick("backend-select", "gsettings")
+        pick("env-select", "gnome")
+        ui3 = eval_js(ws_url, "[document.getElementById('cmd-shell').textContent, document.getElementById('cmd-config').textContent]")
+        assert ui3[0].count("\n") == 4 and "%27s%20%24HOME" in ui3[0] and ui3[1].startswith("# gsettings")
+
+        # Screenshot of the picker: hyprpaper on Hyprland (center/solid greyed).
+        pick("backend-select", "hyprpaper")
+        pick("env-select", "hyprland")
+        eval_js(ws_url, """(() => { const c = [...document.querySelectorAll('.mode-card')].find(c => c.dataset.mode === 'fit'); c.click(); })()""")
+        time.sleep(0.2)
+        greyed = eval_js(ws_url, "[...document.querySelectorAll('.mode-card:disabled')].map(c => c.dataset.mode)")
+        assert greyed == ["center", "solid_color"], greyed
+        screenshot(ws_url, DOCS_DIR / "preview-backends.png")
+
+        # 7c. Layout: in a short window the hero frame must stay below the
+        # header and nothing in the command panel may overflow sideways.
+        def layout_check(width: int, height: int, shot: Path | None = None) -> dict:
+            # Device-metrics overrides live only as long as the CDP session,
+            # so override, measure (and screenshot) on one connection.
+            measure = """(async () => {
+              window.dispatchEvent(new Event('resize'));
+              await new Promise(r => setTimeout(r, 400));
+              const r = (id) => document.getElementById(id).getBoundingClientRect();
+              const header = document.querySelector('.topbar').getBoundingClientRect();
+              const view = document.getElementById('view-preview');
+              const panel = document.querySelector('.command-panel').getBoundingClientRect();
+              const overflowX = [...document.querySelectorAll('.command-panel *, .topbar *, .modes-grid *')]
+                .filter(el => el.offsetParent !== null && el.getBoundingClientRect().right > window.innerWidth + 1)
+                .map(el => el.id || el.className);
+              return { headerBottom: header.bottom, heroTop: r('hero-frame').top, heroH: r('hero-frame').height,
+                       viewTop: view.getBoundingClientRect().top, scrollable: view.scrollHeight > view.clientHeight,
+                       panelRight: panel.right, innerW: window.innerWidth, innerH: window.innerHeight, overflowX };
+            })()"""
+            cmds = [
+                ("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False}),
+                ("Runtime.evaluate", {"expression": measure, "awaitPromise": True, "returnByValue": True}),
+            ]
+            if shot is not None:
+                cmds.append(("Page.captureScreenshot", {"format": "png"}))
+            res = cdp_ws_call(ws_url, cmds)
+            if shot is not None:
+                shot.write_bytes(base64.b64decode(res[2]["data"]))
+            return res[1]["result"]["value"]
+
+        shots_dir = Path(os.environ.get("MDWP_LAYOUT_SHOTS", "")) if os.environ.get("MDWP_LAYOUT_SHOTS") else None
+        for w, h in ((1280, 820), (1280, 560), (900, 600), (700, 640)):
+            lc = layout_check(w, h, shots_dir / f"layout-{w}x{h}.png" if shots_dir else None)
+            assert lc["innerW"] == w and lc["innerH"] == h, lc
+            if (w, h) == (1280, 820):
+                assert not lc["scrollable"], f"preview scrolls at {w}x{h}"
+            print(f"Layout {w}x{h}:", lc)
+            assert lc["heroTop"] >= lc["headerBottom"] - 0.5, f"hero frame under header at {w}x{h}"
+            assert lc["panelRight"] <= lc["innerW"] + 0.5 and not lc["overflowX"], f"horizontal overflow at {w}x{h}: {lc['overflowX']}"
+        eval_js(ws_url, "window.dispatchEvent(new Event('resize'))")
+        time.sleep(0.2)
+        print("Backend/environment UI & layout: PASS")
 
         # 8. Quick check: verify direct single-image launch opens straight into preview
         host2 = subprocess.Popen(
@@ -424,6 +815,7 @@ def main() -> int:
             ROOT / "dist" / "md-wallpaper.css",
             ROOT / "dist" / "md-wallpaper.js",
             ROOT / "dist" / "swaybg-math.js",
+            ROOT / "dist" / "backends.js",
         ):
             print(f"  {p.relative_to(ROOT)}: {p.stat().st_size:,} bytes")
         print(f"Screenshots written to {DOCS_DIR}")

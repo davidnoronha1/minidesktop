@@ -560,9 +560,32 @@ input[type="number"] {
 
 .cmd-row {
   display: grid;
-  grid-template-columns: 78px minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: 66px 190px minmax(0, 1fr) auto;
+  align-items: start;
   gap: 8px;
+}
+
+.cmd-row > .cmd-label,
+.cmd-row > .btn-copy {
+  align-self: center;
+}
+
+.cmd-select {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  padding: 4px 4px;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 720px) {
+  .cmd-row {
+    grid-template-columns: 66px minmax(0, 1fr) auto;
+  }
+  .cmd-row > .cmd-code {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 
 .cmd-label {
@@ -580,8 +603,11 @@ input[type="number"] {
   border: 1px solid var(--border);
   border-radius: 5px;
   padding: 5px 8px;
-  overflow-x: auto;
-  white-space: nowrap;
+  overflow: auto;
+  white-space: pre;
+  /* Five lines (gsettings, hyprpaper.conf) without an inner scrollbar. */
+  max-height: calc(5 * 1.4em + 12px);
+  min-width: 0;
   user-select: all;
 }
 
@@ -596,4 +622,46 @@ input[type="number"] {
   background: var(--surface-2);
   padding: 0 4px;
   border-radius: 3px;
+}
+
+.cmd-note-extra {
+  color: var(--muted);
+}
+
+.session-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.session-chip:empty {
+  display: none;
+}
+
+.mode-card.unsupported,
+.mode-card:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+
+.mode-card:disabled canvas {
+  visibility: hidden;
+}
+
+.mode-card:disabled .mode-frame {
+  background: repeating-linear-gradient(135deg, var(--surface-2) 0 6px, transparent 6px 12px);
+}
+
+.mode-card:disabled:hover {
+  border-color: var(--border);
+}
+
+.color-control.disabled {
+  opacity: 0.5;
 }

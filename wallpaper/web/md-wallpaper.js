@@ -1,12 +1,21 @@
+import { MODES, computePlacement, getBufferSize, normalizeHexColor } from "./swaybg-math.js";
 import {
-  MODES,
-  computePlacement,
-  formatNiriLine,
-  formatShellCommand,
-  getBufferSize,
-  normalizeHexColor,
-  renderPreview,
-} from "./swaybg-math.js";
+  BACKENDS,
+  ENVIRONMENTS,
+  applyNote,
+  backendById,
+  backendIncompatibility,
+  colorHint,
+  defaultBackend,
+  envById,
+  environmentForSession,
+  formatCommand,
+  formatSnippet,
+  modeSupported,
+  placement,
+  renderOps,
+  screenBounds,
+} from "./backends.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -34,6 +43,11 @@ const state = {
   thumbObserver: null,
   activeTokens: [],
   loadSeq: 0,
+  session: null,
+  installed: {}, // backend id -> { available, bin }
+  backend: "swaybg",
+  env: "wayland",
+  detectedEnv: "wayland",
 };
 
 function fmtBytes(bytes) {
@@ -135,11 +149,7 @@ function updateManualFromInputs() {
     bufferWidth: buf.width,
     bufferHeight: buf.height,
   };
-  if (state.view === "preview") {
-    redrawPreview();
-    updateCommands();
-    updateMetaAndWarnings();
-  }
+  if (state.view === "preview") refreshPreview();
 }
 
 async function refreshOutputs() {
@@ -152,14 +162,98 @@ async function refreshOutputs() {
     state.useManual = state.outputs.length === 0;
     if (state.selectedOutputIdx >= state.outputs.length) state.selectedOutputIdx = 0;
     renderOutputControls();
-    if (state.view === "preview") {
-      redrawPreview();
-      updateCommands();
-      updateMetaAndWarnings();
-    }
+    if (state.view === "preview") refreshPreview();
   } catch {
     // Keep existing outputs on failure.
   }
+}
+
+// --- Session, backend & environment controls ------------------------------
+
+const SESSION_NAMES = {
+  niri: "niri",
+  sway: "sway",
+  hyprland: "Hyprland",
+  river: "river",
+  labwc: "labwc",
+  wayfire: "Wayfire",
+  i3: "i3",
+  gnome: "GNOME",
+  kde: "KDE Plasma",
+};
+
+function renderSessionChip() {
+  const s = state.session || {};
+  const type = s.session_type === "x11" ? "X11" : s.session_type === "wayland" ? "Wayland" : "Unknown session";
+  const comp = SESSION_NAMES[s.compositor] || "";
+  const chip = $("session-chip");
+  chip.textContent = comp ? `${type} · ${comp}` : type;
+  chip.title = `Detected from the environment (XDG_SESSION_TYPE, XDG_CURRENT_DESKTOP, compositor sockets): ${chip.textContent}. Override with the Autostart menu below.`;
+}
+
+function renderBackendSelect() {
+  const sel = $("backend-select");
+  sel.innerHTML = "";
+  for (const b of BACKENDS) {
+    const opt = document.createElement("option");
+    opt.value = b.id;
+    const inst = state.installed[b.id];
+    const tags = [];
+    if (inst && !inst.available) tags.push("not installed");
+    const why = backendIncompatibility(b.id, state.env);
+    if (why) tags.push(why);
+    opt.textContent = tags.length ? `${b.label} — ${tags.join(", ")}` : b.label;
+    sel.appendChild(opt);
+  }
+  sel.value = state.backend;
+}
+
+function renderEnvSelect() {
+  const sel = $("env-select");
+  sel.innerHTML = "";
+  for (const e of ENVIRONMENTS) {
+    const opt = document.createElement("option");
+    opt.value = e.id;
+    opt.textContent = e.id === state.detectedEnv ? `${e.label} (detected)` : e.label;
+    sel.appendChild(opt);
+  }
+  sel.value = state.env;
+  $("config-label").title = `Autostart / config snippet for ${envById(state.env).label}`;
+}
+
+function binFor(id) {
+  const inst = state.installed[id];
+  return inst && inst.bin ? inst.bin : undefined;
+}
+
+function setBackend(id) {
+  state.backend = backendById(id).id;
+  if (!modeSupported(state.backend, state.mode)) state.mode = "fill";
+  renderBackendSelect();
+  updateModeCards();
+  updateColorControl();
+  if (state.view === "preview") refreshPreview();
+}
+
+function setEnv(id) {
+  state.env = envById(id).id;
+  renderEnvSelect();
+  renderBackendSelect();
+  if (state.view === "preview") refreshPreview();
+}
+
+function updateColorControl() {
+  const b = backendById(state.backend);
+  const ctl = $("color-control");
+  ctl.title = colorHint(state.backend);
+  const fixed = b.color === "black";
+  ctl.classList.toggle("disabled", fixed);
+  $("color-picker").disabled = fixed;
+  $("color-hex").disabled = fixed;
+}
+
+function currentPlacementOpts() {
+  return { color: state.color, screen: screenBounds(state.useManual ? null : state.outputs, activeOutput()) };
 }
 
 // --- Folder listing & lazy thumbnail grid ---------------------------------
@@ -410,6 +504,21 @@ function buildModeCards() {
     btn.addEventListener("click", () => selectMode(m.id));
     container.appendChild(btn);
   }
+  updateModeCards();
+}
+
+// Shows each mode's real option for the current backend and disables the
+// modes the backend can't do.
+function updateModeCards() {
+  const b = backendById(state.backend);
+  for (const card of $("modes-grid").querySelectorAll(".mode-card")) {
+    const m = MODES.find((x) => x.id === card.dataset.mode);
+    const flag = b.modes[m.id];
+    card.disabled = !flag;
+    card.classList.toggle("unsupported", !flag);
+    card.querySelector(".mode-desc").textContent = flag ? flag : `not in ${b.label}`;
+    card.title = flag ? `${m.label}: ${m.desc} — ${b.label} ${flag}` : `${b.label} has no ${m.label.toLowerCase()} mode`;
+  }
   updateModeCardSelection();
 }
 
@@ -422,11 +531,10 @@ function updateModeCardSelection() {
 }
 
 function selectMode(modeId) {
+  if (!modeSupported(state.backend, modeId)) return;
   state.mode = modeId;
   updateModeCardSelection();
-  drawHero();
-  updateCommands();
-  updateMetaAndWarnings();
+  refreshPreview();
 }
 
 function setActiveBitmap(bmp, w, h) {
@@ -459,8 +567,7 @@ async function openPreview(index) {
   const im = state.images[index];
   const seq = ++state.loadSeq;
   setActiveBitmap(null, im.width, im.height);
-  redrawPreview();
-  updateMetaAndWarnings();
+  refreshPreview();
 
   try {
     const resp = await fetch(fileUrl(im.token));
@@ -479,8 +586,7 @@ async function openPreview(index) {
     state.activeLoadError = err ? String(err.message || err) : "Browser cannot decode image";
   }
 
-  redrawPreview();
-  updateMetaAndWarnings();
+  refreshPreview();
   reportRendered();
 }
 
@@ -577,7 +683,8 @@ function drawHero() {
   const maxH = Math.max(120, Math.min(viewH - heroOverhead(view, frame), 460));
   sizeFrameToOutput(frame, canvas, maxW, maxH, bw, bh);
 
-  renderPreview(canvas, state.activeBitmap, state.activeImageW, state.activeImageH, state.mode, bw, bh, state.color);
+  const pl = placement(state.backend, state.mode, state.activeImageW, state.activeImageH, out, currentPlacementOpts());
+  renderOps(canvas, state.activeBitmap, pl, bw, bh);
 
   const label = $("hero-output-label");
   const scaleNote = Math.abs(out.scale - 1) > 0.001 ? `, scale ${out.scale} → ${bw}×${bh} buffer` : "";
@@ -595,7 +702,8 @@ function drawModeCards() {
     const maxW = Math.max(80, card.clientWidth - 16);
     const maxH = 82;
     sizeFrameToOutput(frame, canvas, maxW, maxH, bw, bh);
-    renderPreview(canvas, state.activeBitmap, state.activeImageW, state.activeImageH, modeId, bw, bh, state.color);
+    const pl = placement(state.backend, modeId, state.activeImageW, state.activeImageH, out, currentPlacementOpts());
+    renderOps(canvas, state.activeBitmap, pl, bw, bh);
   }
 }
 
@@ -603,6 +711,15 @@ function redrawPreview() {
   if (state.view !== "preview") return;
   drawHero();
   drawModeCards();
+}
+
+// Text first (banners and commands change the panel heights), then size and
+// draw the frames so the hero always fits the space that's actually left.
+function refreshPreview() {
+  if (state.view !== "preview") return;
+  updateCommands();
+  updateMetaAndWarnings();
+  redrawPreview();
 }
 
 function updateMetaAndWarnings() {
@@ -630,11 +747,17 @@ function updateMetaAndWarnings() {
     if (im.size > 0) addPill(fmtBytes(im.size));
     addPill(`Output ${bw}×${bh}${out.name ? ` (${out.name})` : ""}`);
 
-    if (!im.swaybgOk) {
+    const backend = backendById(state.backend);
+    if (!im.swaybgOk && backend.gdkPixbuf) {
       const b = document.createElement("div");
       b.className = "banner banner-danger";
       const supported = state.swaybgFormats.length > 0 ? state.swaybgFormats.join(", ") : "png, jpg";
       b.textContent = `swaybg cannot load ${im.format ? im.format.toUpperCase() : "this format"} with the installed gdk-pixbuf loaders. Supported: ${supported}. Convert to PNG or JPEG to use it.`;
+      warnBar.appendChild(b);
+    } else if (!im.swaybgOk) {
+      const b = document.createElement("div");
+      b.className = "banner";
+      b.textContent = `${im.format ? im.format.toUpperCase() : "This format"} isn't loadable by swaybg here; md-wallpaper can't check whether ${backend.label} supports it.`;
       warnBar.appendChild(b);
     }
 
@@ -662,7 +785,7 @@ function updateMetaAndWarnings() {
         if (state.activeImageW > bw || state.activeImageH > bh) {
           notes.push("larger than the output and will be cropped equally on each edge");
         }
-        if (Math.abs(p.dx - Math.round(p.dx)) > 0.01 || Math.abs(p.dy - Math.round(p.dy)) > 0.01) {
+        if (state.backend === "swaybg" && (Math.abs(p.dx - Math.round(p.dx)) > 0.01 || Math.abs(p.dy - Math.round(p.dy)) > 0.01)) {
           notes.push(`odd-size half-pixel offset (${p.dx}, ${p.dy}) as in swaybg`);
         }
         if (notes.length > 0) {
@@ -678,11 +801,27 @@ function updateMetaAndWarnings() {
 
 function updateCommands() {
   const im = state.images[state.activeIndex];
-  const outputName = effectiveOutputFlag();
+  const b = backendById(state.backend);
+  const outputName = b.perOutput ? effectiveOutputFlag() : null;
   const imagePath = im ? im.path : null;
-  const opts = { outputName, imagePath, mode: state.mode, color: state.color };
-  $("cmd-shell").textContent = formatShellCommand(opts);
-  $("cmd-niri").textContent = formatNiriLine(opts);
+  const opts = { outputName, imagePath, mode: state.mode, color: state.color, bin: binFor(state.backend) };
+  $("cmd-shell").textContent = formatCommand(state.backend, opts);
+  const snip = formatSnippet(state.env, state.backend, opts);
+  $("cmd-config").textContent = snip.text;
+
+  const note = $("cmd-note");
+  note.innerHTML = applyNote(state.backend, state.mode);
+  const extra = [];
+  const why = backendIncompatibility(state.backend, state.env);
+  if (why) extra.push(`${b.label}: ${why}.`);
+  if (!b.perOutput && state.outputs.length > 1) extra.push(`${b.label} sets every monitor; the output choice only affects the preview.`);
+  if (snip.note) extra.push(snip.note.trim());
+  for (const t of extra) {
+    const span = document.createElement("span");
+    span.className = "cmd-note-extra";
+    span.textContent = " " + t;
+    note.appendChild(span);
+  }
 }
 
 // --- Copy buttons ----------------------------------------------------------
@@ -724,10 +863,7 @@ function setColor(raw) {
   state.color = hex;
   $("color-picker").value = hex;
   $("color-hex").value = hex;
-  if (state.view === "preview") {
-    redrawPreview();
-    updateCommands();
-  }
+  if (state.view === "preview") refreshPreview();
 }
 
 function bindEvents() {
@@ -753,14 +889,12 @@ function bindEvents() {
       state.selectedOutputIdx = Number(e.target.value) || 0;
       $("manual-res").classList.add("hidden");
     }
-    if (state.view === "preview") {
-      redrawPreview();
-      updateCommands();
-      updateMetaAndWarnings();
-    }
+    if (state.view === "preview") refreshPreview();
   });
 
   $("btn-refresh-outputs").addEventListener("click", refreshOutputs);
+  $("backend-select").addEventListener("change", (e) => setBackend(e.target.value));
+  $("env-select").addEventListener("change", (e) => setEnv(e.target.value));
 
   $("chk-apply-all").addEventListener("change", (e) => {
     state.applyAll = e.target.checked;
@@ -784,6 +918,7 @@ function bindEvents() {
 
   window.addEventListener("keydown", (e) => {
     if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (state.view !== "preview") return;
     if (e.key === "Escape" || e.key === "b") showGrid();
     else if (e.key === "ArrowLeft" && state.activeIndex > 0) openPreview(state.activeIndex - 1);
@@ -825,6 +960,20 @@ async function init() {
   state.swaybgFormats = Array.isArray(info.swaybgFormats) ? info.swaybgFormats : [];
   state.swaybgFormatsCsv = info.swaybgFormatsCsv || "";
   setColor(info.defaultColor || "#1e1e2e");
+  state.session = info.session || null;
+  state.installed = {};
+  for (const b of Array.isArray(info.backends) ? info.backends : []) {
+    state.installed[b.id] = { available: Boolean(b.available), bin: b.bin };
+  }
+  state.detectedEnv = environmentForSession(state.session);
+  state.env = state.detectedEnv;
+  const avail = Object.fromEntries(Object.entries(state.installed).map(([k, v]) => [k, v.available]));
+  state.backend = defaultBackend(state.env, avail);
+  renderSessionChip();
+  renderEnvSelect();
+  renderBackendSelect();
+  updateModeCards();
+  updateColorControl();
   renderOutputControls();
 
   if (info.initialImage && info.initialToken) {

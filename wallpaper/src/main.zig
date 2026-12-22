@@ -7,6 +7,7 @@ const std = @import("std");
 const aerogel = @import("aerogel");
 const outputs_mod = @import("outputs.zig");
 const pixbuf_mod = @import("pixbuf.zig");
+const session_mod = @import("session.zig");
 
 const PATH_MAX: usize = 4096;
 
@@ -25,6 +26,8 @@ const ExplicitImage = struct {
 
 const OutputJson = struct {
     name: []const u8,
+    x: i32,
+    y: i32,
     logicalWidth: u32,
     logicalHeight: u32,
     scale: f64,
@@ -43,10 +46,13 @@ const LaunchContext = struct {
     extra_images: []const ExplicitImage,
     output_source: []const u8,
     outputs: []const OutputJson,
+    session: session_mod.SessionInfo,
+    backends: []const session_mod.BackendStatus,
     supported_exts: []const []const u8,
     supported_csv: []const u8,
     default_color: []const u8,
     t0_ns: i64,
+    env: *const std.process.Environ.Map,
 };
 
 fn convertOutputs(alloc: std.mem.Allocator, src: []const outputs_mod.OutputInfo) ![]OutputJson {
@@ -54,6 +60,8 @@ fn convertOutputs(alloc: std.mem.Allocator, src: []const outputs_mod.OutputInfo)
     for (src, 0..) |o, i| {
         out[i] = .{
             .name = o.name,
+            .x = o.x,
+            .y = o.y,
             .logicalWidth = o.logical_width,
             .logicalHeight = o.logical_height,
             .scale = o.scale,
@@ -83,6 +91,8 @@ fn mdWpRoutesMiddleware(
             extraImages: []const ExplicitImage,
             outputSource: []const u8,
             outputs: []const OutputJson,
+            session: session_mod.SessionInfo,
+            backends: []const session_mod.BackendStatus,
             swaybgFormats: []const []const u8,
             swaybgFormatsCsv: []const u8,
             defaultColor: []const u8,
@@ -95,6 +105,8 @@ fn mdWpRoutesMiddleware(
             .extraImages = lctx.extra_images,
             .outputSource = lctx.output_source,
             .outputs = lctx.outputs,
+            .session = lctx.session,
+            .backends = lctx.backends,
             .swaybgFormats = lctx.supported_exts,
             .swaybgFormatsCsv = lctx.supported_csv,
             .defaultColor = lctx.default_color,
@@ -107,7 +119,7 @@ fn mdWpRoutesMiddleware(
         var tmp_arena = std.heap.ArenaAllocator.init(lctx.alloc);
         defer tmp_arena.deinit();
         const ta = tmp_arena.allocator();
-        const disc = outputs_mod.discover(ta, lctx.io);
+        const disc = outputs_mod.discover(ta, lctx.io, lctx.env);
         const list = try convertOutputs(ta, disc.outputs);
         const Payload = struct {
             outputSource: []const u8,
@@ -250,16 +262,27 @@ fn extSupported(supported: []const []const u8, ext_with_dot: []const u8) bool {
     return false;
 }
 
+fn writeAllFd(fd: c_int, data: []const u8) void {
+    var off: usize = 0;
+    while (off < data.len) {
+        const rc = std.c.write(fd, data.ptr + off, data.len - off);
+        if (rc <= 0) return;
+        off += @intCast(rc);
+    }
+}
+
 fn printUsage() void {
     std.debug.print(
         \\Usage: md-wallpaper [options] [image | directory]...
         \\
-        \\Preview swaybg wallpaper modes accurately and copy the swaybg / niri command.
-        \\Defaults to ~/Pictures/Wallpapers (if it exists) or ~/Pictures.
+        \\Preview wallpaper modes accurately for your compositor/desktop and copy
+        \\the exact command plus autostart/config snippet. Defaults to
+        \\~/Pictures/Wallpapers (if it exists) or ~/Pictures.
         \\
         \\Options:
         \\  --help, -h       Show this help message
         \\  --color HEX      Initial background color (default: #1e1e2e)
+        \\  --detect         Print detected session, backends, and outputs as JSON
         \\  --no-sandbox     Disable Landlock filesystem sandboxing (for debugging)
         \\  --no-browser     Start host server without launching a browser window
         \\
@@ -283,6 +306,7 @@ pub fn main(init: std.process.Init) !void {
     var raw_targets: std.ArrayList([]const u8) = .empty;
     var sandbox_enabled = true;
     var launch_browser = true;
+    var detect_only = false;
     var default_color: []const u8 = "#1e1e2e";
 
     while (args_iter.next()) |arg| {
@@ -293,6 +317,8 @@ pub fn main(init: std.process.Init) !void {
             sandbox_enabled = false;
         } else if (std.mem.eql(u8, arg, "--no-browser")) {
             launch_browser = false;
+        } else if (std.mem.eql(u8, arg, "--detect")) {
+            detect_only = true;
         } else if (std.mem.eql(u8, arg, "--color")) {
             if (args_iter.next()) |c| {
                 default_color = try arena.dupe(u8, c);
@@ -300,6 +326,28 @@ pub fn main(init: std.process.Init) !void {
         } else {
             try raw_targets.append(arena, try arena.dupe(u8, arg));
         }
+    }
+
+    if (detect_only) {
+        const det_disc = outputs_mod.discover(arena, init.io, init.environ_map);
+        const det_outputs = try convertOutputs(arena, det_disc.outputs);
+        const det_session = session_mod.detectSession(init.environ_map);
+        const det_backends = try session_mod.detectBackends(arena, init.environ_map);
+        const DetectPayload = struct {
+            session: session_mod.SessionInfo,
+            backends: []const session_mod.BackendStatus,
+            outputSource: []const u8,
+            outputs: []const OutputJson,
+        };
+        const payload = DetectPayload{
+            .session = det_session,
+            .backends = det_backends,
+            .outputSource = det_disc.source,
+            .outputs = det_outputs,
+        };
+        const out = try std.fmt.allocPrint(arena, "{f}\n", .{std.json.fmt(payload, .{})});
+        writeAllFd(1, out);
+        return;
     }
 
     const app_dir = resolveAppDir(arena, init.io, init.environ_map) catch {
@@ -348,8 +396,11 @@ pub fn main(init: std.process.Init) !void {
         try read_roots.append(arena, chosen_dir);
     }
 
-    // Probe outputs and installed gdk-pixbuf loaders BEFORE Landlock locks down the process.
-    const disc = outputs_mod.discover(arena, init.io);
+    // Probe session, backends, outputs, and installed gdk-pixbuf loaders
+    // BEFORE Landlock locks down the process.
+    const session_info = session_mod.detectSession(init.environ_map);
+    const backends = try session_mod.detectBackends(arena, init.environ_map);
+    const disc = outputs_mod.discover(arena, init.io, init.environ_map);
     const out_json = try convertOutputs(arena, disc.outputs);
     const supported_exts = try pixbuf_mod.detectSupportedExtensions(arena, init.io, init.environ_map);
     const supported_csv = try std.mem.join(arena, ",", supported_exts);
@@ -363,10 +414,13 @@ pub fn main(init: std.process.Init) !void {
         .extra_images = &.{},
         .output_source = disc.source,
         .outputs = out_json,
+        .session = session_info,
+        .backends = backends,
         .supported_exts = supported_exts,
         .supported_csv = supported_csv,
         .default_color = default_color,
         .t0_ns = t0_ns,
+        .env = init.environ_map,
     };
 
     const load_libs = [_][]const u8{native_lib};

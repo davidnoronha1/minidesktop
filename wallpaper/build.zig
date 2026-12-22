@@ -67,6 +67,36 @@ pub fn build(b: *std.Build) void {
     });
     test_step.dependOn(&b.addRunArtifact(outputs_test).step);
 
+    const session_test = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/session.zig"),
+            .target = target,
+            .optimize = .Debug,
+            .link_libc = true,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(session_test).step);
+
+    const wayland_test = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/wayland.zig"),
+            .target = target,
+            .optimize = .Debug,
+            .link_libc = true,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(wayland_test).step);
+
+    const x11_test = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/x11.zig"),
+            .target = target,
+            .optimize = .Debug,
+            .link_libc = true,
+        }),
+    });
+    test_step.dependOn(&b.addRunArtifact(x11_test).step);
+
     const pixbuf_test = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/pixbuf.zig"),
