@@ -167,6 +167,8 @@ async function addRecent(handle) {
 
 let openScreenEl = null;
 
+// The start page is shown when no file is given. It has two panels: the start panel (open a
+// file or folder, recent files) and the folder panel (the PDFs in a folder, with a way back).
 function ensureOpenScreen() {
   if (openScreenEl) return openScreenEl;
   const el = document.createElement("div");
@@ -181,27 +183,59 @@ function ensureOpenScreen() {
           <p>PDF viewer &amp; annotator. Saves straight back to the file.</p>
         </div>
       </div>
-      <div class="mdpdf-actions">
-        <button id="mdpdf-choose-btn" class="mdpdf-btn mdpdf-btn-primary" type="button">Open PDF…</button>
-        <span class="mdpdf-hint">or drop a PDF anywhere in this window</span>
+      <div id="mdpdf-start-panel">
+        <div class="mdpdf-actions">
+          <button id="mdpdf-choose-btn" class="mdpdf-btn mdpdf-btn-primary" type="button">Open file…</button>
+          <button id="mdpdf-folder-btn" class="mdpdf-btn" type="button">Open folder…</button>
+          <button id="mdpdf-browse-btn" class="mdpdf-btn" type="button">Browse folder (read-only)</button>
+          <input id="mdpdf-dir-input" type="file" webkitdirectory hidden />
+        </div>
+        <p class="mdpdf-hint">or drop a PDF or a folder anywhere in this window</p>
+        <div class="mdpdf-recent" id="mdpdf-recent-section">
+          <h2>Recent</h2>
+          <ul id="mdpdf-recent-list" class="mdpdf-recent-list"></ul>
+        </div>
+      </div>
+      <div id="mdpdf-folder-panel" class="hidden">
+        <div class="mdpdf-actions">
+          <button id="mdpdf-back-btn" class="mdpdf-btn" type="button">Back</button>
+          <span id="mdpdf-folder-name" class="mdpdf-folder-name"></span>
+        </div>
+        <ul id="mdpdf-folder-list" class="mdpdf-recent-list"></ul>
+        <p id="mdpdf-folder-empty" class="mdpdf-hint hidden">No PDF files in this folder.</p>
       </div>
       <div id="mdpdf-open-error" class="mdpdf-error hidden"></div>
-      <div class="mdpdf-recent" id="mdpdf-recent-section">
-        <h2>Recent</h2>
-        <ul id="mdpdf-recent-list" class="mdpdf-recent-list"></ul>
-      </div>
     </div>`;
   document.body.appendChild(el);
   openScreenEl = el;
   el.querySelector("#mdpdf-choose-btn").addEventListener("click", () => pickAndOpen());
+  el.querySelector("#mdpdf-folder-btn").addEventListener("click", () => pickFolder());
+  el.querySelector("#mdpdf-browse-btn").addEventListener("click", () => el.querySelector("#mdpdf-dir-input").click());
+  el.querySelector("#mdpdf-dir-input").addEventListener("change", (e) => {
+    const input = e.currentTarget;
+    const files = [...input.files];
+    input.value = ""; // so that choosing the same folder again fires a change
+    if (files.length) showFolderFromFiles(files);
+  });
+  el.querySelector("#mdpdf-back-btn").addEventListener("click", () => backFromFolder());
   return el;
+}
+
+function setOpenError(el, msg) {
+  const errorEl = el.querySelector("#mdpdf-open-error");
+  errorEl.textContent = msg;
+  errorEl.classList.toggle("hidden", !msg);
+}
+
+function showStartPanel(el) {
+  el.querySelector("#mdpdf-start-panel").classList.remove("hidden");
+  el.querySelector("#mdpdf-folder-panel").classList.add("hidden");
 }
 
 async function showOpenScreen(errorMsg = "") {
   const el = ensureOpenScreen();
   const list = el.querySelector("#mdpdf-recent-list");
   const section = el.querySelector("#mdpdf-recent-section");
-  const errorEl = el.querySelector("#mdpdf-open-error");
   const recent = await getRecent();
   list.innerHTML = "";
   section.style.display = recent.length ? "" : "none";
@@ -215,9 +249,88 @@ async function showOpenScreen(errorMsg = "") {
     li.appendChild(btn);
     list.appendChild(li);
   }
-  errorEl.textContent = errorMsg;
-  errorEl.classList.toggle("hidden", !errorMsg);
+  showStartPanel(el);
+  setOpenError(el, errorMsg);
   el.classList.remove("hidden");
+}
+
+// Lists the PDFs in a folder handle (picked, or dropped) and shows them on the start page.
+async function showFolder(dirHandle) {
+  const pdfs = [];
+  try {
+    if ((await dirHandle.queryPermission({ mode: "read" })) !== "granted") {
+      if ((await dirHandle.requestPermission({ mode: "read" })) !== "granted") {
+        throw new Error(`Permission to read ${dirHandle.name} was not granted`);
+      }
+    }
+    for await (const entry of dirHandle.values()) {
+      if (entry.kind === "file" && /\.pdf$/i.test(entry.name)) pdfs.push(entry);
+    }
+  } catch (err) {
+    await showOpenScreen(`Could not read ${dirHandle.name}: ${errorText(err)}`);
+    return;
+  }
+  showFolderList(
+    dirHandle.name,
+    pdfs.map((entry) => ({ name: entry.name, open: () => openFromHandle(entry) }))
+  );
+}
+
+// Shows the PDFs of a folder on the start page. Each item opens its file when clicked.
+function showFolderList(folderName, items) {
+  const el = ensureOpenScreen();
+  items.sort((a, b) => a.name.localeCompare(b.name));
+  el.querySelector("#mdpdf-folder-name").textContent = folderName;
+  el.querySelector("#mdpdf-folder-empty").classList.toggle("hidden", items.length > 0);
+  const list = el.querySelector("#mdpdf-folder-list");
+  list.innerHTML = "";
+  for (const item of items) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = item.name;
+    btn.title = item.name;
+    btn.addEventListener("click", () => item.open());
+    li.appendChild(btn);
+    list.appendChild(li);
+  }
+  el.querySelector("#mdpdf-start-panel").classList.add("hidden");
+  el.querySelector("#mdpdf-folder-panel").classList.remove("hidden");
+  setOpenError(el, "");
+  el.classList.remove("hidden");
+}
+
+// Read-only folder access for the "Browse folder" button: a plain <input webkitdirectory>, for
+// folders that showDirectoryPicker refuses (Chromium refuses ~/Downloads). The PDFs are plain
+// File objects, not handles, so they open read-only: Save asks for a new file (Save As).
+function showFolderFromFiles(files) {
+  const folderName = files[0].webkitRelativePath.split("/")[0] || "folder";
+  const items = files
+    .filter((f) => f.webkitRelativePath.split("/").length === 2 && /\.pdf$/i.test(f.name))
+    .map((file) => ({ name: file.name, open: () => openDocument(null, file) }));
+  showFolderList(folderName, items);
+}
+
+async function pickFolder() {
+  let dirHandle;
+  try {
+    dirHandle = await window.showDirectoryPicker({ mode: "read" });
+  } catch (err) {
+    if (err.name !== "AbortError") {
+      await showOpenScreen(`${errorText(err)}. Use "Browse folder (read-only)" for this folder.`);
+    }
+    return;
+  }
+  await showFolder(dirHandle);
+}
+
+// Back from a folder: to the start page, or to the open document when one is loaded.
+function backFromFolder() {
+  if (state.app?.pdfDocument) {
+    hideOpenScreen();
+  } else {
+    showStartPanel(ensureOpenScreen());
+  }
 }
 
 function hideOpenScreen() {
@@ -371,7 +484,13 @@ async function commit(handle) {
 }
 
 async function save() {
-  if (!state.app?.pdfDocument || state.busy) return false;
+  if (!state.app?.pdfDocument) return false;
+  // A save waiting on a permission prompt keeps busy set until the prompt is answered; say so
+  // instead of silently doing nothing.
+  if (state.busy) {
+    showToast("A save is already in progress (answer the permission prompt first)", "err", 4500);
+    return false;
+  }
   if (!state.handle) return saveAs();
   state.busy = true;
   let conflict = false;
@@ -566,8 +685,12 @@ async function bootstrap() {
   window.addEventListener("dragleave", (e) => {
     if (e.relatedTarget === null) document.body.classList.remove("mdpdf-dragover");
   });
+  // Capture phase, and stopped here: pdf.js has its own drop handler on its viewer container.
+  // Without this, a drop that lands on the viewer opens the file with no handle (no Save, no
+  // recent entry) and bypasses this handler.
   window.addEventListener("drop", async (e) => {
     e.preventDefault();
+    e.stopPropagation();
     document.body.classList.remove("mdpdf-dragover");
     const item = [...(e.dataTransfer?.items ?? [])].find((i) => i.kind === "file");
     if (!item) return;
@@ -576,6 +699,10 @@ async function bootstrap() {
       try {
         handle = await item.getAsFileSystemHandle();
       } catch {}
+    }
+    if (handle?.kind === "directory") {
+      await showFolder(handle);
+      return;
     }
     if (handle?.kind === "file") {
       await openFromHandle(handle);
@@ -587,7 +714,7 @@ async function bootstrap() {
       return;
     }
     await openDocument(null, file);
-  });
+  }, true);
 
   if (navigator.windowControlsOverlay) {
     const syncWco = () =>
