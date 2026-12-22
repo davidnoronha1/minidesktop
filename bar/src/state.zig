@@ -21,23 +21,52 @@ pub const Window = struct {
     row: u64 = std.math.maxInt(u64),
 };
 
-pub const Audio = struct {
+pub const AudioDevice = struct {
+    name: []const u8,
+    label: []const u8,
     volume: u32,
     muted: bool,
+    default: bool,
     headphone: bool,
+};
+
+pub const Audio = struct {
+    outputs: []const AudioDevice = &.{},
+    inputs: []const AudioDevice = &.{},
 };
 
 pub const Backlight = struct {
     percent: u32,
 };
 
-pub const KeyBit = struct {
-    pub const workspaces: u8 = 1 << 0;
-    pub const windows: u8 = 1 << 1;
-    pub const audio: u8 = 1 << 2;
-    pub const backlight: u8 = 1 << 3;
-    pub const tray: u8 = 1 << 4;
+pub const BluetoothDevice = struct {
+    mac: []const u8,
+    name: []const u8,
+    icon: []const u8 = "",
+    paired: bool = false,
+    connected: bool = false,
+    battery: ?u8 = null,
 };
+
+pub const Bluetooth = struct {
+    powered: bool,
+    discovering: bool,
+    devices: []const BluetoothDevice,
+    /// Address of the device an action is running for.
+    busy: ?[]const u8 = null,
+    /// Why the last action failed.
+    failure: ?[]const u8 = null,
+};
+
+pub const System = struct {
+    cpu: u8,
+    mem: u8,
+    vram: ?u8,
+};
+
+pub const Key = enum { workspaces, windows, audio, backlight, bluetooth, system, tray };
+const keys = [_][]const u8{ "workspaces", "windows", "audio", "backlight", "bluetooth", "system", "tray" };
+const empty_values = [keys.len][]const u8{ "[]", "[]", "null", "null", "null", "null", "[]" };
 
 pub fn writeWorkspacesJson(s: *std.json.Stringify, workspaces: []const Workspace) !void {
     try s.beginArray();
@@ -81,32 +110,6 @@ pub fn writeWindowsJson(s: *std.json.Stringify, windows: []const Window) !void {
     try s.endArray();
 }
 
-pub fn writeAudioJson(s: *std.json.Stringify, audio: ?Audio) !void {
-    if (audio) |a| {
-        try s.beginObject();
-        try s.objectField("volume");
-        try s.write(a.volume);
-        try s.objectField("muted");
-        try s.write(a.muted);
-        try s.objectField("headphone");
-        try s.write(a.headphone);
-        try s.endObject();
-    } else {
-        try s.write(null);
-    }
-}
-
-pub fn writeBacklightJson(s: *std.json.Stringify, bl: ?Backlight) !void {
-    if (bl) |b| {
-        try s.beginObject();
-        try s.objectField("percent");
-        try s.write(b.percent);
-        try s.endObject();
-    } else {
-        try s.write(null);
-    }
-}
-
 fn serializeWorkspaces(allocator: Allocator, workspaces: []const Workspace) ![]u8 {
     var out: std.Io.Writer.Allocating = .init(allocator);
     errdefer out.deinit();
@@ -123,20 +126,8 @@ fn serializeWindows(allocator: Allocator, windows: []const Window) ![]u8 {
     return out.toOwnedSlice();
 }
 
-fn serializeAudio(allocator: Allocator, audio: ?Audio) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    errdefer out.deinit();
-    var s: std.json.Stringify = .{ .writer = &out.writer };
-    try writeAudioJson(&s, audio);
-    return out.toOwnedSlice();
-}
-
-fn serializeBacklight(allocator: Allocator, bl: ?Backlight) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    errdefer out.deinit();
-    var s: std.json.Stringify = .{ .writer = &out.writer };
-    try writeBacklightJson(&s, bl);
-    return out.toOwnedSlice();
+fn stringify(allocator: Allocator, value: anytype) ![]u8 {
+    return std.json.Stringify.valueAlloc(allocator, value, .{});
 }
 
 pub const PushFn = *const fn (ctx: ?*anyopaque, patch_json: []const u8) void;
@@ -150,19 +141,10 @@ pub const Store = struct {
     mutex: std.Io.Mutex = .init,
     cond: std.Io.Condition = .init,
 
-    // Latest serialized value for each top-level key (served by GET /_md/state).
-    ws_json: []u8,
-    win_json: []u8,
-    audio_json: []u8,
-    bl_json: []u8,
-    tray_json: []u8,
-
-    // Last value pushed over the bridge (for exact diffing and A->B->A suppression).
-    pushed_ws: []u8,
-    pushed_win: []u8,
-    pushed_audio: []u8,
-    pushed_bl: []u8,
-    pushed_tray: []u8,
+    /// Latest serialized value of each top-level key (served by GET /_md/state).
+    current: [keys.len][]u8,
+    /// Last value pushed over the bridge (for exact diffing and A->B->A suppression).
+    pushed: [keys.len][]u8,
 
     tray_dirty: bool = false,
     has_changes: bool = false,
@@ -180,58 +162,26 @@ pub const Store = struct {
     pub fn init(allocator: Allocator, io: std.Io) !*Store {
         const self = try allocator.create(Store);
         errdefer allocator.destroy(self);
+        self.* = .{ .allocator = allocator, .io = io, .current = undefined, .pushed = undefined };
 
-        const ws_json = try allocator.dupe(u8, "[]");
-        errdefer allocator.free(ws_json);
-        const win_json = try allocator.dupe(u8, "[]");
-        errdefer allocator.free(win_json);
-        const audio_json = try allocator.dupe(u8, "null");
-        errdefer allocator.free(audio_json);
-        const bl_json = try allocator.dupe(u8, "null");
-        errdefer allocator.free(bl_json);
-        const tray_json = try allocator.dupe(u8, "[]");
-        errdefer allocator.free(tray_json);
-
-        const pushed_ws = try allocator.dupe(u8, "[]");
-        errdefer allocator.free(pushed_ws);
-        const pushed_win = try allocator.dupe(u8, "[]");
-        errdefer allocator.free(pushed_win);
-        const pushed_audio = try allocator.dupe(u8, "null");
-        errdefer allocator.free(pushed_audio);
-        const pushed_bl = try allocator.dupe(u8, "null");
-        errdefer allocator.free(pushed_bl);
-        const pushed_tray = try allocator.dupe(u8, "[]");
-        errdefer allocator.free(pushed_tray);
-
-        self.* = .{
-            .allocator = allocator,
-            .io = io,
-            .ws_json = ws_json,
-            .win_json = win_json,
-            .audio_json = audio_json,
-            .bl_json = bl_json,
-            .tray_json = tray_json,
-            .pushed_ws = pushed_ws,
-            .pushed_win = pushed_win,
-            .pushed_audio = pushed_audio,
-            .pushed_bl = pushed_bl,
-            .pushed_tray = pushed_tray,
+        var filled: usize = 0;
+        errdefer for (0..filled) |i| {
+            allocator.free(self.current[i]);
+            allocator.free(self.pushed[i]);
         };
+        for (empty_values, 0..) |empty, i| {
+            self.current[i] = try allocator.dupe(u8, empty);
+            errdefer allocator.free(self.current[i]);
+            self.pushed[i] = try allocator.dupe(u8, empty);
+            filled += 1;
+        }
         return self;
     }
 
     pub fn deinit(self: *Store) void {
         self.stop();
-        self.allocator.free(self.ws_json);
-        self.allocator.free(self.win_json);
-        self.allocator.free(self.audio_json);
-        self.allocator.free(self.bl_json);
-        self.allocator.free(self.tray_json);
-        self.allocator.free(self.pushed_ws);
-        self.allocator.free(self.pushed_win);
-        self.allocator.free(self.pushed_audio);
-        self.allocator.free(self.pushed_bl);
-        self.allocator.free(self.pushed_tray);
+        for (self.current) |v| self.allocator.free(v);
+        for (self.pushed) |v| self.allocator.free(v);
         self.allocator.destroy(self);
     }
 
@@ -276,33 +226,27 @@ pub const Store = struct {
     }
 
     pub fn setWorkspaces(self: *Store, workspaces: []const Workspace) !void {
-        const json = try serializeWorkspaces(self.allocator, workspaces);
-        errdefer self.allocator.free(json);
-        self.replaceSlot(&self.ws_json, json);
+        self.replace(.workspaces, try serializeWorkspaces(self.allocator, workspaces));
     }
 
     pub fn setWindows(self: *Store, windows: []const Window) !void {
-        const json = try serializeWindows(self.allocator, windows);
-        errdefer self.allocator.free(json);
-        self.replaceSlot(&self.win_json, json);
+        self.replace(.windows, try serializeWindows(self.allocator, windows));
     }
 
     pub fn setAudio(self: *Store, audio: ?Audio) !void {
-        const json = try serializeAudio(self.allocator, audio);
-        errdefer self.allocator.free(json);
-        self.replaceSlot(&self.audio_json, json);
+        self.replace(.audio, try stringify(self.allocator, audio));
     }
 
     pub fn setBacklight(self: *Store, bl: ?Backlight) !void {
-        const json = try serializeBacklight(self.allocator, bl);
-        errdefer self.allocator.free(json);
-        self.replaceSlot(&self.bl_json, json);
+        self.replace(.backlight, try stringify(self.allocator, bl));
     }
 
-    pub fn setTrayJson(self: *Store, json: []const u8) !void {
-        const copy = try self.allocator.dupe(u8, json);
-        errdefer self.allocator.free(copy);
-        self.replaceSlot(&self.tray_json, copy);
+    pub fn setBluetooth(self: *Store, bluetooth: ?Bluetooth) !void {
+        self.replace(.bluetooth, try stringify(self.allocator, bluetooth));
+    }
+
+    pub fn setSystem(self: *Store, system: ?System) !void {
+        self.replace(.system, try stringify(self.allocator, system));
     }
 
     /// Non-blocking callback safe to invoke from tray.zig's thread.
@@ -314,12 +258,14 @@ pub const Store = struct {
         self.mutex.unlock(self.io);
     }
 
-    fn replaceSlot(self: *Store, slot: *[]u8, new_json: []u8) void {
+    /// Takes ownership of `new_json`.
+    fn replace(self: *Store, key: Key, new_json: []u8) void {
         self.mutex.lock(self.io) catch {
             self.allocator.free(new_json);
             return;
         };
         defer self.mutex.unlock(self.io);
+        const slot = &self.current[@backingInt(key)];
         if (std.mem.eql(u8, slot.*, new_json)) {
             self.allocator.free(new_json);
             return;
@@ -348,7 +294,7 @@ pub const Store = struct {
             var s: std.json.Stringify = .{ .writer = &out.writer };
             wfn.?(ctx.?, &s) catch return;
             const json = out.toOwnedSlice() catch return;
-            self.replaceSlot(&self.tray_json, json);
+            self.replace(.tray, json);
         }
     }
 
@@ -359,15 +305,17 @@ pub const Store = struct {
         self.mutex.lock(self.io) catch return error.LockFailed;
         defer self.mutex.unlock(self.io);
 
-        return std.fmt.allocPrint(
-            allocator,
-            "{{\"workspaces\":{s},\"windows\":{s},\"audio\":{s},\"backlight\":{s},\"tray\":{s}}}",
-            .{ self.ws_json, self.win_json, self.audio_json, self.bl_json, self.tray_json },
-        );
+        var out: std.Io.Writer.Allocating = .init(allocator);
+        errdefer out.deinit();
+        for (keys, self.current, 0..) |name, value, i| {
+            try out.writer.print("{c}\"{s}\":{s}", .{ @as(u8, if (i == 0) '{' else ','), name, value });
+        }
+        try out.writer.writeByte('}');
+        return out.toOwnedSlice();
     }
 
-    /// Build a patch JSON containing ONLY keys that differ from `pushed_*`,
-    /// and update `pushed_*` to match. Returns null if nothing changed.
+    /// Build a patch JSON containing ONLY keys that differ from what was pushed,
+    /// and remember them as pushed. Returns null if nothing changed.
     pub fn takePatchJson(self: *Store, allocator: Allocator) !?[]u8 {
         self.refreshTrayIfDirty();
 
@@ -376,64 +324,20 @@ pub const Store = struct {
 
         self.has_changes = false;
 
-        var buf: std.ArrayList(u8) = .empty;
-        errdefer buf.deinit(allocator);
-        var count: usize = 0;
-
-        const fields = [_]struct {
-            name: []const u8,
-            cur: *[]u8,
-            pushed: *[]u8,
-        }{
-            .{ .name = "workspaces", .cur = &self.ws_json, .pushed = &self.pushed_ws },
-            .{ .name = "windows", .cur = &self.win_json, .pushed = &self.pushed_win },
-            .{ .name = "audio", .cur = &self.audio_json, .pushed = &self.pushed_audio },
-            .{ .name = "backlight", .cur = &self.bl_json, .pushed = &self.pushed_bl },
-            .{ .name = "tray", .cur = &self.tray_json, .pushed = &self.pushed_tray },
-        };
-
-        // Pre-check whether anything actually differs before allocating.
-        var any_diff = false;
-        for (fields) |f| {
-            if (!std.mem.eql(u8, f.cur.*, f.pushed.*)) {
-                any_diff = true;
-                break;
-            }
+        var out: std.Io.Writer.Allocating = .init(allocator);
+        defer out.deinit();
+        var changed = false;
+        for (keys, self.current, &self.pushed) |name, value, *pushed| {
+            if (std.mem.eql(u8, value, pushed.*)) continue;
+            const copy = try self.allocator.dupe(u8, value);
+            self.allocator.free(pushed.*);
+            pushed.* = copy;
+            try out.writer.print("{c}\"{s}\":{s}", .{ @as(u8, if (changed) ',' else '{'), name, value });
+            changed = true;
         }
-        if (!any_diff) return null;
-
-        try buf.append(allocator, '{');
-        for (fields) |f| {
-            if (std.mem.eql(u8, f.cur.*, f.pushed.*)) continue;
-            const new_pushed = try self.allocator.dupe(u8, f.cur.*);
-            if (count > 0) {
-                buf.append(allocator, ',') catch |err| {
-                    self.allocator.free(new_pushed);
-                    return err;
-                };
-            }
-            buf.append(allocator, '"') catch |err| {
-                self.allocator.free(new_pushed);
-                return err;
-            };
-            buf.appendSlice(allocator, f.name) catch |err| {
-                self.allocator.free(new_pushed);
-                return err;
-            };
-            buf.appendSlice(allocator, "\":") catch |err| {
-                self.allocator.free(new_pushed);
-                return err;
-            };
-            buf.appendSlice(allocator, f.cur.*) catch |err| {
-                self.allocator.free(new_pushed);
-                return err;
-            };
-            self.allocator.free(f.pushed.*);
-            f.pushed.* = new_pushed;
-            count += 1;
-        }
-        try buf.append(allocator, '}');
-        return try buf.toOwnedSlice(allocator);
+        if (!changed) return null;
+        try out.writer.writeByte('}');
+        return try out.toOwnedSlice();
     }
 
     fn senderLoop(self: *Store) void {
@@ -477,16 +381,16 @@ test "Store emits only changed keys and suppresses unchanged" {
     try std.testing.expect((try store.takePatchJson(alloc)) == null);
 
     // Update audio -> patch contains only "audio".
-    try store.setAudio(.{ .volume = 45, .muted = false, .headphone = true });
+    try store.setAudio(.{});
     const p1 = (try store.takePatchJson(alloc)).?;
     defer alloc.free(p1);
     try std.testing.expectEqualStrings(
-        "{\"audio\":{\"volume\":45,\"muted\":false,\"headphone\":true}}",
+        "{\"audio\":{\"outputs\":[],\"inputs\":[]}}",
         p1,
     );
 
     // Setting identical audio produces no patch.
-    try store.setAudio(.{ .volume = 45, .muted = false, .headphone = true });
+    try store.setAudio(.{});
     try std.testing.expect((try store.takePatchJson(alloc)) == null);
 
     // Setting audio to null produces {"audio":null}.
@@ -495,11 +399,11 @@ test "Store emits only changed keys and suppresses unchanged" {
     defer alloc.free(p2);
     try std.testing.expectEqualStrings("{\"audio\":null}", p2);
 
-    // Full state always has all five keys.
+    // Full state always has every key.
     const full = try store.fullStateJson(alloc);
     defer alloc.free(full);
     try std.testing.expectEqualStrings(
-        "{\"workspaces\":[],\"windows\":[],\"audio\":null,\"backlight\":null,\"tray\":[]}",
+        "{\"workspaces\":[],\"windows\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"system\":null,\"tray\":[]}",
         full,
     );
 }

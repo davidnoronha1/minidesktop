@@ -4,6 +4,30 @@ A waybar replacement for minidesktop: a Zig 0.17.1 host using `aerogel` and
 `md-layer-proxy` to display a full-width, 34px-tall top layer-shell panel
 rendered with Preact/htm and signals.
 
+## Popout panels
+
+Small windows under the right end of the bar, one at a time.
+
+| Bar readout | Opens | Panel |
+|---|---|---|
+| CPU, memory, VRAM | on hover | two minutes of history and the five largest applications |
+| Bluetooth (with each connected device's battery) | on click | power, connect, disconnect, pair, forget, scan |
+| Volume | on click | output and input: volume, mute, default device (scroll: volume, right-click: mute) |
+| Brightness | on click | slider |
+| Battery | on click | health, capacity, power draw, time left, Bluetooth device batteries |
+
+Click panels close on Esc, ✕, a click elsewhere or a second click on their readout.
+
+- Processes are grouped by application (`src/groups.zig`): each belongs to its topmost ancestor
+  below a shell, terminal, compositor or supervisor.
+- CPU is a share of all threads. Memory per application is proportional (PSS).
+- VRAM needs NVIDIA's `libnvidia-ml.so.1`; without it that readout is hidden. Loading it adds
+  about 25 MB to md-bar.
+- Pairing uses a "just works" agent: devices that need a passkey have to be paired elsewhere.
+- Also needs `pactl`, `wpctl`, `brightnessctl`, `bluetoothctl`, `busctl` and `gdbus`.
+- md-layer-proxy reads its rules when the daemon's browser starts. After updating md-bar, run
+  `aerogel-prod daemon shutdown` once, or the panels open as ordinary windows.
+
 ## Build, test, install
 
 Requires Zig 0.17.1 on Linux and `md-layer-proxy` (built from `../wlproxy`).
@@ -28,9 +52,10 @@ Environment variables:
 - Exits cleanly when the daemon reports the window closed or on `SIGTERM`/`SIGINT`/`SIGHUP` (disconnecting closes only the bar window). Fails with a clear error if an aerogel daemon is already running without the matching `md-layer-proxy` wrapper.
 - Serves embedded HTML/JS/CSS assets and shared `ui/` modules (including signals).
 - Protects `/_md/state` and `/_md/action` with origin validation and a per-process `X-MD-Token` header.
-- Event-driven updates with no polling:
+- Event-driven updates (only the CPU, memory and VRAM totals are sampled, every 2 s):
   - niri workspaces and windows via `$NIRI_SOCKET` `EventStream`
-  - audio volume/mute/headphone state via `wpctl` and `pactl`, triggered by `pactl subscribe`
+  - audio devices via `pactl -f json`, triggered by `pactl subscribe`
+  - Bluetooth devices via `busctl`, triggered by `gdbus monitor`
   - backlight percentage from `/sys/class/backlight`, triggered by kernel netlink uevents (fallback: `udevadm monitor`)
   - system tray via D-Bus signals (`tray.zig`)
 - Coalesces changes and pushes JSON patches containing only the top-level keys that changed.

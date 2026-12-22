@@ -1,0 +1,78 @@
+// What the bar and its panels share: the state pushed by md-bar, and the calls back to it.
+
+import { batch, signal } from "./ui/signals.js";
+
+const tokenMeta = document.querySelector('meta[name="md-bar-token"]');
+const rpcToken = tokenMeta?.getAttribute("content") || "";
+tokenMeta?.remove();
+
+// One signal per top-level state key; each component reads only its own signal.
+export const state = {
+  workspaces: signal(null),
+  windows: signal(null),
+  audio: signal(null),
+  backlight: signal(null),
+  bluetooth: signal(null),
+  system: signal(null),
+  tray: signal(null),
+};
+
+// A pushed message holds only the keys that changed; a null value hides the module.
+function applyState(obj, touched, skipTouched) {
+  if (!obj || typeof obj !== "object") return;
+  batch(() => {
+    for (const [key, target] of Object.entries(state)) {
+      if (!Object.hasOwn(obj, key)) continue;
+      if (skipTouched && touched.has(key)) continue;
+      touched.add(key);
+      target.value = obj[key] ?? null;
+    }
+  });
+}
+
+export async function rpc(path, body) {
+  const res = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "Content-Type": "application/json", "X-MD-Token": rpcToken },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (res.headers.get("content-type") || "").includes("application/json") ? res.json() : null;
+}
+
+export function sendAction(action, fields = {}) {
+  rpc("/_md/action", { action, ...fields }).catch(() => {});
+}
+
+export function connect() {
+  const touched = new Set();
+  window.aerogel?.onMessage?.("md-bar", (data) => {
+    const text = typeof data === "string" ? data : new TextDecoder().decode(data);
+    applyState(JSON.parse(text), touched, false);
+  });
+  // Keys already pushed are newer than this snapshot, so they are skipped.
+  rpc("/_md/state").then((full) => applyState(full, touched, true)).catch(() => {});
+  window.addEventListener("contextmenu", (e) => e.preventDefault());
+  window.addEventListener("dragstart", (e) => e.preventDefault());
+}
+
+export function batteryIcon(percent, charging) {
+  return charging ? "󰂄" : ["󰁺", "󰁼", "󰁾", "󰂀", "󰁹"][Math.min(4, Math.floor(percent / 20))];
+}
+
+export const batteryLevel = (percent) => (percent <= 10 ? "critical" : percent <= 25 ? "warning" : "");
+
+export function volumeIcon(device) {
+  if (device.muted) return "󰝟";
+  return device.headphone ? "󰋋" : ["󰕿", "󰖀", "󰕾"][Math.min(2, Math.floor(device.volume / 33))];
+}
+
+export function deviceIcon(icon) {
+  if (icon.startsWith("audio")) return "󰋋";
+  if (icon === "input-mouse") return "󰍽";
+  if (icon === "input-keyboard") return "󰌌";
+  if (icon === "input-gaming") return "󰊴";
+  if (icon === "phone") return "󰄜";
+  if (icon === "computer") return "󰇄";
+  return "󰂯";
+}

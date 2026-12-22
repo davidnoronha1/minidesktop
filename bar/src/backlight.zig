@@ -69,6 +69,13 @@ pub fn stepBrightness(allocator: Allocator, delta: i32) void {
     spawn_mod.spawnDetached(allocator, &.{ "brightnessctl", "-c", "backlight", "set", step }) catch {};
 }
 
+/// From the panel's slider. 1% at least, so the screen can't be turned black.
+pub fn setBrightness(allocator: Allocator, percent: i32) void {
+    var buf: [8]u8 = undefined;
+    const value = std.fmt.bufPrint(&buf, "{d}%", .{std.math.clamp(percent, 1, 100)}) catch return;
+    spawn_mod.spawnDetached(allocator, &.{ "brightnessctl", "-c", "backlight", "set", value }) catch {};
+}
+
 // --- Linux NETLINK_KOBJECT_UEVENT ---
 
 const AF_NETLINK: c_uint = 16;

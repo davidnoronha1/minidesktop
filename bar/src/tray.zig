@@ -158,7 +158,7 @@ pub fn destroy(self: *Tray) void {
         const worker = self.menu_workers.pop();
         if (worker) |w| {
             const pid = w.child_pid.load(.acquire);
-            if (pid > 0) _ = std.c.kill(pid, @enumFromInt(15)); // SIGTERM
+            if (pid > 0) _ = std.c.kill(pid, @fromBackingInt(@intCast(15))); // SIGTERM
         }
         self.menu_mutex.unlock(self.io);
         const w = worker orelse break;

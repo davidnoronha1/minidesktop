@@ -2,67 +2,9 @@
 // State arrives from GET /_md/state and as key patches over the aerogel bridge.
 
 import { html, render, useEffect, useState } from "./ui/index.js";
-import { batch, signal } from "./ui/signals.js";
+import { batteryIcon, batteryLevel, connect, deviceIcon, sendAction, state, volumeIcon } from "./common.js";
 
-const tokenMeta = document.querySelector('meta[name="md-bar-token"]');
-const rpcToken = tokenMeta?.getAttribute("content") || "";
-tokenMeta?.remove();
-
-// One signal per top-level state key; each module reads only its own signal.
-const state = {
-  workspaces: signal(null),
-  windows: signal(null),
-  audio: signal(null),
-  backlight: signal(null),
-  tray: signal(null),
-};
-const STATE_KEYS = Object.keys(state);
-
-function assign(key, value) {
-  if (key === "workspaces" || key === "windows" || key === "tray") {
-    state[key].value = Array.isArray(value) ? value : null;
-  } else {
-    state[key].value = value ?? null;
-  }
-}
-
-// A pushed message holds only the keys that changed; a null value hides the module.
-function applyState(obj, touched, skipTouched) {
-  if (!obj || typeof obj !== "object") return;
-  batch(() => {
-    for (const key of STATE_KEYS) {
-      if (!Object.prototype.hasOwnProperty.call(obj, key)) continue;
-      if (touched) {
-        if (skipTouched && touched.has(key)) continue;
-        touched.add(key);
-      }
-      assign(key, obj[key]);
-    }
-  });
-}
-
-async function rpc(path, body) {
-  const res = await fetch(path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { "Content-Type": "application/json", "X-MD-Token": rpcToken },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (res.headers.get("content-type") || "").includes("application/json") ? res.json() : null;
-}
-
-function sendAction(action, fields = {}) {
-  rpc("/_md/action", { action, ...fields }).catch(() => {});
-}
-
-function decode(data) {
-  if (typeof data === "string") return data;
-  try {
-    if (data instanceof ArrayBuffer) return new TextDecoder().decode(data);
-    if (ArrayBuffer.isView(data)) return new TextDecoder().decode(data);
-  } catch {}
-  return "";
-}
+const openPanel = (panel) => sendAction("panel", { panel });
 
 // Middle uses mousedown because browsers do not fire click for button 1.
 function onMiddle(fn) {
@@ -137,21 +79,62 @@ function Tray() {
   });
 }
 
+// A stats panel follows the pointer: it opens after a short rest on its readout and closes
+// once the pointer has left both the readout and the panel.
+let hoverTimer = 0;
+function hoverLater(action, panel, ms) {
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => sendAction(action, { panel }), ms);
+}
+const hoverEnter = (panel) => hoverLater("panel-show", panel, 150);
+const hoverLeave = (panel) => hoverLater("panel-hide", panel, 350);
+new BroadcastChannel("md-bar-hover").onmessage = ({ data }) =>
+  data.inside ? clearTimeout(hoverTimer) : hoverLeave(data.panel);
+
+function Stat({ panel, icon, value }) {
+  if (value === null) return null;
+  const level = value >= 90 ? "critical" : value >= 75 ? "warning" : "";
+  return html`<button class=${`stat ${level}`} onMouseEnter=${() => hoverEnter(panel)}
+    onMouseLeave=${() => hoverLeave(panel)}>${icon} <b>${value}%</b></button>`;
+}
+
+function System() {
+  const system = state.system.value;
+  if (!system) return null;
+  return html`
+    <${Stat} panel="cpu" icon="󰻠" value=${system.cpu} />
+    <${Stat} panel="memory" icon="󰍛" value=${system.mem} />
+    <${Stat} panel="vram" icon="󰢮" value=${system.vram} />`;
+}
+
+function Bluetooth() {
+  const bt = state.bluetooth.value;
+  if (!bt) return null;
+  const connected = bt.devices.filter((d) => d.connected);
+  const title = connected.map((d) => `${d.name}${d.battery === null ? "" : `: ${d.battery}%`}`).join("\n");
+  return html`<button class="bluetooth" title=${title || "Bluetooth"} onClick=${() => openPanel("bluetooth")}>
+    ${!bt.powered ? "󰂲" : "󰂯"}
+    ${bt.powered && connected.map((d) => html`
+      <span key=${d.mac} class=${d.battery === null ? "device" : `device ${batteryLevel(d.battery)}`}>
+        ${deviceIcon(d.icon)}${d.battery === null ? "" : ` ${d.battery}%`}</span>`)}
+  </button>`;
+}
+
 function Audio() {
-  const audio = state.audio.value;
-  if (!audio) return null;
-  const icon = audio.headphone ? "󰋋" : ["󰕿", "󰖀", "󰕾"][Math.min(2, Math.floor(audio.volume / 33))];
-  return html`<button title="Scroll: volume · Click: mute · Right-click: mixer"
-    onClick=${() => sendAction("volume-mute")}
-    onContextMenu=${() => sendAction("mixer")}
+  const output = state.audio.value?.outputs.find((d) => d.default) ?? state.audio.value?.outputs[0];
+  if (!output) return null;
+  return html`<button title="Scroll: volume · Click: sound panel · Right-click: mute"
+    onClick=${() => openPanel("audio")}
+    onContextMenu=${() => sendAction("audio-mute")}
     onWheel=${onWheel((delta) => sendAction("volume-step", { delta }))}
-  >${audio.muted ? "󰝟 muted" : `${icon} ${audio.volume}%`}</button>`;
+  >${volumeIcon(output)} ${output.muted ? "muted" : `${output.volume}%`}</button>`;
 }
 
 function Backlight() {
   const backlight = state.backlight.value;
   if (!backlight) return null;
-  return html`<button title="Scroll to change brightness"
+  return html`<button title="Scroll: brightness · Click: slider"
+    onClick=${() => openPanel("brightness")}
     onWheel=${onWheel((delta) => sendAction("brightness-step", { delta }))}>󰃠 ${backlight.percent}%</button>`;
 }
 
@@ -167,19 +150,13 @@ function Battery() {
   }, []);
   if (!battery) return null;
   const { percent, charging } = battery;
-  const icon = charging ? "󰂄" : ["󰁺", "󰁼", "󰁾", "󰂀", "󰁹"][Math.min(4, Math.floor(percent / 20))];
-  const level = percent <= 10 ? "critical" : percent <= 25 ? "warning" : "";
-  return html`<span class=${level}>${icon} ${percent}%</span>`;
+  return html`<button class=${batteryLevel(percent)} title="Battery details"
+    onClick=${() => openPanel("battery")}>${batteryIcon(percent, charging)} ${percent}%</button>`;
 }
 
 function App() {
   useEffect(() => {
-    const touched = new Set();
-    window.aerogel?.onMessage?.("md-bar", (data) => applyState(JSON.parse(decode(data)), touched, false));
-    // Keys already pushed are newer than this snapshot, so they are skipped.
-    rpc("/_md/state").then((full) => applyState(full, touched, true)).catch(() => {});
-    window.addEventListener("contextmenu", (e) => e.preventDefault());
-    window.addEventListener("dragstart", (e) => e.preventDefault());
+    connect();
     window.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
   }, []);
 
@@ -193,6 +170,8 @@ function App() {
     <${Clock} />
     <nav>
       <${Tray} />
+      <${System} />
+      <${Bluetooth} />
       <${Audio} />
       <${Backlight} />
       <${Battery} />

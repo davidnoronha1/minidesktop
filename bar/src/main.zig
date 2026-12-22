@@ -10,8 +10,13 @@ const icons_mod = @import("icons.zig");
 const proxy_cfg = @import("proxy_cfg.zig");
 const spawn_mod = @import("spawn.zig");
 const tray_mod = @import("tray.zig");
+const bluetooth_mod = @import("bluetooth.zig");
+const power_mod = @import("power.zig");
+const panels_mod = @import("panels.zig");
+const monitor_mod = @import("monitor.zig");
 
-const bar_html_template = @embedFile("ui/bar.html");
+const bar_html = @embedFile("ui/bar.html");
+const panel_html = @embedFile("ui/panel.html");
 
 const js_mime = "text/javascript; charset=utf-8";
 const css_mime = "text/css; charset=utf-8";
@@ -20,6 +25,10 @@ const Asset = struct { path: []const u8, mime: []const u8, body: []const u8 };
 const assets = [_]Asset{
     .{ .path = "/bar.js", .mime = js_mime, .body = @embedFile("ui/bar.js") },
     .{ .path = "/bar.css", .mime = css_mime, .body = @embedFile("ui/bar.css") },
+    .{ .path = "/panel.js", .mime = js_mime, .body = @embedFile("ui/panel.js") },
+    .{ .path = "/panel.css", .mime = css_mime, .body = @embedFile("ui/panel.css") },
+    .{ .path = "/stats.js", .mime = js_mime, .body = @embedFile("ui/stats.js") },
+    .{ .path = "/common.js", .mime = js_mime, .body = @embedFile("ui/common.js") },
     .{ .path = "/ui/index.js", .mime = js_mime, .body = @embedFile("ui_index") },
     .{ .path = "/ui/signals.js", .mime = js_mime, .body = @embedFile("ui_signals") },
     .{ .path = "/ui/ui.css", .mime = css_mime, .body = @embedFile("ui_css") },
@@ -37,15 +46,10 @@ const BarHost = struct {
     store: *state_mod.Store,
     niri_socket: ?[]const u8,
     tray: ?*tray_mod.Tray = null,
+    bluetooth: ?*bluetooth_mod.Watcher = null,
+    panels: panels_mod.Panels,
+    monitor: ?*monitor_mod.Monitor = null,
     rpc_token: [32]u8,
-    cached_html: ?[]u8 = null,
-
-    fn deinitHtml(self: *BarHost) void {
-        if (self.cached_html) |h| {
-            self.allocator.free(h);
-            self.cached_html = null;
-        }
-    }
 
     fn originAllowed(self: *const BarHost, origin_val: ?[]const u8) bool {
         const expected = self.app.origin orelse return false;
@@ -64,30 +68,18 @@ const BarHost = struct {
         return std.crypto.timing_safe.eql([32]u8, self.rpc_token, candidate[0..32].*);
     }
 
-    fn buildHtml(self: *BarHost) ![]u8 {
-        if (self.cached_html) |h| return h;
-        const srv = self.app.server.?;
-        const meta = try std.fmt.allocPrint(
-            self.allocator,
-            "<meta name=\"md-bar-token\" content=\"{s}\">",
-            .{&self.rpc_token},
-        );
-        defer self.allocator.free(meta);
-
+    /// Add the RPC token and the bridge shim to a page. Everything lives in `arena`.
+    fn buildHtml(self: *BarHost, arena: Allocator, template: []const u8) ![]u8 {
         const needle = "<head>";
-        const with_meta = if (std.mem.indexOf(u8, bar_html_template, needle)) |idx| blk: {
-            const pos = idx + needle.len;
-            break :blk try std.fmt.allocPrint(
-                self.allocator,
-                "{s}{s}{s}",
-                .{ bar_html_template[0..pos], meta, bar_html_template[pos..] },
-            );
-        } else try std.fmt.allocPrint(self.allocator, "{s}{s}", .{ meta, bar_html_template });
-        defer self.allocator.free(with_meta);
-
-        const injected = try srv.injectShim(with_meta);
-        self.cached_html = injected;
-        return injected;
+        const pos = (std.mem.indexOf(u8, template, needle) orelse return error.NoHead) + needle.len;
+        const with_meta = try std.fmt.allocPrint(
+            arena,
+            "{s}<meta name=\"md-bar-token\" content=\"{s}\">{s}",
+            .{ template[0..pos], &self.rpc_token, template[pos..] },
+        );
+        const injected = try self.app.server.?.injectShim(with_meta);
+        defer self.allocator.free(injected);
+        return arena.dupe(u8, injected);
     }
 
     fn handleAction(self: *BarHost, arena: Allocator, body: []const u8) !void {
@@ -124,8 +116,16 @@ const BarHost = struct {
             }
         } else if (std.mem.eql(u8, act, "power")) {
             spawn_mod.spawnDetached(self.allocator, &.{ "wlogout", "-b", "5" }) catch {};
-        } else if (std.mem.eql(u8, act, "mixer")) {
-            spawn_mod.spawnDetached(self.allocator, &.{"pavucontrol"}) catch {};
+        } else if (std.mem.startsWith(u8, act, "panel")) {
+            const name = str(obj, "panel") orelse return error.InvalidAction;
+            const panel = std.meta.stringToEnum(panels_mod.Panel, name) orelse return error.InvalidAction;
+            if (std.mem.eql(u8, act, "panel")) {
+                try self.panels.toggle(panel);
+            } else if (std.mem.eql(u8, act, "panel-show")) {
+                try self.panels.show(panel);
+            } else if (std.mem.eql(u8, act, "panel-hide")) {
+                self.panels.hide(panel);
+            } else return error.UnknownAction;
         } else if (std.mem.eql(u8, act, "workspace")) {
             const id = id_u64 orelse return error.InvalidAction;
             if (self.niri_socket) |sock| {
@@ -146,12 +146,34 @@ const BarHost = struct {
             if (self.niri_socket) |sock| {
                 niri_mod.maximizeWindow(self.allocator, sock, id) catch {};
             }
-        } else if (std.mem.eql(u8, act, "volume-mute")) {
-            audio_mod.toggleMute(self.allocator);
+        } else if (std.mem.startsWith(u8, act, "audio-")) {
+            const direction = std.meta.stringToEnum(audio_mod.Direction, str(obj, "direction") orelse "output") orelse
+                return error.InvalidAction;
+            const name = str(obj, "name") orelse if (direction == .output) "@DEFAULT_SINK@" else "@DEFAULT_SOURCE@";
+            if (std.mem.eql(u8, act, "audio-volume")) {
+                audio_mod.setVolume(self.allocator, direction, name, delta);
+            } else if (std.mem.eql(u8, act, "audio-mute")) {
+                audio_mod.toggleMute(self.allocator, direction, name);
+            } else if (std.mem.eql(u8, act, "audio-default")) {
+                audio_mod.setDefault(self.allocator, direction, name);
+            } else return error.UnknownAction;
         } else if (std.mem.eql(u8, act, "volume-step")) {
             audio_mod.stepVolume(self.allocator, delta);
         } else if (std.mem.eql(u8, act, "brightness-step")) {
             backlight_mod.stepBrightness(self.allocator, delta);
+        } else if (std.mem.eql(u8, act, "brightness-set")) {
+            backlight_mod.setBrightness(self.allocator, delta);
+        } else if (std.mem.startsWith(u8, act, "bluetooth-")) {
+            const bt = self.bluetooth orelse return error.InvalidAction;
+            const verb = act["bluetooth-".len..];
+            if (std.mem.eql(u8, verb, "power")) {
+                bt.setPower(delta > 0);
+            } else if (std.mem.eql(u8, verb, "scan")) {
+                bt.scan();
+            } else {
+                const action = std.meta.stringToEnum(bluetooth_mod.Action, verb) orelse return error.UnknownAction;
+                try bt.act(action, str(obj, "mac") orelse return error.InvalidAction);
+            }
         } else if (std.mem.eql(u8, act, "tray-activate")) {
             if (self.tray) |tr| {
                 if (id_str) |sid| tray_mod.action(tr, .activate, sid, 0);
@@ -181,11 +203,16 @@ const BarHost = struct {
     ) anyerror!void {
         const self: *BarHost = @ptrCast(@alignCast(ctx.?));
 
-        const is_index = std.mem.eql(u8, req.path, "/md-bar.html") or
+        const template: ?[]const u8 = if (std.mem.eql(u8, req.path, "/md-bar.html") or
             std.mem.eql(u8, req.path, "/") or
-            std.mem.eql(u8, req.path, "/index.html");
-        if (is_index and (std.mem.eql(u8, req.method, "GET") or std.mem.eql(u8, req.method, "HEAD"))) {
-            const html = try self.buildHtml();
+            std.mem.eql(u8, req.path, "/index.html"))
+            bar_html
+        else if (panels_mod.Panel.fromPath(req.path) != null)
+            panel_html
+        else
+            null;
+        if (template != null and (std.mem.eql(u8, req.method, "GET") or std.mem.eql(u8, req.method, "HEAD"))) {
+            const html = try self.buildHtml(req.arena, template.?);
             try self.app.server.?.sendWithSecurityHeaders(res, "text/html; charset=utf-8", html, null);
             return;
         }
@@ -225,6 +252,16 @@ const BarHost = struct {
             try res.send(200, "application/json", body);
             return;
         }
+        if (std.mem.eql(u8, req.path, "/_md/battery") and std.mem.eql(u8, req.method, "GET")) {
+            const info = try power_mod.read(req.arena, self.io);
+            try res.send(200, "application/json", try std.json.Stringify.valueAlloc(req.arena, info, .{}));
+            return;
+        }
+        if (std.mem.eql(u8, req.path, "/_md/stats") and std.mem.eql(u8, req.method, "GET")) {
+            const mon = self.monitor orelse return res.notFound("not found");
+            try res.send(200, "application/json", try mon.statsJson(req.arena));
+            return;
+        }
         if (std.mem.eql(u8, req.path, "/_md/action") and std.mem.eql(u8, req.method, "POST")) {
             self.handleAction(req.arena, req.body) catch {
                 try res.send(400, "text/plain; charset=utf-8", "invalid action");
@@ -237,6 +274,11 @@ const BarHost = struct {
         try res.notFound("not found");
     }
 };
+
+fn str(obj: std.json.ObjectMap, key: []const u8) ?[]const u8 {
+    const value = obj.get(key) orelse return null;
+    return if (value == .string) value.string else null;
+}
 
 fn pushPatch(ctx: ?*anyopaque, patch_json: []const u8) void {
     const app: *aerogel.App = @ptrCast(@alignCast(ctx.?));
@@ -366,8 +408,14 @@ pub fn main(init: std.process.Init) u8 {
         .store = store,
         .niri_socket = niri_socket,
         .rpc_token = generateHexToken(io),
+        .panels = .{
+            .init = init,
+            .port = 0,
+            .wrapper = wrapper,
+            .browser_args = proxy_cfg.default_browser_args,
+        },
     };
-    defer host.deinitHtml();
+    defer host.panels.deinit();
 
     const tray = tray_mod.create(allocator, io, onTrayChange, store) catch null;
     defer if (tray) |tr| {
@@ -410,6 +458,14 @@ pub fn main(init: std.process.Init) u8 {
     const bl_watcher = backlight_mod.Watcher.start(allocator, io, store) catch null;
     defer if (bl_watcher) |bw| bw.stop();
 
+    const bt_watcher = bluetooth_mod.Watcher.start(allocator, io, store) catch null;
+    defer if (bt_watcher) |bw| bw.stop();
+    host.bluetooth = bt_watcher;
+
+    const monitor = monitor_mod.Monitor.start(allocator, io, store) catch null;
+    defer if (monitor) |m| m.stop();
+    host.monitor = monitor;
+
     app.start() catch {
         writeErr("failed to start md-bar HTTP server");
         return 1;
@@ -420,6 +476,7 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer allocator.free(bar_url);
+    host.panels.port = srv.port;
 
     handleTerminationSignals();
 

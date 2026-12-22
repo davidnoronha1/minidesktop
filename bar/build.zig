@@ -37,6 +37,8 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
 
+    test_module.addImport("aerogel", aerogel_dep.module("aerogel"));
+
     const unit_tests = b.addTest(.{
         .root_module = test_module,
     });

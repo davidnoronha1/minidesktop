@@ -7,5 +7,7 @@ button, nav > span { display: flex; align-items: center; height: 26px; padding: 
 button:hover { background: #45475a; }
 button.active { background: #89b4fa; color: #1e1e2e; }
 img { width: 18px; height: 18px; }
+.device { margin-left: 8px; }
+.stat b { display: inline-block; min-width: 3.5ch; font-weight: normal; text-align: right; font-variant-numeric: tabular-nums; }
 .warning { color: #f9e2af; }
 .critical { color: #f38ba8; }

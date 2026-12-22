@@ -1,5 +1,6 @@
 const std = @import("std");
 const c = std.c;
+const Panel = @import("panels.zig").Panel;
 
 pub const bar_height: u32 = 34;
 
@@ -27,13 +28,24 @@ pub const default_browser_args = "--disable-gpu --in-process-gpu" ++
     ",Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,BackForwardCache" ++
     ",AutofillServerCommunication,SegmentationPlatform,HistoryEmbeddings,Compose,LensOverlay";
 
-/// Build the md-layer-proxy widget config text for the top bar.
+/// Build the md-layer-proxy widget config: the bar, then one rule per popout panel. The proxy
+/// reads it once, when the daemon's browser starts.
 pub fn formatWidgetConfig(allocator: std.mem.Allocator, app_id: []const u8) ![]u8 {
-    return std.fmt.allocPrint(
-        allocator,
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    try out.writer.print(
         "{s} layer=top anchor=top,left,right size=0x{d} margin=0,0,0,0 exclusive={d} keyboard=none\n",
         .{ app_id, bar_height, bar_height },
     );
+    // exclusive=0 places a panel below the space the bar reserves.
+    for (std.enums.values(Panel)) |panel| {
+        const size = panel.size();
+        try out.writer.print(
+            "chrome-localhost__md-bar-{s}.html-Default layer=overlay anchor=top,right size={d}x{d} margin=6,6,0,0 exclusive=0 keyboard={s}\n",
+            .{ @tagName(panel), size.w, size.h, if (panel.onHover()) "none" else "on-demand" },
+        );
+    }
+    return out.toOwnedSlice();
 }
 
 /// Quote a single token for aerogel's browser_wrapper parser (no shell).
@@ -160,13 +172,12 @@ pub fn writeConfig(
     return full_path;
 }
 
-test "formatWidgetConfig produces expected line" {
+test "formatWidgetConfig has the bar and every panel" {
     const cfg = try formatWidgetConfig(std.testing.allocator, default_app_id);
     defer std.testing.allocator.free(cfg);
-    try std.testing.expectEqualStrings(
-        "chrome-localhost__md-bar.html-Default layer=top anchor=top,left,right size=0x34 margin=0,0,0,0 exclusive=34 keyboard=none\n",
-        cfg,
-    );
+    try std.testing.expect(std.mem.startsWith(u8, cfg, "chrome-localhost__md-bar.html-Default layer=top anchor=top,left,right size=0x34 margin=0,0,0,0 exclusive=34 keyboard=none\n"));
+    try std.testing.expect(std.mem.indexOf(u8, cfg, "chrome-localhost__md-bar-audio.html-Default layer=overlay") != null);
+    try std.testing.expectEqual(1 + std.enums.values(Panel).len, std.mem.count(u8, cfg, "\n"));
 }
 
 test "formatBrowserWrapper quotes paths with spaces and omits shell" {

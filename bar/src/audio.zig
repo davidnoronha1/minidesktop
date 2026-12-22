@@ -3,117 +3,124 @@ const Allocator = std.mem.Allocator;
 const state_mod = @import("state.zig");
 const spawn_mod = @import("spawn.zig");
 
-/// Parse `wpctl get-volume @DEFAULT_AUDIO_SINK@` output, e.g.:
-///   "Volume: 0.45"
-///   "Volume: 0.45 [MUTED]"
-pub fn parseWpctlVolume(output: []const u8) ?struct { volume: u32, muted: bool } {
-    const trimmed = std.mem.trim(u8, output, " \t\r\n");
-    const prefix = "Volume:";
-    const idx = std.mem.indexOf(u8, trimmed, prefix) orelse return null;
-    const rest = std.mem.trim(u8, trimmed[idx + prefix.len ..], " \t");
-    const end = std.mem.indexOfAny(u8, rest, " \t\r\n") orelse rest.len;
-    const num_str = rest[0..end];
-    const val = std.fmt.parseFloat(f64, num_str) catch return null;
-    const pct_f = @round(@max(0.0, val) * 100.0);
-    const pct: u32 = @intFromFloat(@min(pct_f, 1000.0));
-    const muted = std.mem.indexOf(u8, trimmed, "[MUTED]") != null;
-    return .{ .volume = pct, .muted = muted };
-}
+/// The fields md-bar reads from `pactl -f json list sinks|sources`.
+const Node = struct {
+    name: []const u8 = "",
+    description: []const u8 = "",
+    mute: bool = false,
+    volume: std.json.ArrayHashMap(Channel) = .{},
+    active_port: ?[]const u8 = null,
+    properties: std.json.ArrayHashMap(std.json.Value) = .{},
 
-/// Detect whether the default sink in `pactl list sinks` output is a headphone/headset.
-pub fn detectHeadphoneFromPactl(sinks_output: []const u8, default_sink: []const u8) bool {
-    const needle = std.mem.trim(u8, default_sink, " \t\r\n");
-    if (needle.len == 0) return false;
+    const Channel = struct { value_percent: []const u8 = "0%" };
 
-    var in_target = false;
-    var found_active_port = false;
-    var saw_headphone_hint = false;
-
-    var lines = std.mem.splitScalar(u8, sinks_output, '\n');
-    while (lines.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (std.mem.startsWith(u8, line, "Sink #")) {
-            if (in_target) break;
-            continue;
+    /// Loudest channel, in percent.
+    fn percent(self: Node) u32 {
+        var max: u32 = 0;
+        for (self.volume.map.values()) |channel| {
+            const text = std.mem.trim(u8, channel.value_percent, " %");
+            max = @max(max, std.fmt.parseInt(u32, text, 10) catch 0);
         }
-        if (std.mem.startsWith(u8, line, "Name: ")) {
-            const name = std.mem.trim(u8, line["Name: ".len..], " \t");
-            in_target = std.mem.eql(u8, name, needle);
-            found_active_port = false;
-            saw_headphone_hint = false;
-            continue;
-        }
-        if (!in_target) continue;
-
-        if (std.mem.startsWith(u8, line, "Active Port: ")) {
-            const port = line["Active Port: ".len..];
-            found_active_port = true;
-            if (containsIgnoreCase(port, "headphone") or containsIgnoreCase(port, "headset")) {
-                return true;
-            }
-            return false;
-        }
-        if (std.mem.startsWith(u8, line, "device.form_factor = ") or
-            std.mem.startsWith(u8, line, "device.icon_name = ") or
-            std.mem.startsWith(u8, line, "api.bluez5.icon = "))
-        {
-            if (containsIgnoreCase(line, "headphone") or containsIgnoreCase(line, "headset")) {
-                saw_headphone_hint = true;
-            }
-        }
+        return max;
     }
-    if (in_target and !found_active_port) return saw_headphone_hint;
-    return false;
+
+    /// The active port decides; without one, the device's own description of itself.
+    fn isHeadphone(self: Node) bool {
+        if (self.active_port) |port| return mentionsHeadphone(port);
+        for ([_][]const u8{ "device.form_factor", "device.icon_name", "api.bluez5.icon" }) |key| {
+            const value = self.properties.map.get(key) orelse continue;
+            if (value == .string and mentionsHeadphone(value.string)) return true;
+        }
+        return false;
+    }
+};
+
+fn mentionsHeadphone(text: []const u8) bool {
+    return std.ascii.findIgnoreCase(text, "headphone") != null or
+        std.ascii.findIgnoreCase(text, "headset") != null;
 }
 
-/// True if a `pactl subscribe` event line might change default sink volume/mute/port.
+/// Turn pactl's JSON list into devices, leaving out the monitor sources of outputs.
+/// Everything returned lives in `arena`.
+pub fn parseDevices(arena: Allocator, json: []const u8, default_name: []const u8) ![]state_mod.AudioDevice {
+    const nodes = try std.json.parseFromSliceLeaky([]const Node, arena, json, .{ .ignore_unknown_fields = true });
+    const default = std.mem.trim(u8, default_name, " \t\r\n");
+    var list: std.ArrayList(state_mod.AudioDevice) = .empty;
+    for (nodes) |node| {
+        if (std.mem.endsWith(u8, node.name, ".monitor")) continue;
+        try list.append(arena, .{
+            .name = node.name,
+            .label = if (node.description.len > 0) node.description else node.name,
+            .volume = node.percent(),
+            .muted = node.mute,
+            .default = std.mem.eql(u8, node.name, default),
+            .headphone = node.isHeadphone(),
+        });
+    }
+    return list.items;
+}
+
+/// True if a `pactl subscribe` event line might change a device's volume, mute, port or the defaults.
 pub fn isRelevantPactlEvent(line: []const u8) bool {
-    return std.mem.indexOf(u8, line, "on sink #") != null or
-        std.mem.indexOf(u8, line, "on server #") != null or
-        std.mem.indexOf(u8, line, "on card #") != null;
-}
-
-fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
-    if (needle.len == 0) return true;
-    if (needle.len > haystack.len) return false;
-    var i: usize = 0;
-    while (i + needle.len <= haystack.len) : (i += 1) {
-        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+    for ([_][]const u8{ "on sink #", "on source #", "on server #", "on card #" }) |needle| {
+        if (std.mem.indexOf(u8, line, needle) != null) return true;
     }
     return false;
 }
 
-pub fn readCurrent(allocator: Allocator, io: std.Io) ?state_mod.Audio {
-    const vol_out = spawn_mod.runCapture(
-        allocator,
-        io,
-        &.{ "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@" },
-        4096,
-    ) catch return null;
-    defer allocator.free(vol_out);
+fn readDevices(arena: Allocator, io: std.Io, kind: []const u8, default_cmd: []const u8) ![]state_mod.AudioDevice {
+    const default = try spawn_mod.runCapture(arena, io, &.{ "pactl", default_cmd }, 1024);
+    const json = try spawn_mod.runCapture(arena, io, &.{ "pactl", "-f", "json", "list", kind }, 1024 * 1024);
+    return parseDevices(arena, json, default);
+}
 
-    const parsed = parseWpctlVolume(vol_out) orelse return null;
-
-    var headphone = false;
-    if (spawn_mod.runCapture(allocator, io, &.{ "pactl", "get-default-sink" }, 1024)) |def_sink| {
-        defer allocator.free(def_sink);
-        if (spawn_mod.runCapture(allocator, io, &.{ "pactl", "list", "sinks" }, 256 * 1024)) |sinks| {
-            defer allocator.free(sinks);
-            headphone = detectHeadphoneFromPactl(sinks, def_sink);
-        } else |_| {}
-    } else |_| {}
-
-    return .{
-        .volume = parsed.volume,
-        .muted = parsed.muted,
-        .headphone = headphone,
+fn publish(allocator: Allocator, io: std.Io, store: *state_mod.Store) void {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const outputs = readDevices(a, io, "sinks", "get-default-sink") catch {
+        store.setAudio(null) catch {};
+        return;
     };
+    const inputs = readDevices(a, io, "sources", "get-default-source") catch &.{};
+    store.setAudio(.{ .outputs = outputs, .inputs = inputs }) catch {};
 }
 
-pub fn toggleMute(allocator: Allocator) void {
-    spawn_mod.spawnDetached(allocator, &.{ "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle" }) catch {};
+pub const Direction = enum { output, input };
+
+/// `name` is a device from the state, or a `@DEFAULT_..@` alias. Anything that pactl could
+/// read as an option is refused.
+fn validName(name: []const u8) bool {
+    return name.len > 0 and name[0] != '-';
 }
 
+fn pactl(allocator: Allocator, verb: []const u8, direction: Direction, name: []const u8, value: ?[]const u8) void {
+    if (!validName(name)) return;
+    var buf: [32]u8 = undefined;
+    const noun = if (direction == .output) "sink" else "source";
+    const command = if (std.mem.eql(u8, verb, "default"))
+        std.fmt.bufPrint(&buf, "set-default-{s}", .{noun}) catch return
+    else
+        std.fmt.bufPrint(&buf, "set-{s}-{s}", .{ noun, verb }) catch return;
+    const argv = [_][]const u8{ "pactl", command, name, value orelse "" };
+    spawn_mod.spawnDetached(allocator, argv[0..if (value == null) 3 else 4]) catch {};
+}
+
+pub fn setVolume(allocator: Allocator, direction: Direction, name: []const u8, percent: i32) void {
+    var buf: [8]u8 = undefined;
+    const value = std.fmt.bufPrint(&buf, "{d}%", .{std.math.clamp(percent, 0, 150)}) catch return;
+    pactl(allocator, "volume", direction, name, value);
+}
+
+pub fn toggleMute(allocator: Allocator, direction: Direction, name: []const u8) void {
+    pactl(allocator, "mute", direction, name, "toggle");
+}
+
+pub fn setDefault(allocator: Allocator, direction: Direction, name: []const u8) void {
+    pactl(allocator, "default", direction, name, null);
+}
+
+/// Scroll on the bar. wpctl stops at 100%, which `pactl set-sink-volume +5%` would not.
 pub fn stepVolume(allocator: Allocator, delta: i32) void {
     if (delta == 0) return;
     const step = if (delta > 0) "5%+" else "5%-";
@@ -154,8 +161,7 @@ pub const Watcher = struct {
     }
 
     fn refresh(self: *Watcher) void {
-        const audio = readCurrent(self.allocator, self.io);
-        self.store.setAudio(audio) catch {};
+        publish(self.allocator, self.io, self.store);
     }
 
     fn runLoop(self: *Watcher) void {
@@ -209,38 +215,27 @@ pub const Watcher = struct {
     }
 };
 
-test "parseWpctlVolume handles normal and muted output" {
-    const a = parseWpctlVolume("Volume: 0.45\n").?;
-    try std.testing.expectEqual(@as(u32, 45), a.volume);
-    try std.testing.expect(!a.muted);
-
-    const b = parseWpctlVolume("Volume: 0.72 [MUTED]\n").?;
-    try std.testing.expectEqual(@as(u32, 72), b.volume);
-    try std.testing.expect(b.muted);
-
-    const c = parseWpctlVolume("Volume: 1.00\n").?;
-    try std.testing.expectEqual(@as(u32, 100), c.volume);
-    try std.testing.expect(parseWpctlVolume("invalid") == null);
-}
-
-test "detectHeadphoneFromPactl matches default sink port" {
-    const sample =
-        "Sink #42\n" ++
-        "\tState: SUSPENDED\n" ++
-        "\tName: alsa_output.usb\n" ++
-        "\tActive Port: analog-output\n" ++
-        "Sink #57\n" ++
-        "\tState: RUNNING\n" ++
-        "\tName: bluez_output.AA\n" ++
-        "\t\tdevice.form_factor = \"headset\"\n" ++
-        "\tActive Port: headset-output\n";
-    try std.testing.expect(!detectHeadphoneFromPactl(sample, "alsa_output.usb"));
-    try std.testing.expect(detectHeadphoneFromPactl(sample, "bluez_output.AA\n"));
-    try std.testing.expect(!detectHeadphoneFromPactl(sample, "missing"));
+test "parseDevices reads volume, mute, default and headphone, and drops monitors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const json =
+        \\[{"name":"usb","description":"USB","mute":false,"active_port":"analog-output",
+        \\  "volume":{"front-left":{"value_percent":"40%"},"front-right":{"value_percent":"153%"}},
+        \\  "properties":{"device.icon_name":"audio-headset"}},
+        \\ {"name":"bt","description":"Buds","mute":true,"volume":{},
+        \\  "properties":{"device.form_factor":"headset"}},
+        \\ {"name":"usb.monitor","description":"Monitor of USB"}]
+    ;
+    const list = try parseDevices(arena.allocator(), json, "bt\n");
+    try std.testing.expectEqual(@as(usize, 2), list.len);
+    try std.testing.expectEqual(@as(u32, 153), list[0].volume);
+    try std.testing.expect(!list[0].headphone and !list[0].default);
+    try std.testing.expect(list[1].headphone and list[1].default and list[1].muted);
 }
 
 test "isRelevantPactlEvent filters events" {
     try std.testing.expect(isRelevantPactlEvent("Event 'change' on sink #57"));
-    try std.testing.expect(isRelevantPactlEvent("Event 'change' on server #4294967295"));
+    try std.testing.expect(isRelevantPactlEvent("Event 'new' on source #3"));
+    try std.testing.expect(!isRelevantPactlEvent("Event 'new' on source-output #3"));
     try std.testing.expect(!isRelevantPactlEvent("Event 'new' on client #12"));
 }
