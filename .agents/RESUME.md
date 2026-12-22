@@ -73,3 +73,8 @@ The opencode sessions above are still there as a fallback.
 - md-wallpaper portable: opencode, log logs/wallpaper-portable-oc.log.
 - User rule: ALL of aerogel (not just the daemon) must be easy to port: OS calls only in
   src-zig/platform/ (aerogel-wide, grown from util/platform.zig). minidesktop may stay Linux-only.
+- Task 1 done (76/76 tests passed; live check good). Not committed yet: it granted every
+  positional file argument, read-write when writable. The fix-up is running in the
+  same session (daemon-files-fix.md, logs/daemon-files-fix-oc.log). Then:
+  verify, commit Task 1, continue the session with daemon-transfer.md (A, then B),
+  and commit A and B separately.
