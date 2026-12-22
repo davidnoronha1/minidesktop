@@ -31,6 +31,7 @@ native tools that are already good (Thunar, foot, niri) instead of trying to rep
 ```
 minidesktop/
   VISION.md
+  ui/        shared Preact components (title bar, buttons, modal, toast) and tokens for every web UI
   archive/   md-archive: streaming archive library + FUSE mounts + Thunar integration (no aerogel)
   dialog/    md-dialog: tiny zenity-compatible dialogs (GTK3 or web UI layer)
   pdf/       md-pdf: PDF viewer/annotator (pdf.js as an installed, offline Chromium web app; front end only)

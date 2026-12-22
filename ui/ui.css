@@ -1,0 +1,226 @@
+/* Shared design tokens and components of the minidesktop web apps. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --surface-2: #ebedf2;
+  --border: #d5d9e2;
+  --text: #1b1e26;
+  --muted: #5c6475;
+  --accent: #3b66f5;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(59, 102, 245, 0.14);
+  --danger: #dc2626;
+  --ok: #2f9e56;
+  --warn: #d97706;
+  --radius: 8px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "JetBrains Mono", "Fira Code", Menlo, monospace;
+  --ui-titlebar-h: 38px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14151c;
+    --surface: #1e1f2a;
+    --surface-2: #262836;
+    --border: #333648;
+    --text: #e6e9f2;
+    --muted: #98a0b3;
+    --accent: #7aa2f7;
+    --accent-text: #14151c;
+    --accent-soft: rgba(122, 162, 247, 0.18);
+    --danger: #f7768e;
+    --ok: #5cb874;
+    --warn: #e5a93b;
+  }
+}
+
+/* Title bar */
+
+.ui-titlebar {
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--ui-titlebar-h);
+  padding: 4px 6px 4px 12px;
+  background: var(--surface);
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  font: 13px/1.3 var(--font);
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.ui-titlebar :is(button, input, select, label, a) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.ui-title {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ui-title-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.ui-title-sub {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ui-titlebar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* When Chromium overlays its own window buttons on the bar, ours would be a second close. */
+@media (display-mode: window-controls-overlay) {
+  .ui-titlebar {
+    padding-left: calc(env(titlebar-area-x, 0px) + 12px);
+    padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 6px);
+  }
+  .ui-window-close {
+    display: none;
+  }
+}
+
+/* Buttons */
+
+.ui-btn {
+  padding: 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ui-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.ui-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ui-btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.ui-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.ui-btn-icon {
+  min-width: 30px;
+  padding: 4px 9px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.ui-window-close {
+  min-width: 30px;
+  padding: 3px 8px;
+}
+
+.ui-window-close:hover {
+  border-color: var(--danger) !important;
+  color: var(--danger);
+}
+
+/* Modal */
+
+.ui-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  font-family: var(--font);
+}
+
+.ui-modal {
+  width: min(460px, 92vw);
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+
+.ui-modal h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.ui-modal p {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.ui-modal-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Toast */
+
+.ui-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 9900;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  font: 13px var(--font);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  pointer-events: none;
+}
+
+.ui-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ui-toast.ok {
+  border-color: var(--ok);
+}
+
+.ui-toast.err {
+  border-color: var(--danger);
+}
