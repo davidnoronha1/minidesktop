@@ -87,7 +87,7 @@ make install  # user-level install to ~/.local/{bin,share/md-wallpaper,share/app
 make uninstall
 ```
 
-Build dependencies (Fedora package names; Debian: `libwayland-dev wayland-protocols libx11-dev libxrandr-dev pkg-config`):
+Build dependencies (Void package names; Debian: `libwayland-dev wayland-protocols libx11-dev libxrandr-dev pkg-config`):
 
 - `wayland-devel` (libwayland-client headers, the `wayland-client` library and `wayland-scanner`)
 - `wayland-protocols` (the `xdg-output-unstable-v1.xml` protocol file, located with `pkg-config --variable=pkgdatadir wayland-protocols`)
