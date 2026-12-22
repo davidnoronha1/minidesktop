@@ -3,6 +3,7 @@
 // File.slice() for range loading and saved in place with createWritable().
 
 import { PDFDataRangeTransport } from "./build/pdf.mjs";
+import { Button, Modal, TitleBar, Toast, html, render } from "./ui/index.js";
 
 const RANGE_CHUNK_SIZE = 256 * 1024;
 const RECENT_LIMIT = 10;
@@ -23,19 +24,21 @@ const state = {
 // Small UI helpers
 // ---------------------------------------------------------------------------
 
+// What the Preact tree shows. Change it, then call renderUI() (rendering is synchronous).
+const ui = {
+  toast: { message: "", kind: "ok", show: false },
+  modal: null, // { title, message, buttons, onChoose }
+  open: { visible: false, error: "", recent: [], folder: null }, // folder: { name, items }
+};
+
 let toastTimer = null;
-function showToast(msg, kind = "ok", durationMs = 2400) {
-  let el = document.getElementById("mdpdf-toast");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "mdpdf-toast";
-    document.body.appendChild(el);
-  }
-  el.textContent = msg;
-  el.className = `show ${kind}`;
+function showToast(message, kind = "ok", durationMs = 2400) {
+  ui.toast = { message, kind, show: true };
+  renderUI();
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
-    el.className = kind;
+    ui.toast = { ...ui.toast, show: false };
+    renderUI();
   }, durationMs);
 }
 
@@ -45,6 +48,7 @@ function errorText(err) {
 
 function updateTitle() {
   document.title = state.name ? `${state.dirty ? "• " : ""}${state.name}` : "md-pdf";
+  renderUI();
 }
 
 function enableSaveButtons() {
@@ -59,41 +63,13 @@ function enableSaveButtons() {
 
 function showModal({ title, message, buttons }) {
   return new Promise((resolve) => {
-    const backdrop = document.createElement("div");
-    backdrop.className = "mdpdf-modal-backdrop";
-    const modal = document.createElement("div");
-    modal.className = "mdpdf-modal";
-    const h3 = document.createElement("h3");
-    h3.textContent = title;
-    const p = document.createElement("p");
-    p.textContent = message;
-    const row = document.createElement("div");
-    row.className = "mdpdf-modal-buttons";
-    modal.append(h3, p, row);
-
-    const close = (id) => {
-      window.removeEventListener("keydown", onKey, true);
-      backdrop.remove();
+    const onChoose = (id) => {
+      ui.modal = null;
+      renderUI();
       resolve(id);
     };
-    const onKey = (e) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        close("cancel");
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    for (const b of buttons) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `mdpdf-btn${b.primary ? " mdpdf-btn-primary" : ""}`;
-      btn.textContent = b.label;
-      btn.addEventListener("click", () => close(b.id));
-      row.appendChild(btn);
-    }
-    backdrop.appendChild(modal);
-    document.body.appendChild(backdrop);
+    ui.modal = { title, message, buttons, onChoose };
+    renderUI();
   });
 }
 
@@ -162,96 +138,81 @@ async function addRecent(handle) {
 }
 
 // ---------------------------------------------------------------------------
-// Open screen (shown when the app starts without a file)
+// Components: title bar and open screen
 // ---------------------------------------------------------------------------
 
-let openScreenEl = null;
+// The open screen is shown when no file is open. It has two panels: the start panel (open a file
+// or folder, recent files) and the folder panel (the PDFs in a folder, with a way back).
+function FileList({ id, items }) {
+  return html`<ul id=${id} class="mdpdf-recent-list">
+    ${items.map((item) => html`<li><button type="button" title=${item.name} onClick=${item.open}>${item.name}</button></li>`)}
+  </ul>`;
+}
 
-// The start page is shown when no file is given. It has two panels: the start panel (open a
-// file or folder, recent files) and the folder panel (the PDFs in a folder, with a way back).
-function ensureOpenScreen() {
-  if (openScreenEl) return openScreenEl;
-  const el = document.createElement("div");
-  el.id = "mdpdf-open-screen";
-  el.className = "hidden";
-  el.innerHTML = `
+function chooseDirectoryInput(e) {
+  const input = e.currentTarget;
+  const files = [...input.files];
+  input.value = ""; // so that choosing the same folder again fires a change
+  if (files.length) showFolderFromFiles(files);
+}
+
+function OpenScreen({ visible, error, recent, folder }) {
+  return html`<div id="mdpdf-open-screen" class=${visible ? "" : "hidden"}>
     <div class="mdpdf-card">
       <div class="mdpdf-header">
         <img src="/icon.svg" alt="" />
         <div>
           <h1>md-pdf</h1>
-          <p>PDF viewer &amp; annotator. Saves straight back to the file.</p>
+          <p>PDF viewer & annotator. Saves straight back to the file.</p>
         </div>
       </div>
-      <div id="mdpdf-start-panel">
+      <div id="mdpdf-start-panel" class=${folder ? "hidden" : ""}>
         <div class="mdpdf-actions">
-          <button id="mdpdf-choose-btn" class="mdpdf-btn mdpdf-btn-primary" type="button">Open file…</button>
-          <button id="mdpdf-folder-btn" class="mdpdf-btn" type="button">Open folder…</button>
-          <button id="mdpdf-browse-btn" class="mdpdf-btn" type="button">Browse folder (read-only)</button>
-          <input id="mdpdf-dir-input" type="file" webkitdirectory hidden />
+          <${Button} id="mdpdf-choose-btn" variant="primary" onClick=${pickAndOpen}>Open file…<//>
+          <${Button} id="mdpdf-folder-btn" onClick=${pickFolder}>Open folder…<//>
+          <${Button} id="mdpdf-browse-btn" onClick=${() => document.getElementById("mdpdf-dir-input").click()}>Browse folder (read-only)<//>
+          <input id="mdpdf-dir-input" type="file" webkitdirectory hidden onChange=${chooseDirectoryInput} />
         </div>
         <p class="mdpdf-hint">or drop a PDF or a folder anywhere in this window</p>
-        <div class="mdpdf-recent" id="mdpdf-recent-section">
+        ${recent.length > 0 && html`<div class="mdpdf-recent" id="mdpdf-recent-section">
           <h2>Recent</h2>
-          <ul id="mdpdf-recent-list" class="mdpdf-recent-list"></ul>
-        </div>
+          <${FileList} id="mdpdf-recent-list" items=${recent} />
+        </div>`}
       </div>
-      <div id="mdpdf-folder-panel" class="hidden">
+      <div id="mdpdf-folder-panel" class=${folder ? "" : "hidden"}>
         <div class="mdpdf-actions">
-          <button id="mdpdf-back-btn" class="mdpdf-btn" type="button">Back</button>
-          <span id="mdpdf-folder-name" class="mdpdf-folder-name"></span>
+          <${Button} id="mdpdf-back-btn" onClick=${backFromFolder}>Back<//>
+          <span id="mdpdf-folder-name" class="mdpdf-folder-name">${folder?.name}</span>
         </div>
-        <ul id="mdpdf-folder-list" class="mdpdf-recent-list"></ul>
-        <p id="mdpdf-folder-empty" class="mdpdf-hint hidden">No PDF files in this folder.</p>
+        <${FileList} id="mdpdf-folder-list" items=${folder?.items ?? []} />
+        <p id="mdpdf-folder-empty" class=${folder?.items.length === 0 ? "mdpdf-hint" : "mdpdf-hint hidden"}>No PDF files in this folder.</p>
       </div>
-      <div id="mdpdf-open-error" class="mdpdf-error hidden"></div>
-    </div>`;
-  document.body.appendChild(el);
-  openScreenEl = el;
-  el.querySelector("#mdpdf-choose-btn").addEventListener("click", () => pickAndOpen());
-  el.querySelector("#mdpdf-folder-btn").addEventListener("click", () => pickFolder());
-  el.querySelector("#mdpdf-browse-btn").addEventListener("click", () => el.querySelector("#mdpdf-dir-input").click());
-  el.querySelector("#mdpdf-dir-input").addEventListener("change", (e) => {
-    const input = e.currentTarget;
-    const files = [...input.files];
-    input.value = ""; // so that choosing the same folder again fires a change
-    if (files.length) showFolderFromFiles(files);
-  });
-  el.querySelector("#mdpdf-back-btn").addEventListener("click", () => backFromFolder());
-  return el;
+      <div id="mdpdf-open-error" class=${error ? "mdpdf-error" : "mdpdf-error hidden"}>${error}</div>
+    </div>
+  </div>`;
 }
 
-function setOpenError(el, msg) {
-  const errorEl = el.querySelector("#mdpdf-open-error");
-  errorEl.textContent = msg;
-  errorEl.classList.toggle("hidden", !msg);
+function App() {
+  const open = Boolean(state.name);
+  return html`
+    <${TitleBar} title=${state.name ? `${state.dirty ? "• " : ""}${state.name}` : "md-pdf"}
+      start=${open && html`<${Button} id="mdpdf-close-btn" variant="ghost" title="Close file" onClick=${closeDocument}>← Close file<//>`} />
+    <${OpenScreen} ...${ui.open} />
+    ${ui.modal && html`<${Modal} ...${ui.modal} />`}
+    <${Toast} id="mdpdf-toast" ...${ui.toast} />`;
 }
 
-function showStartPanel(el) {
-  el.querySelector("#mdpdf-start-panel").classList.remove("hidden");
-  el.querySelector("#mdpdf-folder-panel").classList.add("hidden");
+const uiRoot = document.createElement("div");
+uiRoot.id = "mdpdf-ui";
+function renderUI() {
+  if (!uiRoot.isConnected) document.body.prepend(uiRoot);
+  render(html`<${App} />`, uiRoot);
 }
 
 async function showOpenScreen(errorMsg = "") {
-  const el = ensureOpenScreen();
-  const list = el.querySelector("#mdpdf-recent-list");
-  const section = el.querySelector("#mdpdf-recent-section");
-  const recent = await getRecent();
-  list.innerHTML = "";
-  section.style.display = recent.length ? "" : "none";
-  for (const entry of recent) {
-    const li = document.createElement("li");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = entry.name;
-    btn.title = entry.name;
-    btn.addEventListener("click", () => openFromHandle(entry.handle));
-    li.appendChild(btn);
-    list.appendChild(li);
-  }
-  showStartPanel(el);
-  setOpenError(el, errorMsg);
-  el.classList.remove("hidden");
+  const recent = (await getRecent()).map((entry) => ({ name: entry.name, open: () => openFromHandle(entry.handle) }));
+  ui.open = { visible: true, error: errorMsg, recent, folder: null };
+  renderUI();
 }
 
 // Lists the PDFs in a folder handle (picked, or dropped) and shows them on the start page.
@@ -278,26 +239,9 @@ async function showFolder(dirHandle) {
 
 // Shows the PDFs of a folder on the start page. Each item opens its file when clicked.
 function showFolderList(folderName, items) {
-  const el = ensureOpenScreen();
   items.sort((a, b) => a.name.localeCompare(b.name));
-  el.querySelector("#mdpdf-folder-name").textContent = folderName;
-  el.querySelector("#mdpdf-folder-empty").classList.toggle("hidden", items.length > 0);
-  const list = el.querySelector("#mdpdf-folder-list");
-  list.innerHTML = "";
-  for (const item of items) {
-    const li = document.createElement("li");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = item.name;
-    btn.title = item.name;
-    btn.addEventListener("click", () => item.open());
-    li.appendChild(btn);
-    list.appendChild(li);
-  }
-  el.querySelector("#mdpdf-start-panel").classList.add("hidden");
-  el.querySelector("#mdpdf-folder-panel").classList.remove("hidden");
-  setOpenError(el, "");
-  el.classList.remove("hidden");
+  ui.open = { ...ui.open, visible: true, error: "", folder: { name: folderName, items } };
+  renderUI();
 }
 
 // Read-only folder access for the "Browse folder" button: a plain <input webkitdirectory>, for
@@ -329,12 +273,14 @@ function backFromFolder() {
   if (state.app?.pdfDocument) {
     hideOpenScreen();
   } else {
-    showStartPanel(ensureOpenScreen());
+    ui.open = { ...ui.open, folder: null };
+    renderUI();
   }
 }
 
 function hideOpenScreen() {
-  openScreenEl?.classList.add("hidden");
+  ui.open = { ...ui.open, visible: false };
+  renderUI();
 }
 
 // ---------------------------------------------------------------------------
@@ -445,18 +391,6 @@ async function closeDocument() {
   updateTitle();
   await showOpenScreen("");
   return true;
-}
-
-// Adds the Close button at the right end of pdf.js's toolbar.
-function addCloseButton() {
-  const btn = document.createElement("button");
-  btn.id = "mdpdf-close-btn";
-  btn.type = "button";
-  btn.className = "toolbarButton";
-  btn.title = "Close file";
-  btn.innerHTML = "<span>Close file</span>";
-  btn.addEventListener("click", () => closeDocument());
-  document.getElementById("toolbarViewerRight").appendChild(btn);
 }
 
 // ---------------------------------------------------------------------------
@@ -658,13 +592,13 @@ function attachAnnotationListeners(pdfDocument) {
 }
 
 async function bootstrap() {
+  renderUI();
   while (!window.PDFViewerApplication) {
     await new Promise((r) => setTimeout(r, 10));
   }
   const app = window.PDFViewerApplication;
   state.app = app;
   await app.initializedPromise;
-  addCloseButton();
 
   app.setTitle = () => updateTitle();
   app._hasChanges = () => state.dirty;

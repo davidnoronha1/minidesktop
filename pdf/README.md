@@ -8,8 +8,8 @@ installed Chromium web app. Front end only: no server and no native code when it
 - pdf.js's annotation editor: highlight, free text, ink, stamp, signature, comments, undo and redo.
 - **Ctrl+S** writes the annotations back to the same file (File System Access API `createWritable`,
   which writes a swap file and renames it over the original, so a failed write leaves the old file).
-- **Ctrl+Shift+S** saves a copy. **Ctrl+O** opens another file. The ✕ button at the right of the
-  toolbar closes the file and returns to the open screen.
+- **Ctrl+Shift+S** saves a copy. **Ctrl+O** opens another file. "← Close file" in the title bar
+  returns to the open screen; the ✕ there closes the window.
 - A file changed by another program or window since it was opened is detected before a save; you
   choose between Save As, reloading from disk, or overwriting.
 - The window title shows `• ` while there are unsaved changes, and closing with changes asks first.
@@ -25,6 +25,7 @@ Files are read with `File.slice()`, so large PDFs load by range.
 | Part | Where |
 |---|---|
 | Web app (pdf.js viewer plus md-pdf glue) | `web/md-pdf.js`, `web/md-pdf.css`, `web/manifest.json`, `web/icon.svg` |
+| Shared title bar, buttons, modal and toast (Preact + htm, vendored) | [`../ui`](../ui) |
 | Service worker template (precaches every asset, offline) | `web/sw.js` |
 | Assembled app | `dist/` (from `scripts/build_dist.sh`: POSIX sh and awk, no compiler) |
 | Launcher script template | `launcher.in` (sh; becomes `$PREFIX/bin/md-pdf`) |

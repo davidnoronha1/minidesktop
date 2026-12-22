@@ -39,6 +39,7 @@ VIEWER_MARKER='<script src="viewer.mjs" type="module"></script>'
 HEAD_INJECT='    <link rel="manifest" href="/manifest.json" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <meta name="theme-color" content="#1e1f22" />
+    <link rel="stylesheet" href="/ui/ui.css" />
     <link rel="stylesheet" href="/md-pdf.css" />
     <script src="/md-pdf.js" type="module"></script>
 '
@@ -72,6 +73,8 @@ for name in md-pdf.js md-pdf.css manifest.json icon.svg; do
   cp -p "$WEB/$name" "$DIST/$name"
 done
 cp -p "$VENDOR/LICENSE" "$DIST/PDFJS_LICENSE"
+# The shared component system (Preact), from the monorepo's ui/ folder.
+cp -Rp "$ROOT/../ui" "$DIST/ui"
 
 # index.html: pdf.js's viewer with md-pdf's CSP, title and head entries.
 replace_text "$VENDOR/web/viewer.html" "../build/pdf.mjs" "./build/pdf.mjs" > "$TMP/index.1" || die "viewer.html changed"

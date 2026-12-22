@@ -391,12 +391,12 @@ def toast(ws):
 
 
 def modal_title(ws):
-    return ws.ev("(() => { const h = document.querySelector('.mdpdf-modal h3'); return h ? h.textContent : ''; })()") or ""
+    return ws.ev("(() => { const h = document.querySelector('.ui-modal h3'); return h ? h.textContent : ''; })()") or ""
 
 
 def click_modal(ws, label):
     return ws.ev(
-        "(() => { const b = [...document.querySelectorAll('.mdpdf-modal .mdpdf-btn')]"
+        "(() => { const b = [...document.querySelectorAll('.ui-modal .ui-btn')]"
         f".find(x => x.textContent.startsWith({json.dumps(label)})); if (!b) return false; b.click(); return true; }})()"
     )
 
