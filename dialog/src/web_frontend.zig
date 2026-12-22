@@ -449,23 +449,6 @@ fn generateHexToken(io: std.Io) [32]u8 {
     return out;
 }
 
-fn findFreePort() u16 {
-    if (builtin.os.tag == .windows) return 18432;
-    const fd = std.c.socket(std.posix.AF.INET, std.posix.SOCK.STREAM, 0);
-    if (fd < 0) return 18432;
-    defer _ = std.c.close(fd);
-
-    var addr = std.posix.sockaddr.in{
-        .family = std.posix.AF.INET,
-        .port = 0,
-        .addr = std.mem.nativeToBig(u32, 0x7f000001),
-    };
-    if (std.c.bind(fd, @ptrCast(&addr), @sizeOf(@TypeOf(addr))) != 0) return 18432;
-    var len: std.posix.socklen_t = @sizeOf(@TypeOf(addr));
-    if (std.c.getsockname(fd, @ptrCast(&addr), &len) != 0) return 18432;
-    return std.mem.bigToNative(u16, addr.port);
-}
-
 /// Transport hook: currently launches an in-process `aerogel.App` (cold Chromium).
 /// When minidesktop's shared warm aerogel daemon (`daemon-mode`) is ready, swap
 /// this function to send a launch request to the daemon socket instead.
@@ -518,7 +501,7 @@ fn open(
     const start_ns = std.Io.Clock.awake.now(rt.io).nanoseconds;
     const trace = WebSession.shouldTraceStartup(rt.environ_map);
 
-    const port = findFreePort();
+    const port = aerogel.utils.freePort(rt.io);
     const app = launchAerogelTransport(allocator, rt, port) catch return error.InitFailed;
     errdefer app.deinit();
 
