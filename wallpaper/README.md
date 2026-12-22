@@ -71,9 +71,8 @@ Build dependencies: Chromium (tests, install), Python 3 (tests and test images o
 - `web/manifest.json`: install metadata, `file_handlers` for images, `launch_handler`.
 - `web/md-wallpaper.js`: views, sources, keys, and the `launchQueue` consumer.
 - `web/library.js`: folder handles, remembered folders (IndexedDB), file-input and dropped folders.
-- `web/thumbs.js`: lazy grid and thumbnail queue.
-- `web/viewer.js`: fit, zoom and pan.
-- `web/wallpaper.js`: layouts, resolution, setter, commands.
+- `web/components/`: the Preact views (header, start page, thumbnail grid, viewer, wallpaper panel) and `useZoomPan.js`.
+- [`../ui`](../ui): the shared title bar, buttons, selects and hooks.
 - `web/imageinfo.js`: dimensions from the file header, byte formatting.
 - `web/backends.js`: setters, environments, placement maths, quoting and snippets.
 - `web/swaybg-math.js`: swaybg's placement maths and shell/KDL quoting.

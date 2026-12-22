@@ -2,11 +2,11 @@
 // Every app imports from here, never from vendor/ directly. Styles are in ui.css.
 
 import { h, render } from "./vendor/preact.mjs";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "./vendor/hooks.mjs";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
 
 export const html = htm.bind(h);
-export { render, useCallback, useEffect, useLayoutEffect, useRef, useState };
+export { render, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState };
 
 const cls = (...names) => names.filter(Boolean).join(" ");
 
@@ -60,4 +60,27 @@ export function Modal({ title, message, buttons, onChoose }) {
 
 export function Toast({ id, message, kind = "ok", show }) {
   return html`<div id=${id} class=${cls("ui-toast", kind, show && "show")} role="status">${message}</div>`;
+}
+
+/**
+ * Listens on `target` (an EventTarget, or a ref to an element) while mounted. The handler may
+ * change on every render; the listener is added once and always calls the latest one.
+ */
+export function useEvent(target, type, handler, options) {
+  const latest = useRef(handler);
+  latest.current = handler;
+  useLayoutEffect(() => {
+    const el = "current" in target ? target.current : target;
+    if (!el) return undefined;
+    const listener = (e) => latest.current(e);
+    el.addEventListener(type, listener, options);
+    return () => el.removeEventListener(type, listener, options);
+  }, []);
+}
+
+/** options: [{ value, label }]. onChange gets the chosen value; other props go to the <select>. */
+export function Select({ options, onChange, ...props }) {
+  return html`<select ...${props} onChange=${(e) => onChange(e.target.value)}>
+    ${options.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
+  </select>`;
 }

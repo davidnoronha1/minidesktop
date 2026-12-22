@@ -20,8 +20,7 @@ PORT ?= 5190
 PYTHON ?= python3
 FILE ?=
 
-WEB_FILES := index.html md-wallpaper.css md-wallpaper.js library.js thumbs.js viewer.js wallpaper.js \
-	imageinfo.js swaybg-math.js backends.js manifest.json icon.svg
+WEB_FILES := index.html md-wallpaper.css md-wallpaper.js library.js screen.js imageinfo.js swaybg-math.js backends.js manifest.json icon.svg
 
 .PHONY: all build dist testdata test e2e run install uninstall aerogel-build clean
 
@@ -35,7 +34,7 @@ dist:
 	rm -rf dist
 	mkdir -p dist
 	cp $(addprefix web/,$(WEB_FILES)) dist/
-	cp -Rp ../ui dist/ui
+	cp -Rp web/components ../ui dist/
 	cd dist && \
 	files=$$(find . -type f | LC_ALL=C sort | sed 's|^\./||') && \
 	cache="md-wallpaper-$$(for f in $$files; do printf '%s\n' "$$f"; cat "$$f"; done | sha256sum | cut -c1-16)" && \
@@ -46,10 +45,12 @@ dist:
 testdata:
 	$(PYTHON) scripts/make_testdata.py testdata
 
-# Builds the aerogel submodule, only when AEROGEL is left at its default.
+# Builds the aerogel submodule when AEROGEL is left at its default. Always runs zig build (quick
+# when nothing changed), so a binary older than the submodule's sources is never used.
 aerogel-build:
 ifeq ($(AEROGEL),$(AEROGEL_DEFAULT))
-	@test -x "$(AEROGEL)" || { test -f "$(AEROGEL_SRC)/build.zig" || { echo "md-wallpaper: aerogel is missing; run: git submodule update --init aerogel" >&2; exit 1; }; cd "$(AEROGEL_SRC)" && "$(ZIG)" build -Doptimize=ReleaseSafe; }
+	@test -f "$(AEROGEL_SRC)/build.zig" || { echo "md-wallpaper: aerogel is missing; run: git submodule update --init aerogel" >&2; exit 1; }
+	cd "$(AEROGEL_SRC)" && "$(ZIG)" build -Doptimize=ReleaseSafe
 endif
 
 # JS unit tests (placement math, shell/KDL quoting, header parsing) in headless Chromium.

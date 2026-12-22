@@ -32,10 +32,12 @@ build dist:
 testdata:
 	$(PYTHON) scripts/make_sample_pdf.py testdata/sample.pdf
 
-# Builds the aerogel submodule, only when AEROGEL is left at its default.
+# Builds the aerogel submodule when AEROGEL is left at its default. Always runs zig build (quick
+# when nothing changed), so a binary older than the submodule's sources is never used.
 aerogel-build:
 ifeq ($(AEROGEL),$(AEROGEL_DEFAULT))
-	@test -x "$(AEROGEL)" || { test -f "$(AEROGEL_SRC)/build.zig" || { echo "md-pdf: aerogel is missing; run: git submodule update --init aerogel" >&2; exit 1; }; cd "$(AEROGEL_SRC)" && "$(ZIG)" build -Doptimize=ReleaseSafe; }
+	@test -f "$(AEROGEL_SRC)/build.zig" || { echo "md-pdf: aerogel is missing; run: git submodule update --init aerogel" >&2; exit 1; }
+	cd "$(AEROGEL_SRC)" && "$(ZIG)" build -Doptimize=ReleaseSafe
 endif
 
 # Serves dist/ on localhost:PORT for the life of the window. Without FILE nothing is installed.
