@@ -12,3 +12,7 @@
 - If you cannot make something work, leave the tree building, and say exactly what failed.
   Never weaken or delete a test to make it pass.
 - Final report: commits, commands run with their results, and what you did NOT verify.
+- Another session owns wlproxy/, WL_PROXY_DESIGN.md, .agents/wlproxy-* and the
+  aerogel-browser-hooks worktree/branch: do not touch any of them.
+- Never write to the real ~/.local or ~/.config: use temporary HOME and XDG_* for installs and
+  tests. No windows on the user's screen (headless; unset WAYLAND_DISPLAY and DISPLAY).
