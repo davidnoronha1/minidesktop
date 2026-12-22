@@ -23,7 +23,7 @@ Environment variables:
 ## Runtime behaviour
 
 - Writes a temporary `md-layer-proxy` widget config (`layer=top anchor=top,left,right size=0x34 exclusive=34 keyboard=none`) into `$XDG_RUNTIME_DIR` and removes it on exit.
-- Launches Chromium via `aerogel` with `browser_wrapper` set to `md-layer-proxy --config <file> --` and a dedicated browser profile at `$XDG_DATA_HOME/aerogel/bar-browser` (or `$HOME/.local/share/aerogel/bar-browser`).
+- Launches Chromium via `aerogel` through `md-layer-proxy`, with `--disable-gpu --in-process-gpu` to save memory, and a dedicated browser profile at `$XDG_DATA_HOME/aerogel/bar-browser` (or `$HOME/.local/share/aerogel/bar-browser`).
 - Serves embedded HTML/JS/CSS assets and shared `ui/` modules (including signals).
 - Protects `/_md/state` and `/_md/action` with origin validation and a per-process `X-MD-Token` header.
 - Event-driven updates with no polling:

@@ -74,7 +74,6 @@ pub fn stepBrightness(allocator: Allocator, delta: i32) void {
 const AF_NETLINK: c_uint = 16;
 const SOCK_DGRAM: c_uint = 2;
 const NETLINK_KOBJECT_UEVENT: c_int = 15;
-const SHUT_RDWR: c_int = 2;
 
 const SockaddrNl = extern struct {
     nl_family: u16,
@@ -84,7 +83,6 @@ const SockaddrNl = extern struct {
 };
 
 extern "c" fn bind(fd: c_int, addr: *const SockaddrNl, addrlen: c.socklen_t) c_int;
-extern "c" fn shutdown(fd: c_int, how: c_int) c_int;
 
 fn openNetlinkUevent() ?c_int {
     const fd = c.socket(AF_NETLINK, SOCK_DGRAM, NETLINK_KOBJECT_UEVENT);
@@ -106,7 +104,8 @@ pub const Watcher = struct {
     store: *state_mod.Store,
     dev_dir: ?[]u8 = null,
     stopping: std.atomic.Value(bool) = .init(false),
-    nl_fd: std.atomic.Value(c_int) = .init(-1),
+    /// stop() writes to this pipe: a netlink socket can't be woken with shutdown().
+    wake: [2]c_int = .{ -1, -1 },
     child_pid: std.atomic.Value(c.pid_t) = .init(-1),
     thread: ?std.Thread = null,
 
@@ -123,19 +122,22 @@ pub const Watcher = struct {
             store.setBacklight(null) catch {};
             return self;
         }
+        if (c.pipe(&self.wake) != 0) return error.PipeFailed;
         self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
         return self;
     }
 
     pub fn stop(self: *Watcher) void {
         self.stopping.store(true, .release);
-        const fd = self.nl_fd.load(.acquire);
-        if (fd >= 0) _ = shutdown(fd, SHUT_RDWR);
+        if (self.wake[1] >= 0) _ = c.write(self.wake[1], "x", 1);
         const pid = self.child_pid.load(.acquire);
         if (pid > 0) _ = c.kill(pid, .TERM);
         if (self.thread) |t| {
             t.join();
             self.thread = null;
+        }
+        for (self.wake) |fd| {
+            if (fd >= 0) _ = c.close(fd);
         }
         if (self.dev_dir) |d| self.allocator.free(d);
         self.allocator.destroy(self);
@@ -154,13 +156,15 @@ pub const Watcher = struct {
         self.refresh();
 
         if (openNetlinkUevent()) |fd| {
-            self.nl_fd.store(fd, .release);
-            defer {
-                self.nl_fd.store(-1, .release);
-                _ = c.close(fd);
-            }
+            defer _ = c.close(fd);
             var buf: [4096]u8 = undefined;
+            var fds = [2]std.posix.pollfd{
+                .{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 },
+                .{ .fd = self.wake[0], .events = std.posix.POLL.IN, .revents = 0 },
+            };
             while (!self.stopping.load(.acquire)) {
+                if (c.poll(&fds, fds.len, -1) < 0) continue;
+                if (fds[1].revents != 0) break;
                 const n = c.read(fd, &buf, buf.len);
                 if (n < 0) {
                     if (c.errno(n) == .INTR) continue;

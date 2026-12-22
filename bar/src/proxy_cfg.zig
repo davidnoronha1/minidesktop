@@ -31,7 +31,11 @@ pub fn appendQuotedArg(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, ar
     try buf.append(allocator, '"');
 }
 
-/// Format `<proxy_path> --config <config_path> --` for aerogel's `browser_wrapper`.
+/// Appended to the wrapper so these reach Chromium after its own arguments. A 34px bar has no use
+/// for a GPU, and dropping it saves about 115 MB.
+const low_memory = " /bin/sh -c 'exec \"$0\" \"$@\" --disable-gpu --in-process-gpu'";
+
+/// Format `<proxy_path> --config <config_path> -- sh ...` for aerogel's `browser_wrapper`.
 pub fn formatBrowserWrapper(
     allocator: std.mem.Allocator,
     proxy_path: []const u8,
@@ -43,6 +47,7 @@ pub fn formatBrowserWrapper(
     try buf.appendSlice(allocator, " --config ");
     try appendQuotedArg(&buf, allocator, config_path);
     try buf.appendSlice(allocator, " --");
+    try buf.appendSlice(allocator, low_memory);
     return buf.toOwnedSlice(allocator);
 }
 
@@ -153,7 +158,7 @@ test "formatBrowserWrapper quotes paths with spaces" {
     const w = try formatBrowserWrapper(std.testing.allocator, "/opt/my proxy/md-layer-proxy", "/tmp/a \"b\".conf");
     defer std.testing.allocator.free(w);
     try std.testing.expectEqualStrings(
-        "\"/opt/my proxy/md-layer-proxy\" --config \"/tmp/a \\\"b\\\".conf\" --",
+        "\"/opt/my proxy/md-layer-proxy\" --config \"/tmp/a \\\"b\\\".conf\" --" ++ low_memory,
         w,
     );
 }

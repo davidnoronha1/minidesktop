@@ -1,4 +1,4 @@
-// md-bar's page: a Preact rendering of ~/.config/waybar/config.jsonc + style.css.
+// md-bar's page: the same widgets as the user's waybar, in a plain style.
 // State arrives from GET /_md/state and as key patches over the aerogel bridge.
 
 import { html, render, useEffect, useState } from "./ui/index.js";
@@ -64,25 +64,11 @@ function decode(data) {
   return "";
 }
 
-function onLeft(fn) {
-  return (e) => {
-    if (e.button === 0) fn(e);
-  };
-}
-
 // Middle uses mousedown because browsers do not fire click for button 1.
 function onMiddle(fn) {
   return (e) => {
     if (e.button !== 1) return;
     e.preventDefault();
-    fn();
-  };
-}
-
-function onRight(fn) {
-  return (e) => {
-    e.preventDefault();
-    e.stopPropagation();
     fn();
   };
 }
@@ -94,295 +80,124 @@ function onWheel(fn) {
   };
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MONTH_NAMES = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
-];
+const pad = (n) => String(n).padStart(2, "0");
 
-const FIRST_WEEKDAY = (() => {
-  try {
-    const info = new Intl.Locale(navigator.language || "en-US").getWeekInfo?.();
-    if (info) return info.firstDay % 7; // 1..7 (Mon..Sun) -> JS 0..6 (Sun..Sat)
-  } catch {}
-  return 0;
-})();
-
-function formatClock(d) {
-  const dd = String(d.getDate()).padStart(2, "0");
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${WEEKDAYS[d.getDay()]} ${dd} ${MONTHS[d.getMonth()]}  ${hh}:${mm}`;
-}
-
-function monthCalendar(year, month) {
-  const width = 20;
-  const title = `${MONTH_NAMES[month]} ${year}`;
-  const pad = Math.max(0, Math.floor((width - title.length) / 2));
-  const weekdays = [];
-  for (let i = 0; i < 7; i++) weekdays.push(WEEKDAYS[(FIRST_WEEKDAY + i) % 7].slice(0, 2));
-  const lines = [" ".repeat(pad) + title, weekdays.join(" ")];
-
+function calendar(year, month) {
   const first = new Date(year, month, 1);
+  const cells = Array(first.getDay()).fill("  ");
   const days = new Date(year, month + 1, 0).getDate();
-  const start = (first.getDay() - FIRST_WEEKDAY + 7) % 7;
-  const cells = Array(start).fill("");
-  for (let d = 1; d <= days; d++) cells.push(String(d));
-  while (cells.length % 7 !== 0) cells.push("");
-  for (let i = 0; i < cells.length; i += 7) {
-    lines.push(cells.slice(i, i + 7).map((c) => c.padStart(2, " ")).join(" ").trimEnd());
-  }
+  for (let d = 1; d <= days; d++) cells.push(String(d).padStart(2));
+  const lines = [first.toLocaleDateString("en-GB", { month: "long", year: "numeric" }), "Su Mo Tu We Th Fr Sa"];
+  for (let i = 0; i < cells.length; i += 7) lines.push(cells.slice(i, i + 7).join(" "));
   return lines.join("\n");
-}
-
-const AUDIO_ICONS = ["󰕿", "󰖀", "󰕾"];
-const BATTERY_ICONS = ["󰁺", "󰁼", "󰁾", "󰂀", "󰁹"];
-
-function audioText(audio) {
-  if (audio.muted) return "󰝟 muted";
-  if (audio.headphone) return `󰋋 ${audio.volume}%`;
-  const i = Math.max(0, Math.min(AUDIO_ICONS.length - 1, Math.floor(audio.volume / 33)));
-  return `${AUDIO_ICONS[i]} ${audio.volume}%`;
-}
-
-function batteryIcon(percent) {
-  const i = Math.max(0, Math.min(BATTERY_ICONS.length - 1, Math.floor(percent / 20)));
-  return BATTERY_ICONS[i];
-}
-
-function firstLetter(item) {
-  const s = item?.title || item?.app_id || "";
-  return (s.trim()[0] || "?").toUpperCase();
-}
-
-function IconOrLetter({ icon, item }) {
-  if (icon) return html`<img src=${icon} alt="" draggable=${false} />`;
-  return html`<span class="fallback">${firstLetter(item)}</span>`;
-}
-
-function Workspaces() {
-  const list = state.workspaces.value;
-  if (!list?.length) return null;
-  return html`
-    <div id="workspaces">
-      ${list.map((ws) => html`
-        <button
-          key=${ws.id}
-          type="button"
-          class=${ws.active ? "active" : ""}
-          onClick=${onLeft(() => sendAction("workspace", { id: ws.id }))}
-        >${ws.idx}</button>`)}
-    </div>`;
-}
-
-function Taskbar() {
-  const list = state.windows.value;
-  if (!list?.length) return null;
-  return html`
-    <div id="taskbar">
-      ${list.map((w) => html`
-        <button
-          key=${w.id}
-          type="button"
-          class=${w.focused ? "active" : ""}
-          title=${`${w.title || ""}\nLeft: focus · Middle: close · Right: maximize`}
-          onClick=${onLeft(() => sendAction("window-activate", { id: w.id }))}
-          onMouseDown=${onMiddle(() => sendAction("window-close", { id: w.id }))}
-          onContextMenu=${onRight(() => sendAction("window-maximize", { id: w.id }))}
-        ><${IconOrLetter} icon=${w.icon} item=${w} /></button>`)}
-    </div>`;
-}
-
-function Tray() {
-  const list = state.tray.value;
-  const visible = list?.filter((item) => item.status !== "Passive") || [];
-  if (!visible.length) return null;
-  return html`
-    <div id="tray" class="module">
-      ${visible.map((item) => html`
-        <button
-          key=${item.id}
-          type="button"
-          class="tray-item"
-          title=${item.tooltip || item.title || ""}
-          onClick=${onLeft(() => sendAction("tray-activate", { id: item.id }))}
-          onMouseDown=${onMiddle(() => sendAction("tray-secondary", { id: item.id }))}
-          onContextMenu=${onRight(() => sendAction("tray-menu", { id: item.id }))}
-          onWheel=${onWheel((delta) => sendAction("tray-scroll", { id: item.id, delta }))}
-        ><${IconOrLetter} icon=${item.icon} item=${item} /></button>`)}
-    </div>`;
 }
 
 function Clock() {
   const [now, setNow] = useState(() => new Date());
   const [shift, setShift] = useState(0);
-
+  // One timer to the next minute, re-armed by the render it causes.
   useEffect(() => {
-    let alive = true;
-    let timer = 0;
-    const arm = () => {
-      const d = new Date();
-      const delay = 60000 - (d.getTime() % 60000) + 5;
-      timer = setTimeout(() => {
-        if (!alive) return;
-        setNow(new Date());
-        arm();
-      }, delay);
-    };
-    arm();
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, []);
+    const timer = setTimeout(() => setNow(new Date()), 60005 - (Date.now() % 60000));
+    return () => clearTimeout(timer);
+  }, [now]);
+  const date = now.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" }).replace(",", "");
+  return html`<span title=${calendar(now.getFullYear(), now.getMonth() + shift)}
+    onWheel=${onWheel((dir) => setShift((s) => s + dir))}
+    onMouseLeave=${() => setShift(0)}>${date}  ${pad(now.getHours())}:${pad(now.getMinutes())}</span>`;
+}
 
-  const view = new Date(now.getFullYear(), now.getMonth() + shift, 1);
-  return html`
-    <div
-      id="clock"
-      class="module"
-      title=${monthCalendar(view.getFullYear(), view.getMonth())}
-      onWheel=${onWheel((dir) => setShift((s) => s + dir))}
-      onMouseLeave=${() => setShift(0)}
-    >${formatClock(now)}</div>`;
+function Icon({ item }) {
+  if (item.icon) return html`<img src=${item.icon} alt="" />`;
+  return (item.title || item.app_id || "?")[0].toUpperCase();
+}
+
+function Workspaces() {
+  return state.workspaces.value?.map((ws) => html`
+    <button key=${ws.id} class=${ws.active && "active"}
+      onClick=${() => sendAction("workspace", { id: ws.id })}>${ws.idx}</button>`) ?? null;
+}
+
+function Taskbar() {
+  return state.windows.value?.map(({ id, ...w }) => html`
+    <button key=${id} class=${w.focused && "active"} title=${`${w.title}\nLeft: focus · Middle: close · Right: maximize`}
+      onClick=${() => sendAction("window-activate", { id })}
+      onMouseDown=${onMiddle(() => sendAction("window-close", { id }))}
+      onContextMenu=${() => sendAction("window-maximize", { id })}><${Icon} item=${w} /></button>`) ?? null;
+}
+
+function Tray() {
+  const items = state.tray.value?.filter((item) => item.status !== "Passive") ?? [];
+  return items.map((item) => {
+    const send = (action, more) => sendAction(action, { id: item.id, ...more });
+    return html`<button key=${item.id} title=${item.tooltip || item.title}
+      onClick=${() => send("tray-activate")}
+      onMouseDown=${onMiddle(() => send("tray-secondary"))}
+      onContextMenu=${() => send("tray-menu")}
+      onWheel=${onWheel((delta) => send("tray-scroll", { delta }))}><${Icon} item=${item} /></button>`;
+  });
 }
 
 function Audio() {
   const audio = state.audio.value;
   if (!audio) return null;
-  return html`
-    <div
-      id="pulseaudio"
-      class="module"
-      title="Scroll: volume · Click: mute · Right-click: mixer"
-      onClick=${onLeft(() => sendAction("volume-mute"))}
-      onContextMenu=${onRight(() => sendAction("mixer"))}
-      onWheel=${onWheel((delta) => sendAction("volume-step", { delta }))}
-    >${audioText(audio)}</div>`;
+  const icon = audio.headphone ? "󰋋" : ["󰕿", "󰖀", "󰕾"][Math.min(2, Math.floor(audio.volume / 33))];
+  return html`<button title="Scroll: volume · Click: mute · Right-click: mixer"
+    onClick=${() => sendAction("volume-mute")}
+    onContextMenu=${() => sendAction("mixer")}
+    onWheel=${onWheel((delta) => sendAction("volume-step", { delta }))}
+  >${audio.muted ? "󰝟 muted" : `${icon} ${audio.volume}%`}</button>`;
 }
 
 function Backlight() {
   const backlight = state.backlight.value;
   if (!backlight) return null;
-  return html`
-    <div
-      id="backlight"
-      class="module"
-      title="Scroll to change brightness"
-      onWheel=${onWheel((delta) => sendAction("brightness-step", { delta }))}
-    >${`󰃠 ${backlight.percent}%`}</div>`;
+  return html`<button title="Scroll to change brightness"
+    onWheel=${onWheel((delta) => sendAction("brightness-step", { delta }))}>󰃠 ${backlight.percent}%</button>`;
 }
 
 function Battery() {
   const [battery, setBattery] = useState(null);
-
   useEffect(() => {
-    let alive = true;
-    let b = null;
-    const update = () => {
-      if (alive && b) {
-        setBattery({
-          percent: Math.round(b.level * 100),
-          charging: Boolean(b.charging),
-        });
-      }
-    };
-    if (!navigator.getBattery) return undefined;
-    navigator.getBattery().then((x) => {
-      if (!alive) return;
-      b = x;
+    navigator.getBattery?.().then((b) => {
+      const update = () => setBattery({ percent: Math.round(b.level * 100), charging: b.charging });
+      b.addEventListener("levelchange", update);
+      b.addEventListener("chargingchange", update);
       update();
-      x.addEventListener("levelchange", update);
-      x.addEventListener("chargingchange", update);
-    }).catch(() => {});
-    return () => {
-      alive = false;
-      if (b) {
-        b.removeEventListener("levelchange", update);
-        b.removeEventListener("chargingchange", update);
-      }
-    };
+    });
   }, []);
-
   if (!battery) return null;
   const { percent, charging } = battery;
-  let cls = "module";
-  if (percent <= 10) cls += " critical";
-  else if (percent <= 25) cls += " warning";
-  const text = charging ? `󰂄 ${percent}%` : `${batteryIcon(percent)} ${percent}%`;
-  return html`<div id="battery" class=${cls}>${text}</div>`;
+  const icon = charging ? "󰂄" : ["󰁺", "󰁼", "󰁾", "󰂀", "󰁹"][Math.min(4, Math.floor(percent / 20))];
+  const level = percent <= 10 ? "critical" : percent <= 25 ? "warning" : "";
+  return html`<span class=${level}>${icon} ${percent}%</span>`;
 }
 
 function App() {
   useEffect(() => {
-    let alive = true;
     const touched = new Set();
-    const onMessage = (data) => {
-      let patch;
-      try {
-        patch = JSON.parse(decode(data));
-      } catch {
-        return;
-      }
-      applyState(patch, touched, false);
-    };
-    const off = window.aerogel?.onMessage?.("md-bar", onMessage);
-    rpc("/_md/state").then((full) => {
-      if (alive) applyState(full, touched, true);
-    }).catch(() => {});
-
-    const stopMenu = (e) => e.preventDefault();
-    const stopDrag = (e) => e.preventDefault();
-    const stopMiddle = (e) => {
-      if (e.button === 1) e.preventDefault();
-    };
-    window.addEventListener("contextmenu", stopMenu);
-    window.addEventListener("dragstart", stopDrag);
-    window.addEventListener("mousedown", stopMiddle);
-    return () => {
-      alive = false;
-      if (typeof off === "function") off();
-      window.removeEventListener("contextmenu", stopMenu);
-      window.removeEventListener("dragstart", stopDrag);
-      window.removeEventListener("mousedown", stopMiddle);
-    };
+    window.aerogel?.onMessage?.("md-bar", (data) => applyState(JSON.parse(decode(data)), touched, false));
+    // Keys already pushed are newer than this snapshot, so they are skipped.
+    rpc("/_md/state").then((full) => applyState(full, touched, true)).catch(() => {});
+    window.addEventListener("contextmenu", (e) => e.preventDefault());
+    window.addEventListener("dragstart", (e) => e.preventDefault());
+    window.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
   }, []);
 
   return html`
-    <div id="bar">
-      <div class="box left">
-        <div
-          id="custom-launcher"
-          class="module"
-          title="Open app launcher"
-          onClick=${onLeft(() => sendAction("launcher"))}
-        >  Apps</div>
-        <div
-          id="custom-overview"
-          class="module"
-          title="Overview: see and drag all windows"
-          onClick=${onLeft(() => sendAction("overview"))}
-        >󰕰</div>
-        <${Workspaces} />
-        <${Taskbar} />
-      </div>
-      <div class="box center">
-        <${Clock} />
-      </div>
-      <div class="box right">
-        <${Tray} />
-        <${Audio} />
-        <${Backlight} />
-        <${Battery} />
-        <div
-          id="custom-power"
-          class="module"
-          title="Lock / Log out / Suspend / Reboot / Shut down"
-          onClick=${onLeft(() => sendAction("power"))}
-        >⏻</div>
-      </div>
-    </div>`;
+    <nav>
+      <button title="Open app launcher" onClick=${() => sendAction("launcher")}>Apps</button>
+      <button title="Overview: see and drag all windows" onClick=${() => sendAction("overview")}>󰕰</button>
+      <${Workspaces} />
+      <${Taskbar} />
+    </nav>
+    <${Clock} />
+    <nav>
+      <${Tray} />
+      <${Audio} />
+      <${Backlight} />
+      <${Battery} />
+      <button title="Lock / Log out / Suspend / Reboot / Shut down" onClick=${() => sendAction("power")}>⏻</button>
+    </nav>`;
 }
 
 render(html`<${App} />`, document.getElementById("app"));
