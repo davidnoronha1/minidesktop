@@ -13,84 +13,62 @@ import {
 } from "./library.js";
 import { createThumbGrid } from "./thumbs.js";
 import { createViewer } from "./viewer.js";
-import { closeWallpaper, initWallpaper, openWallpaper, wallpaperKey } from "./wallpaper.js";
+import { WallpaperView, closeWallpaper, initWallpaper, openWallpaper, wallpaperKey } from "./wallpaper.js";
 import { formatBytes, IMAGE_EXTENSIONS, isImageName } from "./imageinfo.js";
+import { Button, TitleBar, html, render } from "./ui/index.js";
 
 const IMAGE_ACCEPT = { "image/*": IMAGE_EXTENSIONS.map((ext) => `.${ext}`) };
 
 const $ = (id) => document.getElementById(id);
 
+// Created once the page is rendered; both manage the DOM inside their own element.
+let viewer;
+let thumbs;
+
 const state = {
   source: null, // { kind: "folder", handle } or { kind: "tree", all } ; both have name, items, folder, canRecurse
   recursive: false,
-  view: "grid",
+  view: "start",
   index: -1,
   pendingRecent: null, // a remembered folder that still needs permission
+  recents: [], // remembered folders, newest first
+  startStatus: "",
+  gridStatus: "",
+  viewerInfo: "",
+  viewerError: "",
+  dropHint: false,
 };
 
 function currentItem() {
   return state.source && state.source.items[state.index];
 }
 
-// --- Header and status ----------------------------------------------------------
-
-function updateHeader() {
-  const title = $("header-title");
-  const sub = $("header-sub");
-  const item = currentItem();
-  if (state.view === "wallpaper" && item) {
-    title.textContent = "Wallpaper layouts";
-    sub.textContent = item.name;
-  } else if (state.view === "viewer" && item) {
-    title.textContent = item.name;
-    sub.textContent = `${state.index + 1} / ${state.source.items.length}`;
-  } else {
-    title.textContent = state.source ? state.source.name : "md-wallpaper";
-    const n = state.source ? state.source.items.length : 0;
-    sub.textContent = state.source ? `${n} image${n === 1 ? "" : "s"}` : "";
-  }
-  $("recursive-wrap").hidden = !(state.source && state.source.canRecurse && state.view === "grid");
-}
+// --- Status and views -----------------------------------------------------------
 
 function setGridStatus(text) {
-  const el = $("grid-status");
-  el.textContent = text;
-  el.hidden = !text;
+  state.gridStatus = text;
+  renderUI();
 }
 
 function showView(name) {
   state.view = name;
-  for (const v of ["start", "grid", "viewer", "wallpaper"]) $(`view-${v}`).hidden = v !== name;
-  const opensHere = name === "start" || name === "grid";
-  $("btn-open").hidden = !opensHere;
-  $("btn-file").hidden = !opensHere;
-  $("recent-wrap").hidden = name !== "grid";
-  if (name !== "start") $("start-status").textContent = "";
-  updateHeader();
+  if (name !== "start") state.startStatus = "";
+  renderUI();
 }
 
 /** Shows a message where the user is looking: the start page or the library. */
 function say(text) {
-  if (state.view === "start") $("start-status").textContent = text;
-  else setGridStatus(text);
+  if (state.view === "start") {
+    state.startStatus = text;
+    renderUI();
+  } else setGridStatus(text);
 }
 
 // --- Folder and file sources ----------------------------------------------------
 
 async function refreshRecents() {
-  const sel = $("recent-select");
-  const rows = await recentFolders();
-  sel.replaceChildren(
-    ...rows.map((r) => {
-      const opt = document.createElement("option");
-      opt.value = String(r.id);
-      opt.textContent = r.name;
-      return opt;
-    })
-  );
-  sel.hidden = rows.length === 0;
-  sel._rows = rows;
-  return rows;
+  state.recents = await recentFolders().catch(() => []);
+  renderUI();
 }
 
 async function loadSource() {
@@ -112,14 +90,13 @@ async function loadSource() {
         : "No images."
       : ""
   );
-  updateHeader();
+  renderUI();
 }
 
 /** A list of items already in memory: a folder read by the fallback, or files. */
 function useTree(name, all, { folder }) {
   state.source = { kind: "tree", name, folder, canRecurse: folder, all, items: [] };
   state.pendingRecent = null;
-  $("btn-reopen").hidden = true;
   showView("grid");
   loadSource();
 }
@@ -127,7 +104,6 @@ function useTree(name, all, { folder }) {
 async function useFolder(handle) {
   state.source = { kind: "folder", name: handle.name, handle, folder: true, canRecurse: true, items: [] };
   state.pendingRecent = null;
-  $("btn-reopen").hidden = true;
   showView("grid");
   await rememberFolder(handle).catch(() => {});
   await refreshRecents();
@@ -162,7 +138,6 @@ async function useFiles(handles) {
     items: all,
   };
   state.pendingRecent = null;
-  $("btn-reopen").hidden = true;
   thumbs.setItems(all);
   showViewer(0);
 }
@@ -236,7 +211,6 @@ function useInputFolder(fileList) {
 async function openRecent(record, { ask = false } = {}) {
   if (await ensureReadPermission(record.handle, { ask })) {
     state.pendingRecent = null;
-    $("btn-reopen").hidden = true;
     await useFolder(record.handle);
     return;
   }
@@ -244,29 +218,7 @@ async function openRecent(record, { ask = false } = {}) {
   state.source = { kind: "folder", name: record.name, handle: record.handle, folder: true, canRecurse: true, items: [] };
   thumbs.setItems([]);
   showView("grid");
-  $("btn-reopen").textContent = `Reopen ${record.name}`;
-  $("btn-reopen").hidden = false;
   setGridStatus(`Permission to read ${record.name} was not kept. Click Reopen to grant it again.`);
-}
-
-/** Fills the start page with the remembered folders. */
-async function refreshStartRecents() {
-  const rows = await recentFolders().catch(() => []);
-  const list = $("start-recent");
-  list.replaceChildren(
-    ...rows.map((r) => {
-      const li = document.createElement("li");
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn recent-item";
-      btn.textContent = r.name;
-      btn.title = `Open ${r.name}`;
-      btn.addEventListener("click", () => openRecent(r, { ask: true }));
-      li.append(btn);
-      return li;
-    })
-  );
-  $("start-recent-wrap").hidden = rows.length === 0;
 }
 
 // --- Viewer and wallpaper views --------------------------------------------------
@@ -285,18 +237,16 @@ function showViewer(index) {
   if (index < 0 || index >= items.length) return;
   closeWallpaper();
   state.index = index;
-  showView("viewer");
-  $("viewer-error").hidden = true;
   const item = items[index];
-  $("btn-prev").disabled = index <= 0;
-  $("btn-next").disabled = index >= items.length - 1;
-  viewer.show(item);
-  $("viewer-info").textContent = [
+  state.viewerError = "";
+  state.viewerInfo = [
     item.dims ? `${item.dims.width}×${item.dims.height}` : "",
     item.size ? formatBytes(item.size) : "",
   ]
     .filter(Boolean)
     .join(" · ");
+  showView("viewer");
+  viewer.show(item);
 }
 
 function showWallpaper() {
@@ -306,98 +256,128 @@ function showWallpaper() {
   openWallpaper(item);
 }
 
-const viewer = createViewer({
-  stage: $("viewer-stage"),
-  img: $("viewer-img"),
-  onLoaded: (info) => {
-    const item = currentItem();
-    if (!item) return;
-    item.dims = { width: info.width, height: info.height, format: item.format };
-    item.size = info.size;
-    $("viewer-info").textContent = `${info.width}×${info.height} · ${formatBytes(info.size)}`;
-    updateHeader();
-  },
-  onError: (err) => {
-    const item = currentItem();
-    $("viewer-error").textContent = `Cannot display ${item ? item.name : "this file"}: ${err.message || err}`;
-    $("viewer-error").hidden = false;
-  },
-});
+// --- Components ------------------------------------------------------------------
 
-// --- Grid ------------------------------------------------------------------------
+function header() {
+  const item = currentItem();
+  if (state.view === "wallpaper" && item) return { title: "Wallpaper layouts", sub: item.name };
+  if (state.view === "viewer" && item) return { title: item.name, sub: `${state.index + 1} / ${state.source.items.length}` };
+  const n = state.source ? state.source.items.length : 0;
+  return {
+    title: state.source ? state.source.name : "md-wallpaper",
+    sub: state.source ? `${n} image${n === 1 ? "" : "s"}` : "",
+  };
+}
 
-const thumbs = createThumbGrid({
-  container: $("thumb-grid"),
-  scroller: $("view-grid"),
-  onOpen: (i) => showViewer(i),
-  background: () => getComputedStyle(document.documentElement).getPropertyValue("--thumb-bg").trim() || "#1e1e2e",
-});
+function toggleRecursive(e) {
+  state.recursive = e.target.checked;
+  if (state.source && state.source.canRecurse) loadSource();
+}
 
-// --- Copy buttons ----------------------------------------------------------------
+function pickRecent(e) {
+  const record = state.recents.find((r) => String(r.id) === e.target.value);
+  if (record) openRecent(record);
+}
 
-async function copyFrom(targetId, btn) {
-  const el = $(targetId);
-  const text = el.textContent || "";
-  let ok = false;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      ok = true;
-    } catch {}
-  }
-  if (!ok) {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-    try {
-      ok = document.execCommand("copy");
-    } catch {}
-  }
-  const orig = btn.textContent;
-  btn.textContent = ok ? "Copied" : "Selected";
-  btn.classList.add("copied");
-  setTimeout(() => {
-    btn.textContent = orig;
-    btn.classList.remove("copied");
-  }, 1200);
+function AppTitleBar() {
+  const { title, sub } = header();
+  const opensHere = state.view === "start" || state.view === "grid";
+  const recursable = state.source && state.source.canRecurse && state.view === "grid";
+  return html`<${TitleBar} title=${title} titleId="header-title" subtitle=${sub} subtitleId="header-sub">
+    <label id="recursive-wrap" class="toggle-chip" title="Include images in subfolders" hidden=${!recursable}>
+      <input id="chk-recursive" type="checkbox" checked=${state.recursive} onChange=${toggleRecursive} />
+      <span>Subfolders</span>
+    </label>
+    <span id="recent-wrap" class="control-group" hidden=${state.view !== "grid"}>
+      <select id="recent-select" aria-label="Recent folders" title="Recently opened folders" hidden=${state.recents.length === 0} onChange=${pickRecent}>
+        ${state.recents.map((r) => html`<option value=${r.id}>${r.name}</option>`)}
+      </select>
+      <${Button} id="btn-reopen" hidden=${!state.pendingRecent} onClick=${() => openRecent(state.pendingRecent, { ask: true })}>
+        ${state.pendingRecent ? `Reopen ${state.pendingRecent.name}` : "Reopen"}
+      <//>
+    </span>
+    <${Button} id="btn-file" hidden=${!opensHere} onClick=${openFilePicker}>Select file…<//>
+    <${Button} id="btn-open" variant="primary" hidden=${!opensHere} onClick=${openFolderPicker}>Open folder…<//>
+  <//>`;
+}
+
+function chooseInputFolder(e) {
+  useInputFolder(e.target.files);
+  e.target.value = ""; // let the same folder be picked again
+}
+
+function StartView() {
+  return html`<main id="view-start" class="view start-view" hidden=${state.view !== "start"}>
+    <section class="start-card" aria-labelledby="start-title">
+      <h1 id="start-title">md-wallpaper</h1>
+      <p class="start-lede">View an image and preview how it fits each wallpaper layout.</p>
+      <div class="start-actions">
+        <${Button} id="start-file" variant="primary" onClick=${openFilePicker}>Select file…<//>
+        <${Button} id="start-folder" onClick=${openFolderPicker}>Open folder…<//>
+      </div>
+      <div class="start-fallback">
+        <${Button} id="start-choose" variant="ghost" onClick=${() => $("input-folder").click()}>Choose folder…<//>
+        <input id="input-folder" type="file" webkitdirectory hidden aria-label="Folder of images" onChange=${chooseInputFolder} />
+        <p class="muted">If Open folder… refuses a folder such as Downloads or your home folder, use this instead. It lists the images read-only and does not remember the folder.</p>
+      </div>
+      <div id="drop-zone" class="drop-zone">
+        <span>Drop an image or a folder here</span>
+        <span class="muted">Works from your file manager, on this page or while browsing</span>
+      </div>
+      <div id="start-recent-wrap" class="start-recent" hidden=${state.recents.length === 0}>
+        <h2>Recent folders</h2>
+        <ul id="start-recent" class="start-recent-list">
+          ${state.recents.map((r) => html`<li key=${r.id}><${Button} class="recent-item" title=${`Open ${r.name}`} onClick=${() => openRecent(r, { ask: true })}>${r.name}<//></li>`)}
+        </ul>
+      </div>
+      <p id="start-status" class="start-status" role="status">${state.startStatus}</p>
+    </section>
+  </main>`;
+}
+
+function ViewerView() {
+  const count = state.source ? state.source.items.length : 0;
+  return html`<main id="view-viewer" class="view" hidden=${state.view !== "viewer"}>
+    <div class="viewer-bar">
+      <${Button} id="btn-to-grid" variant="ghost" title="Library (Esc)" onClick=${showGrid}>← Library<//>
+      <${Button} id="btn-prev" variant="icon" title="Previous (←)" disabled=${state.index <= 0} onClick=${() => showViewer(state.index - 1)}>‹<//>
+      <${Button} id="btn-next" variant="icon" title="Next (→)" disabled=${state.index >= count - 1} onClick=${() => showViewer(state.index + 1)}>›<//>
+      <span class="bar-sep"></span>
+      <${Button} id="btn-fit" title="Fit to window (f)" onClick=${() => viewer.fit()}>Fit<//>
+      <${Button} id="btn-actual" title="100% (1)" onClick=${() => viewer.actual()}>100%<//>
+      <${Button} id="btn-zoom-out" variant="icon" title="Zoom out (−)" onClick=${() => viewer.zoomBy(1 / 1.25)}>−<//>
+      <${Button} id="btn-zoom-in" variant="icon" title="Zoom in (+)" onClick=${() => viewer.zoomBy(1.25)}>+<//>
+      <span class="bar-sep"></span>
+      <${Button} id="btn-to-wallpaper" variant="primary" title="Wallpaper layouts (w)" onClick=${showWallpaper}>Wallpaper layouts<//>
+      <span id="viewer-info" class="viewer-info">${state.viewerInfo}</span>
+    </div>
+    <div id="viewer-stage" class="viewer-stage">
+      <img id="viewer-img" alt="" draggable=${false} />
+      <div id="viewer-error" class="status-msg" hidden=${!state.viewerError}>${state.viewerError}</div>
+    </div>
+  </main>`;
+}
+
+function App() {
+  return html`
+    <${AppTitleBar} />
+    <${StartView} />
+    <div id="drop-hint" class="drop-hint" hidden=${!state.dropHint}>Drop to open</div>
+    <main id="view-grid" class="view" hidden=${state.view !== "grid"}>
+      <div id="grid-status" class="status-msg" hidden=${!state.gridStatus}>${state.gridStatus}</div>
+      <div id="thumb-grid" class="thumb-grid"></div>
+    </main>
+    <${ViewerView} />
+    <${WallpaperView} active=${state.view === "wallpaper"} onBack=${() => showViewer(state.index)} />`;
+}
+
+function renderUI() {
+  render(html`<${App} />`, document.body);
 }
 
 // --- Wiring ----------------------------------------------------------------------
 
-function bindEvents() {
-  $("btn-open").addEventListener("click", openFolderPicker);
-  $("btn-file").addEventListener("click", openFilePicker);
-  $("start-file").addEventListener("click", openFilePicker);
-  $("start-folder").addEventListener("click", openFolderPicker);
-  $("btn-reopen").addEventListener("click", () => {
-    if (state.pendingRecent) openRecent(state.pendingRecent, { ask: true });
-  });
-  $("recent-select").addEventListener("change", (e) => {
-    const record = (e.target._rows || []).find((r) => String(r.id) === e.target.value);
-    if (record) openRecent(record);
-  });
-  $("chk-recursive").addEventListener("change", (e) => {
-    state.recursive = e.target.checked;
-    if (state.source && state.source.canRecurse) loadSource();
-  });
-  $("start-choose").addEventListener("click", () => $("input-folder").click());
-  $("input-folder").addEventListener("change", (e) => {
-    useInputFolder(e.target.files);
-    e.target.value = ""; // let the same folder be picked again
-  });
-
-  $("btn-to-grid").addEventListener("click", showGrid);
-  $("btn-prev").addEventListener("click", () => showViewer(state.index - 1));
-  $("btn-next").addEventListener("click", () => showViewer(state.index + 1));
-  $("btn-fit").addEventListener("click", () => viewer.fit());
-  $("btn-actual").addEventListener("click", () => viewer.actual());
-  $("btn-zoom-in").addEventListener("click", () => viewer.zoomBy(1.25));
-  $("btn-zoom-out").addEventListener("click", () => viewer.zoomBy(1 / 1.25));
-  $("btn-to-wallpaper").addEventListener("click", showWallpaper);
-  $("btn-wp-back").addEventListener("click", () => showViewer(state.index));
-
+function bindKeys() {
   window.addEventListener("keydown", (e) => {
     if (e.target && ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -417,18 +397,24 @@ function bindEvents() {
       else if (e.key === "w") showWallpaper();
     }
   });
+  window.addEventListener("resize", () => {
+    if (state.view === "wallpaper") renderUI();
+  });
 }
 
 /** Drag and drop works on every view, so a file can be dropped while one is open. */
 function bindDrop() {
   let depth = 0;
-  const hint = $("drop-hint");
+  const setHint = (on) => {
+    state.dropHint = on;
+    renderUI();
+  };
   const hasFiles = (e) => Boolean(e.dataTransfer) && Array.from(e.dataTransfer.types || []).includes("Files");
   window.addEventListener("dragenter", (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
     depth += 1;
-    hint.hidden = false;
+    setHint(true);
   });
   window.addEventListener("dragover", (e) => {
     if (!hasFiles(e)) return;
@@ -438,22 +424,47 @@ function bindDrop() {
   window.addEventListener("dragleave", (e) => {
     if (!hasFiles(e)) return;
     depth = Math.max(0, depth - 1);
-    if (depth === 0) hint.hidden = true;
+    if (depth === 0) setHint(false);
   });
   window.addEventListener("drop", (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
     depth = 0;
-    hint.hidden = true;
+    setHint(false);
     handleDrop(e.dataTransfer);
   });
 }
 
-async function init() {
-  initWallpaper({ copyFrom });
-  bindEvents();
+function init() {
+  initWallpaper(renderUI);
+  renderUI();
+  $("viewer-img").hidden = true;
+
+  viewer = createViewer({
+    stage: $("viewer-stage"),
+    img: $("viewer-img"),
+    onLoaded: (info) => {
+      const item = currentItem();
+      if (!item) return;
+      item.dims = { width: info.width, height: info.height, format: item.format };
+      item.size = info.size;
+      state.viewerInfo = `${info.width}×${info.height} · ${formatBytes(info.size)}`;
+      renderUI();
+    },
+    onError: (err) => {
+      const item = currentItem();
+      state.viewerError = `Cannot display ${item ? item.name : "this file"}: ${err.message || err}`;
+      renderUI();
+    },
+  });
+  thumbs = createThumbGrid({
+    container: $("thumb-grid"),
+    scroller: $("view-grid"),
+    onOpen: (i) => showViewer(i),
+    background: () => getComputedStyle(document.documentElement).getPropertyValue("--thumb-bg").trim() || "#1e1e2e",
+  });
+  bindKeys();
   bindDrop();
-  showView("start");
 
   // The service worker caches every asset at install, so the app runs offline from the cache.
   if ("serviceWorker" in navigator) {
@@ -461,7 +472,7 @@ async function init() {
   }
 
   // No files given: the start page, with recent folders one click away.
-  await refreshStartRecents();
+  refreshRecents();
 }
 
 init();

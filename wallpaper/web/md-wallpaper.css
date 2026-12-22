@@ -1,14 +1,4 @@
 :root {
-  color-scheme: light dark;
-  --bg: #f4f5f7;
-  --surface: #ffffff;
-  --surface-2: #ebedf2;
-  --border: #d5d9e2;
-  --text: #1b1e26;
-  --muted: #5c6475;
-  --accent: #3b66f5;
-  --accent-text: #ffffff;
-  --accent-soft: rgba(59, 102, 245, 0.14);
   --warn-bg: #fff3d6;
   --warn-border: #e0b04b;
   --warn-text: #664800;
@@ -16,22 +6,10 @@
   --danger-border: #d96b6b;
   --danger-text: #7a1f1f;
   --thumb-bg: #d9dde6;
-  --radius: 8px;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "JetBrains Mono", "Fira Code", Menlo, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14151c;
-    --surface: #1e1f2a;
-    --surface-2: #262836;
-    --border: #333648;
-    --text: #e6e9f2;
-    --muted: #98a0b3;
-    --accent: #7aa2f7;
-    --accent-text: #14151c;
-    --accent-soft: rgba(122, 162, 247, 0.18);
     --warn-bg: rgba(224, 175, 104, 0.14);
     --warn-border: rgba(224, 175, 104, 0.55);
     --warn-text: #f0ca86;
@@ -78,47 +56,6 @@ input {
   color: var(--muted);
 }
 
-/* --- Top bar ----------------------------------------------------------------- */
-
-.topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 14px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  flex-wrap: wrap;
-}
-
-.title-block {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.header-title {
-  font-weight: 600;
-  font-size: 14px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 48vw;
-}
-
-.header-sub {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.topbar-controls,
-.control-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .toggle-chip {
   display: inline-flex;
   align-items: center;
@@ -129,42 +66,6 @@ input {
   color: var(--muted);
   cursor: pointer;
   user-select: none;
-}
-
-.btn {
-  padding: 5px 11px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface-2);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.btn:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-.btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-
-.btn-ghost {
-  background: transparent;
-  border-color: transparent;
-}
-
-.btn-icon {
-  padding: 4px 9px;
-  min-width: 30px;
-  font-size: 15px;
-  line-height: 1;
 }
 
 .btn-copy {

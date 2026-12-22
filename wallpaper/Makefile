@@ -35,6 +35,7 @@ dist:
 	rm -rf dist
 	mkdir -p dist
 	cp $(addprefix web/,$(WEB_FILES)) dist/
+	cp -Rp ../ui dist/ui
 	cd dist && \
 	files=$$(find . -type f | LC_ALL=C sort | sed 's|^\./||') && \
 	cache="md-wallpaper-$$(for f in $$files; do printf '%s\n' "$$f"; cat "$$f"; done | sha256sum | cut -c1-16)" && \

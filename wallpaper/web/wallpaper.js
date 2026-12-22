@@ -20,8 +20,8 @@ import {
   screenBounds,
 } from "./backends.js";
 import { formatBytes } from "./imageinfo.js";
+import { Button, html, useLayoutEffect, useRef } from "./ui/index.js";
 
-const $ = (id) => document.getElementById(id);
 const PREFS = "mdw.";
 const FALLBACK_RES = { w: 1920, h: 1080 };
 const PRESETS = [
@@ -48,7 +48,11 @@ const state = {
   color: "#1e1e2e",
   resKey: "screen",
   custom: { w: 1920, h: 1080 },
+  copied: {}, // copy button label while it confirms, by target id
 };
+
+// Re-renders the app; set by initWallpaper().
+let rerender = () => {};
 
 function pref(name, fallback) {
   try {
@@ -86,90 +90,62 @@ function outputFor(res) {
 
 // --- Controls -----------------------------------------------------------------
 
-function renderResolutionSelect() {
-  const sel = $("res-select");
-  const screenRes = screenResolution();
-  const opts = [
-    { value: "screen", text: `This screen · ${screenRes.w}×${screenRes.h}${screenRes.assumed ? " (assumed 1080p)" : ""}` },
-    ...PRESETS.map((p) => ({ value: `${p.w}x${p.h}`, text: `${p.w}×${p.h}${p.label ? ` · ${p.label}` : ""}` })),
-    { value: "custom", text: "Custom…" },
-  ];
-  sel.replaceChildren(
-    ...opts.map((o) => {
-      const el = document.createElement("option");
-      el.value = o.value;
-      el.textContent = o.text;
-      return el;
-    })
-  );
-  sel.value = state.resKey;
-  const custom = state.resKey === "custom";
-  $("res-custom").hidden = !custom;
-  $("res-w").value = String(state.custom.w);
-  $("res-h").value = String(state.custom.h);
-}
-
-function renderBackendSelect() {
-  const sel = $("backend-select");
-  sel.replaceChildren(
-    ...BACKENDS.map((b) => {
-      const opt = document.createElement("option");
-      opt.value = b.id;
-      const why = backendIncompatibility(b.id, state.env);
-      opt.textContent = why ? `${b.label} — ${why}` : b.label;
-      return opt;
-    })
-  );
-  sel.value = state.backend;
-}
-
-function renderEnvSelect() {
-  const sel = $("env-select");
-  sel.replaceChildren(
-    ...ENVIRONMENTS.map((e) => {
-      const opt = document.createElement("option");
-      opt.value = e.id;
-      opt.textContent = e.label;
-      return opt;
-    })
-  );
-  sel.value = state.env;
-  $("config-label").title = `Autostart / config snippet for ${envById(state.env).label}`;
-}
-
-function updateColorControl() {
-  const b = backendById(state.backend);
-  const fixed = b.color === "black";
-  $("color-control").classList.toggle("disabled", fixed);
-  $("color-control").title = colorHint(state.backend);
-  $("color-picker").disabled = fixed;
-  $("color-hex").disabled = fixed;
-}
-
 function setBackend(id) {
   state.backend = backendById(id).id;
   setPref("backend", state.backend);
   if (!modeSupported(state.backend, state.mode)) state.mode = "fill";
-  renderBackendSelect();
-  updateColorControl();
-  renderModeCards();
-  refresh();
+  rerender();
 }
 
 function setEnv(id) {
   state.env = envById(id).id;
   setPref("env", state.env);
-  renderEnvSelect();
-  renderBackendSelect();
-  refresh();
+  rerender();
 }
 
 function setColor(raw) {
   state.color = normalizeHexColor(raw);
   setPref("color", state.color);
-  $("color-picker").value = state.color;
-  $("color-hex").value = state.color;
-  refresh();
+  rerender();
+}
+
+function setResolution(key) {
+  state.resKey = key;
+  setPref("res", key);
+  rerender();
+}
+
+function setCustomResolution(e) {
+  const box = e.currentTarget.parentNode;
+  const clamp = (v, fallback) => Math.max(64, Math.min(16384, Math.round(Number(v) || fallback)));
+  const [wEl, hEl] = box.querySelectorAll("input");
+  state.custom = { w: clamp(wEl.value, 1920), h: clamp(hEl.value, 1080) };
+  setPref("custom", `${state.custom.w}x${state.custom.h}`);
+  rerender();
+}
+
+async function copyFrom(targetId) {
+  const el = document.getElementById(targetId);
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(el.textContent || "");
+    ok = true;
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    try {
+      ok = document.execCommand("copy");
+    } catch {}
+  }
+  state.copied = { ...state.copied, [targetId]: ok ? "Copied" : "Selected" };
+  rerender();
+  setTimeout(() => {
+    state.copied = { ...state.copied, [targetId]: "" };
+    rerender();
+  }, 1200);
 }
 
 // --- Modes ----------------------------------------------------------------------
@@ -192,46 +168,10 @@ function fitFrame(frame, canvas, maxW, maxH, bw, bh) {
   canvas.height = Math.max(1, Math.round(h * dpr));
 }
 
-function renderModeCards() {
-  const container = $("modes-grid");
-  if (container.children.length === 0) {
-    for (const m of MODES) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "mode-card";
-      btn.dataset.mode = m.id;
-      const frame = document.createElement("div");
-      frame.className = "mode-frame";
-      frame.appendChild(document.createElement("canvas"));
-      const name = document.createElement("div");
-      name.className = "mode-name";
-      name.textContent = m.label;
-      const desc = document.createElement("div");
-      desc.className = "mode-desc";
-      btn.append(frame, name, desc);
-      btn.addEventListener("click", () => selectMode(m.id));
-      container.appendChild(btn);
-    }
-  }
-  const b = backendById(state.backend);
-  for (const card of container.querySelectorAll(".mode-card")) {
-    const m = MODES.find((x) => x.id === card.dataset.mode);
-    const option = b.modes[m.id];
-    card.disabled = !option;
-    card.classList.toggle("unsupported", !option);
-    card.querySelector(".mode-desc").textContent = option ? option : `not in ${b.label}`;
-    card.title = option ? `${m.label}: ${m.desc} — ${b.label} ${option}` : `${b.label} has no ${m.label.toLowerCase()} mode`;
-    card.classList.toggle("active", m.id === state.mode);
-  }
-  const modeInfo = MODES.find((m) => m.id === state.mode) || MODES[0];
-  $("hero-mode-label").textContent = `${modeInfo.label} (${modeInfo.desc})`;
-}
-
 function selectMode(id) {
   if (!modeSupported(state.backend, id)) return;
   state.mode = id;
-  renderModeCards();
-  refresh();
+  rerender();
 }
 
 // --- Drawing --------------------------------------------------------------------
@@ -240,10 +180,10 @@ function screenFor(out) {
   return screenBounds(null, out);
 }
 
-function drawHero(out) {
-  const frame = $("hero-frame");
-  const canvas = $("hero-canvas");
-  const stage = $("wp-stage");
+function drawHero(root, out) {
+  const frame = root.querySelector("#hero-frame");
+  const canvas = root.querySelector("#hero-canvas");
+  const stage = root.querySelector("#wp-stage");
   const maxW = Math.max(240, Math.min(stage.clientWidth - 40, 820));
   const maxH = Math.max(150, Math.min(window.innerHeight * 0.4, 420));
   fitFrame(frame, canvas, maxW, maxH, out.bufferWidth, out.bufferHeight);
@@ -251,8 +191,8 @@ function drawHero(out) {
   renderOps(canvas, state.bitmap, pl, out.bufferWidth, out.bufferHeight);
 }
 
-function drawModeCards(out) {
-  for (const card of $("modes-grid").querySelectorAll(".mode-card")) {
+function drawModeCards(root, out) {
+  for (const card of root.querySelectorAll(".mode-card")) {
     const frame = card.querySelector(".mode-frame");
     const canvas = card.querySelector("canvas");
     fitFrame(frame, canvas, Math.max(80, card.clientWidth - 16), 90, out.bufferWidth, out.bufferHeight);
@@ -265,88 +205,166 @@ function fmtDims(w, h) {
   return w > 0 && h > 0 ? `${w}×${h}` : "—";
 }
 
-function renderMeta(out) {
-  const item = state.item;
-  const metaBar = $("meta-bar");
-  const warnBar = $("warnings-bar");
-  metaBar.replaceChildren();
-  warnBar.replaceChildren();
-  const pill = (text) => {
-    const s = document.createElement("span");
-    s.className = "meta-pill";
-    s.textContent = text;
-    metaBar.appendChild(s);
-  };
-  const banner = (text, danger = false) => {
-    const b = document.createElement("div");
-    b.className = danger ? "banner banner-danger" : "banner";
-    b.textContent = text;
-    warnBar.appendChild(b);
-  };
-
-  pill(`Image ${fmtDims(state.imageW, state.imageH)}`);
-  if (item.format) pill(item.format.toUpperCase());
-  if (item.size > 0) pill(formatBytes(item.size));
-  pill(`Output ${out.bufferWidth}×${out.bufferHeight}`);
-
+function warnings(out) {
+  if (!state.item) return [];
   if (state.loadError) {
-    banner(`The browser cannot decode this image (${state.loadError}), so no preview is shown.`, true);
-    return;
+    return [{ danger: true, text: `The browser cannot decode this image (${state.loadError}), so no preview is shown.` }];
   }
-  if (state.mode !== "solid_color" && state.imageW > 0) {
-    const bw = out.bufferWidth;
-    const bh = out.bufferHeight;
-    if (state.mode === "fill" || state.mode === "stretch" || state.mode === "fit") {
-      const upX = bw / state.imageW;
-      const upY = bh / state.imageH;
-      const maxUp = state.mode === "fit" ? Math.min(upX, upY) : Math.max(upX, upY);
-      if (maxUp >= 1.35) {
-        banner(`Image (${state.imageW}×${state.imageH}) is smaller than the output (${bw}×${bh}), ~${maxUp.toFixed(1)}× upscale may look blurry in ${state.mode} mode.`);
-      }
-    } else if (state.mode === "center" && (state.imageW > bw || state.imageH > bh)) {
-      banner("Center: the image is larger than the output and will be cropped equally on each edge.");
+  const { mode, imageW, imageH } = state;
+  const bw = out.bufferWidth;
+  const bh = out.bufferHeight;
+  if (mode === "solid_color" || !(imageW > 0)) return [];
+  if (mode === "fill" || mode === "stretch" || mode === "fit") {
+    const upX = bw / imageW;
+    const upY = bh / imageH;
+    const maxUp = mode === "fit" ? Math.min(upX, upY) : Math.max(upX, upY);
+    if (maxUp >= 1.35) {
+      return [{ text: `Image (${imageW}×${imageH}) is smaller than the output (${bw}×${bh}), ~${maxUp.toFixed(1)}× upscale may look blurry in ${mode} mode.` }];
     }
+  } else if (mode === "center" && (imageW > bw || imageH > bh)) {
+    return [{ text: "Center: the image is larger than the output and will be cropped equally on each edge." }];
   }
+  return [];
 }
 
-function renderCommands() {
+/** The command, autostart snippet and notes for the current image. */
+function commands() {
   const item = state.item;
+  if (!item) return { shell: "", config: "", note: "", extra: [] };
   const b = backendById(state.backend);
   const opts = { outputName: null, imagePath: item.path, mode: state.mode, color: state.color };
-  $("cmd-shell").textContent = formatCommand(state.backend, opts);
   const snip = formatSnippet(state.env, state.backend, opts);
-  $("cmd-config").textContent = snip.text;
-
-  const pathNote = isHomePath(item.path)
-    ? `Assumed path: ${item.path}. Images from a folder or opened by hand are assumed to live in ~/Pictures, so copy the file there or edit the path.`
-    : `Image path: ${item.path} (from the command line).`;
-  // applyNote is trusted, static HTML; everything derived from the user's
-  // file names goes in as text.
-  const note = $("cmd-note");
-  note.innerHTML = applyNote(state.backend, state.mode);
-  const extra = [pathNote];
+  const extra = [
+    isHomePath(item.path)
+      ? `Assumed path: ${item.path}. Images from a folder or opened by hand are assumed to live in ~/Pictures, so copy the file there or edit the path.`
+      : `Image path: ${item.path} (from the command line).`,
+  ];
   const why = backendIncompatibility(state.backend, state.env);
   if (why) extra.push(`${b.label}: ${why}.`);
   if (!b.perOutput) extra.push(`${b.label} sets every monitor; the commands here omit the output name.`);
   if (snip.note) extra.push(snip.note.trim());
-  for (const t of extra) {
-    const span = document.createElement("span");
-    span.className = "cmd-note-extra";
-    span.textContent = " " + t;
-    note.appendChild(span);
-  }
+  // applyNote is trusted, static HTML; everything derived from the user's file names is text.
+  return { shell: formatCommand(state.backend, opts), config: snip.text, note: applyNote(state.backend, state.mode), extra };
 }
 
-/** Redraws everything for the current image; cheap enough to call on any change. */
-function refresh() {
-  if (!state.item) return;
+// --- Component ------------------------------------------------------------------
+
+function CopyButton({ id, target }) {
+  const label = state.copied[target];
+  return html`<${Button} id=${id} class=${label ? "btn-copy copied" : "btn-copy"} onClick=${() => copyFrom(target)}>${label || "Copy"}<//>`;
+}
+
+export function WallpaperView({ active, onBack }) {
+  const root = useRef(null);
   const out = outputFor(currentResolution());
-  renderCommands();
-  renderMeta(out);
-  drawHero(out);
-  drawModeCards(out);
-  $("hero-output-label").textContent = `${out.bufferWidth}×${out.bufferHeight} output`;
-  $("wp-title").textContent = state.item.name;
+  const b = backendById(state.backend);
+  const modeInfo = MODES.find((m) => m.id === state.mode) || MODES[0];
+  const screenRes = screenResolution();
+  const cmd = commands();
+  const item = state.item;
+  const pills = item
+    ? [
+        `Image ${fmtDims(state.imageW, state.imageH)}`,
+        item.format && item.format.toUpperCase(),
+        item.size > 0 && formatBytes(item.size),
+        `Output ${out.bufferWidth}×${out.bufferHeight}`,
+      ].filter(Boolean)
+    : [];
+
+  // Canvases are drawn after every render, once the view has its size.
+  useLayoutEffect(() => {
+    if (!active || !state.item) return;
+    drawHero(root.current, out);
+    drawModeCards(root.current, out);
+  });
+
+  return html`<main id="view-wallpaper" class="view" hidden=${!active} ref=${root}>
+    <div class="viewer-bar">
+      <${Button} id="btn-wp-back" variant="ghost" title="Back to the image (Esc)" onClick=${onBack}>← Image<//>
+      <span id="wp-title" class="wp-title">${item?.name}</span>
+    </div>
+    <div id="wp-stage" class="wp-stage">
+      <div class="hero-frame-wrap">
+        <div id="hero-frame" class="monitor-frame"><canvas id="hero-canvas"></canvas></div>
+        <div class="hero-caption">
+          <span id="hero-mode-label">${`${modeInfo.label} (${modeInfo.desc})`}</span>
+          <span id="hero-output-label" class="muted">${`${out.bufferWidth}×${out.bufferHeight} output`}</span>
+        </div>
+      </div>
+      <div id="meta-bar" class="meta-bar">${pills.map((text) => html`<span class="meta-pill">${text}</span>`)}</div>
+      <div id="warnings-bar" class="warnings-bar">
+        ${warnings(out).map((w) => html`<div class=${w.danger ? "banner banner-danger" : "banner"}>${w.text}</div>`)}
+      </div>
+    </div>
+
+    <section class="modes-strip" aria-label="Wallpaper modes">
+      <div id="modes-grid" class="modes-grid">
+        ${MODES.map((m) => {
+          const option = b.modes[m.id];
+          return html`<button key=${m.id} type="button" data-mode=${m.id} disabled=${!option}
+            class=${`mode-card${option ? "" : " unsupported"}${m.id === state.mode ? " active" : ""}`}
+            title=${option ? `${m.label}: ${m.desc} — ${b.label} ${option}` : `${b.label} has no ${m.label.toLowerCase()} mode`}
+            onClick=${() => selectMode(m.id)}>
+            <div class="mode-frame"><canvas></canvas></div>
+            <div class="mode-name">${m.label}</div>
+            <div class="mode-desc">${option || `not in ${b.label}`}</div>
+          </button>`;
+        })}
+      </div>
+    </section>
+
+    <section class="controls" aria-label="Output and setter">
+      <label class="field" title="Output size the layouts are drawn for (device pixels)">
+        <span>Resolution</span>
+        <select id="res-select" aria-label="Resolution" value=${state.resKey} onChange=${(e) => setResolution(e.target.value)}>
+          <option value="screen">${`This screen · ${screenRes.w}×${screenRes.h}${screenRes.assumed ? " (assumed 1080p)" : ""}`}</option>
+          ${PRESETS.map((p) => html`<option value=${`${p.w}x${p.h}`}>${`${p.w}×${p.h}${p.label ? ` · ${p.label}` : ""}`}</option>`)}
+          <option value="custom">Custom…</option>
+        </select>
+      </label>
+      <div id="res-custom" class="custom-res" hidden=${state.resKey !== "custom"}>
+        <input id="res-w" type="number" min="64" max="16384" aria-label="Width" value=${state.custom.w} onChange=${setCustomResolution} />
+        <span>×</span>
+        <input id="res-h" type="number" min="64" max="16384" aria-label="Height" value=${state.custom.h} onChange=${setCustomResolution} />
+      </div>
+      <label class="field" title="Wallpaper setter (installed ones are never run)">
+        <span>Setter</span>
+        <select id="backend-select" aria-label="Wallpaper setter" value=${state.backend} onChange=${(e) => setBackend(e.target.value)}>
+          ${BACKENDS.map((x) => {
+            const why = backendIncompatibility(x.id, state.env);
+            return html`<option value=${x.id}>${why ? `${x.label} — ${why}` : x.label}</option>`;
+          })}
+        </select>
+      </label>
+      <label id="color-control" class=${`color-control field${b.color === "black" ? " disabled" : ""}`} title=${colorHint(state.backend)}>
+        <span>Colour</span>
+        <span class="color-inputs">
+          <input id="color-picker" type="color" aria-label="Background color" disabled=${b.color === "black"} value=${state.color} onInput=${(e) => setColor(e.target.value)} />
+          <input id="color-hex" type="text" maxlength="7" spellcheck=${false} aria-label="Background hex color" disabled=${b.color === "black"} value=${state.color} onChange=${(e) => setColor(e.target.value)} />
+        </span>
+      </label>
+    </section>
+
+    <section class="command-panel">
+      <div class="cmd-row">
+        <span class="cmd-label">Command</span>
+        <code id="cmd-shell" class="cmd-code" tabindex="0">${cmd.shell}</code>
+        <${CopyButton} id="copy-shell" target="cmd-shell" />
+      </div>
+      <div class="cmd-row">
+        <span id="config-label" class="cmd-label" title=${`Autostart / config snippet for ${envById(state.env).label}`}>Autostart</span>
+        <select id="env-select" class="cmd-select" aria-label="Autostart / config environment" title="Where the snippet goes" value=${state.env} onChange=${(e) => setEnv(e.target.value)}>
+          ${ENVIRONMENTS.map((e) => html`<option value=${e.id}>${e.label}</option>`)}
+        </select>
+        <code id="cmd-config" class="cmd-code" tabindex="0">${cmd.config}</code>
+        <${CopyButton} id="copy-config" target="cmd-config" />
+      </div>
+      <p id="cmd-note" class="cmd-note">
+        <span dangerouslySetInnerHTML=${{ __html: cmd.note }}></span>
+        ${cmd.extra.map((text) => html`<span class="cmd-note-extra">${` ${text}`}</span>`)}
+      </p>
+    </section>
+  </main>`;
 }
 
 /** Shows the wallpaper panel for `item`, decoding it once. */
@@ -358,8 +376,7 @@ export async function openWallpaper(item) {
   state.bitmap = null;
   state.imageW = item.dims?.width || 0;
   state.imageH = item.dims?.height || 0;
-  renderModeCards();
-  refresh();
+  rerender();
   try {
     const file = await item.getFile();
     const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -374,7 +391,7 @@ export async function openWallpaper(item) {
     if (seq !== state.seq) return;
     state.loadError = err ? String(err.message || err) : "unknown error";
   }
-  refresh();
+  rerender();
 }
 
 export function closeWallpaper() {
@@ -385,54 +402,21 @@ export function closeWallpaper() {
 
 // --- Setup ----------------------------------------------------------------------
 
-/** Restores remembered choices and wires the controls. Call once. */
-export function initWallpaper({ copyFrom }) {
+/** Restores remembered choices. Call once, with the app's render function. */
+export function initWallpaper(render) {
+  rerender = render;
   state.backend = backendById(pref("backend", "swaybg")).id;
   state.env = envById(pref("env", "niri")).id;
   state.color = normalizeHexColor(pref("color", "#1e1e2e"));
-  const savedRes = pref("res", "screen");
-  state.resKey = savedRes;
+  state.resKey = pref("res", "screen");
   const [cw, ch] = pref("custom", "1920x1080").split("x").map(Number);
   state.custom = { w: cw || 1920, h: ch || 1080 };
-
-  renderResolutionSelect();
-  renderBackendSelect();
-  renderEnvSelect();
-  updateColorControl();
-  $("color-picker").value = state.color;
-  $("color-hex").value = state.color;
-
-  $("res-select").addEventListener("change", (e) => {
-    state.resKey = e.target.value;
-    setPref("res", state.resKey);
-    renderResolutionSelect();
-    refresh();
-  });
-  for (const id of ["res-w", "res-h"]) {
-    $(id).addEventListener("change", () => {
-      const w = Math.max(64, Math.min(16384, Math.round(Number($("res-w").value) || 1920)));
-      const h = Math.max(64, Math.min(16384, Math.round(Number($("res-h").value) || 1080)));
-      state.custom = { w, h };
-      setPref("custom", `${w}x${h}`);
-      refresh();
-    });
-  }
-  $("backend-select").addEventListener("change", (e) => setBackend(e.target.value));
-  $("env-select").addEventListener("change", (e) => setEnv(e.target.value));
-  $("color-picker").addEventListener("input", (e) => setColor(e.target.value));
-  $("color-hex").addEventListener("change", (e) => setColor(e.target.value));
-  $("copy-shell").addEventListener("click", (e) => copyFrom("cmd-shell", e.currentTarget));
-  $("copy-config").addEventListener("click", (e) => copyFrom("cmd-config", e.currentTarget));
-  window.addEventListener("resize", () => {
-    if (state.item && !$("view-wallpaper").hidden) refresh();
-  });
-  renderModeCards();
 }
 
 /** Keyboard shortcuts active while the panel is visible. Returns true if handled. */
 export function wallpaperKey(key) {
   if (key === "c") {
-    $("copy-shell").click();
+    document.getElementById("copy-shell").click();
     return true;
   }
   const n = Number(key);
