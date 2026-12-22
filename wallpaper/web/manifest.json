@@ -1,0 +1,16 @@
+{
+  "name": "md-wallpaper",
+  "short_name": "Wallpaper",
+  "description": "Preview swaybg wallpaper modes and copy the swaybg / niri command",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#14151c",
+  "theme_color": "#1e1f2a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

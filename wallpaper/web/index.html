@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>md-wallpaper</title>
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/md-wallpaper.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btn-back" class="btn btn-ghost hidden" type="button" title="Back to grid (Esc)">
+          ← Grid
+        </button>
+        <div class="title-block">
+          <span id="header-title" class="header-title">md-wallpaper</span>
+          <span id="header-sub" class="header-sub"></span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <label id="recursive-wrap" class="toggle-chip" title="Scan subfolders recursively">
+          <input id="chk-recursive" type="checkbox" />
+          <span>Subfolders</span>
+        </label>
+
+        <div class="control-group" title="Target output">
+          <select id="output-select" aria-label="Output"></select>
+          <button id="btn-refresh-outputs" class="btn btn-icon" type="button" title="Re-detect outputs">↻</button>
+        </div>
+
+        <label id="apply-all-wrap" class="toggle-chip hidden" title="Apply command to all outputs (omit -o)">
+          <input id="chk-apply-all" type="checkbox" />
+          <span>All outputs</span>
+        </label>
+
+        <div id="manual-res" class="manual-res hidden">
+          <input id="manual-w" type="number" min="64" max="16384" value="1920" aria-label="Width" title="Output width (px)" />
+          <span>×</span>
+          <input id="manual-h" type="number" min="64" max="16384" value="1080" aria-label="Height" title="Output height (px)" />
+          <span class="manual-sep">@</span>
+          <input id="manual-scale" type="number" min="0.5" max="4" step="0.05" value="1" aria-label="Scale" title="Output scale" />
+        </div>
+
+        <label class="color-control" title="Background color (swaybg -c)">
+          <input id="color-picker" type="color" value="#1e1e2e" aria-label="Background color" />
+          <input id="color-hex" type="text" value="#1e1e2e" maxlength="7" spellcheck="false" aria-label="Background hex color" />
+        </label>
+      </div>
+    </header>
+
+    <main id="view-grid" class="view-grid">
+      <div id="grid-status" class="status-msg hidden"></div>
+      <div id="thumb-grid" class="thumb-grid"></div>
+    </main>
+
+    <main id="view-preview" class="view-preview hidden">
+      <div class="preview-top">
+        <div class="hero-stage">
+          <div class="hero-nav">
+            <button id="btn-prev" class="btn btn-nav" type="button" title="Previous image (←)">‹</button>
+          </div>
+          <div class="hero-frame-wrap">
+            <div id="hero-frame" class="monitor-frame">
+              <canvas id="hero-canvas"></canvas>
+            </div>
+            <div class="hero-caption">
+              <span id="hero-mode-label">Fill (crop to cover)</span>
+              <span id="hero-output-label" class="muted"></span>
+            </div>
+          </div>
+          <div class="hero-nav">
+            <button id="btn-next" class="btn btn-nav" type="button" title="Next image (→)">›</button>
+          </div>
+        </div>
+
+        <div id="meta-bar" class="meta-bar"></div>
+        <div id="warnings-bar" class="warnings-bar"></div>
+      </div>
+
+      <section class="modes-strip" aria-label="Wallpaper modes">
+        <div id="modes-grid" class="modes-grid"></div>
+      </section>
+
+      <section class="command-panel">
+        <div class="cmd-row">
+          <span class="cmd-label">Command</span>
+          <code id="cmd-shell" class="cmd-code" tabindex="0"></code>
+          <button id="copy-shell" class="btn btn-copy" type="button" data-target="cmd-shell">Copy</button>
+        </div>
+        <div class="cmd-row">
+          <span class="cmd-label">niri config</span>
+          <code id="cmd-niri" class="cmd-code" tabindex="0"></code>
+          <button id="copy-niri" class="btn btn-copy" type="button" data-target="cmd-niri">Copy</button>
+        </div>
+        <p class="cmd-note">
+          To apply now, restart swaybg: run <code>pkill swaybg</code>, then run the command above.
+          No wallpaper or config files are modified by this tool.
+        </p>
+      </section>
+    </main>
+
+    <script type="module" src="/md-wallpaper.js"></script>
+  </body>
+</html>

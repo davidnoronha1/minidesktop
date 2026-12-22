@@ -1,0 +1,12 @@
+.{
+    .name = .md_wallpaper,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.0-dev.1893+78e3b1c73",
+    .dependencies = .{
+        .aerogel = .{
+            .path = "../aerogel",
+        },
+    },
+    .paths = .{""},
+    .fingerprint = 0x56a1e374860fbd08,
+}

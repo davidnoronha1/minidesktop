@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=md-wallpaper
+GenericName=Wallpaper Previewer
+Comment=Preview swaybg wallpaper modes and copy swaybg / niri commands
+Exec=md-wallpaper %F
+Icon=md-wallpaper
+Terminal=false
+MimeType=image/png;image/jpeg;image/gif;image/bmp;image/svg+xml;image/tiff;inode/directory;
+Categories=Settings;DesktopSettings;Graphics;
+StartupNotify=true
+StartupWMClass=md-wallpaper
