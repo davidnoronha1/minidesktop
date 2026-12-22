@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Archive Mount (md-archive)
+Comment=Browse archives read-only in Thunar via FUSE
+Exec=md-archive open %F
+Icon=package-x-generic
+Terminal=false
+Categories=System;Utility;Archiving;FileManager;
+MimeType=application/zip;application/x-zip-compressed;application/x-7z-compressed;application/x-rar;application/vnd.rar;application/x-rar-compressed;application/x-tar;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-bzip-compressed-tar;application/x-zstd-compressed-tar;application/x-gtar;application/gzip;application/x-gzip;application/x-bzip2;application/x-xz;application/zstd;application/x-zstd;
+StartupNotify=false

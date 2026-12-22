@@ -1,0 +1,87 @@
+#!/bin/sh
+#
+# md-archive.tap - Wrapper script to create and extract archive files
+#                  in Thunar, via the thunar-archive-plugin, using md-archive.
+#
+# Interface matches /usr/libexec/thunar-archive-plugin/xarchiver.tap:
+#   $1 = action (create | extract-here | extract-to)
+#   $2 = folder
+#   $@ = files/archives
+#
+# Must be named md-archive.tap to match md-archive.desktop.
+
+set -eu
+
+if [ $# -lt 2 ]; then
+	echo "Usage: $0 <create|extract-here|extract-to> <folder> <files...>" >&2
+	exit 1
+fi
+
+action=$1; shift
+folder=$1; shift
+
+if [ $# -lt 1 ]; then
+	echo "md-archive.tap: no files specified" >&2
+	exit 1
+fi
+
+# Find md-archive binary
+MD_ARCHIVE=""
+if command -v md-archive >/dev/null 2>&1; then
+	MD_ARCHIVE="md-archive"
+elif [ -x "$HOME/.local/bin/md-archive" ]; then
+	MD_ARCHIVE="$HOME/.local/bin/md-archive"
+else
+	echo "md-archive.tap: md-archive not found on PATH" >&2
+	exit 1
+fi
+
+# Find dialog helper (md-dialog preferred, then zenity, else stderr fallback)
+DIALOG=""
+if command -v md-dialog >/dev/null 2>&1; then
+	DIALOG="md-dialog"
+elif command -v zenity >/dev/null 2>&1; then
+	DIALOG="zenity"
+fi
+
+show_error() {
+	if [ -n "$DIALOG" ]; then
+		"$DIALOG" --error --title "md-archive" --text "$1" >/dev/null 2>&1 || true
+	else
+		echo "md-archive error: $1" >&2
+	fi
+}
+
+case "$action" in
+create)
+	# Ask archive name and format via --forms (zip default), optional password for zip/7z.
+	if [ -n "$DIALOG" ]; then
+		exec "$MD_ARCHIVE" create --dialog --folder "$folder" -- "$@"
+	else
+		show_error "No dialog tool found (install md-dialog or zenity)."
+		exit 1
+	fi
+	;;
+
+extract-here)
+	exec "$MD_ARCHIVE" extract --here --folder "$folder" -- "$@"
+	;;
+
+extract-to)
+	if [ -n "$DIALOG" ]; then
+		dest=$("$DIALOG" --file-selection --directory --title "Extract to folder" 2>/dev/null) || exit 0
+		if [ -z "$dest" ]; then
+			exit 0
+		fi
+		exec "$MD_ARCHIVE" extract --to "$dest" -- "$@"
+	else
+		show_error "No dialog tool found (install md-dialog or zenity)."
+		exit 1
+	fi
+	;;
+
+*)
+	show_error "Unsupported action '$action'"
+	exit 1
+	;;
+esac
