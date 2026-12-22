@@ -71,5 +71,5 @@ The opencode sessions above are still there as a fallback.
   platform layer, non-blocking sliced transfers, one save worker on demand, and
   fixing the older macOS/Windows build errors).
 - md-wallpaper portable: opencode, log logs/wallpaper-portable-oc.log.
-- User rule: aerogel (and the daemon) must be easy to port: OS calls only behind
-  src-zig/daemon/platform/. minidesktop itself may stay Linux-only.
+- User rule: ALL of aerogel (not just the daemon) must be easy to port: OS calls only in
+  src-zig/platform/ (aerogel-wide, grown from util/platform.zig). minidesktop may stay Linux-only.

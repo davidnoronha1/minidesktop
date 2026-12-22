@@ -2,16 +2,25 @@ Task 1 (file grants in daemon mode) is done or being checked by the lead. Don't 
 
 The user has approved the design below. Implement it as specified, and if something in it turns out to be wrong, explain why rather than quietly diverging.
 
-## Overriding constraint: portability
-aerogel is platform independent. The daemon's architecture must not depend on Linux, and porting it to macOS, BSD or Windows must be EASY.
-- Core daemon code (loop, connections, HTTP, transfers, grants, CDP, protocol) must never make an OS-specific call directly.
-- All OS-specific code lives behind a small interface in `src-zig/daemon/platform/`: a `platform.zig` that picks the backend at comptime, plus `linux.zig`, `posix.zig` (generic fallback, used for macOS/BSD for now), and `windows.zig`.
-- Every interface function has a generic fallback, so a new platform works on fallbacks first and only gets faster with specific code.
-- Move the existing Linux-specific code into the interface. It lives in socket_util.zig (AF_UNIX under XDG_RUNTIME_DIR, SO_PEERCRED, statx, flock, getrandom, symlink checks), daemon.zig (eventfd) and client.zig (setsid, flock autostart).
+## Overriding constraint: portability, for ALL of aerogel
+aerogel as a whole (standalone mode, bridge, files, sandbox, packaging, the daemon) is platform independent and must be EASY to port to macOS, BSD and Windows. This is not just about the daemon.
+- Outside the platform layer, aerogel code must never make an OS-specific call directly: no `std.os.linux`, no `std.os.windows`, no raw `posix.*` syscalls, no `/proc`, no `builtin.os.tag` switches for behavior.
+- Create ONE platform layer for all of aerogel at `src-zig/platform/`, grown out of the existing `src-zig/util/platform.zig`, which moves in. `src-zig/platform/platform.zig` re-exports the modules and picks backends at comptime. Split it by area, each area a module with `linux`, `posix` (generic fallback; macOS/BSD use it for now) and `windows` backends where they differ:
+  - `event`: poll many fds/sockets, plus the loop wake signal
+  - `fs`: open without following symlinks, file identity, pread, send-file slice, atomic replace + durable sync, copy range, private dirs
+  - `ipc`: local control socket, peer-is-same-user check, single-instance lock
+  - `process`: detached spawn, browser spawn with CDP pipes (existing code), environment and runtime/cache/temp dirs
+  - `dynlib`: loading native modules (std.DynLib where it works; a small LoadLibraryW/GetProcAddress/FreeLibrary shim on Windows)
+  - `sandbox`: Landlock on Linux (move security/sandbox.zig's syscalls here); elsewhere an explicit "not sandboxed" backend that reports so and never pretends
+  - `shortcuts`: the existing desktop-shortcut code
+  - `random`: getrandom or the OS equivalent
+- Every function has a generic fallback where one is possible, so a new OS works on fallbacks first.
+- Migrate EVERY current OS-specific call site into the layer. They are in: files/grants.zig (about 46 uses, including your Task 1 changes), security/sandbox.zig (about 30), package.zig, tool.zig, packager.zig, bridge/http_mount.zig, config.zig, util/platform.zig, and daemon/ (socket_util.zig: AF_UNIX under XDG_RUNTIME_DIR, SO_PEERCRED, statx, flock, getrandom, symlink checks; daemon.zig: eventfd; client.zig: setsid and flock autostart). Run `git grep -n -E 'std\.os\.linux|linux\.|std\.os\.windows|posix\.[a-z]+\(|/proc/|builtin\.os\.tag' src-zig` at the end and report what's left outside src-zig/platform/. Anything left must be justified, such as purely informational logging.
+- Behavior in standalone mode must not change. Existing tests must keep passing.
 
-Interface pieces, with the backend to use for each:
+Backends to use for each piece:
 
-| Piece | Linux | macOS / BSD (posix.zig) | Windows | Generic fallback |
+| Piece | Linux | macOS / BSD (posix) | Windows | Generic fallback |
 |---|---|---|---|---|
 | Wait for many fds/sockets | poll | poll | WSAPoll | poll |
 | Wake the loop from a worker | eventfd | pipe | loopback socket pair | pipe |
@@ -21,9 +30,13 @@ Interface pieces, with the backend to use for each:
 | One daemon only + detached start | flock + setsid | same | named mutex + DETACHED_PROCESS | flock + setsid |
 | Atomic save | rename + fsync | rename + F_FULLFSYNC on macOS | ReplaceFileW / MoveFileExW(REPLACE_EXISTING) | rename + fsync |
 | File identity (grants) | dev + inode | dev + inode | volume serial + file index | dev + inode |
-| Sandbox | Landlock (existing) | none (documented) | none (documented) | none |
+| Sandbox | Landlock (existing) | none (reported) | none (reported) | none |
 
 For Windows, implement what's straightforward. Any part you can't verify here should still compile, be clearly marked, and return error.Unsupported rather than silently doing something unsafe.
+
+## Order of work
+A. The platform layer, the migration of all of aerogel onto it, and the cross-platform build fixes below. Keep this a separate, self-contained set of changes (no behavior change), so it can be committed on its own before B.
+B. Task 2 below, built only on the platform layer.
 
 ## Task 2: no transfer can block the loop
 Today `acceptHttpConnections` calls `handleConnection` synchronously on the loop thread, so a slow client or a big file freezes every window. Required design:
@@ -34,8 +47,8 @@ Today `acceptHttpConnections` calls `handleConnection` synchronously on the loop
 5. **Deadlines**: every connection has a no-progress deadline (e.g. 30 s for headers, 60 s with no bytes moved mid-transfer), checked by the loop's existing timer sweep. A stalled reader or writer is closed and never stalls other connections.
 6. Thread budget: 1 loop thread + per-app native workers (unchanged) + at most 1 save worker while saving. Report RSS idle, with 1 app, and during a large transfer.
 
-## Also: fix the existing cross-platform build errors
-These predate the daemon. In a separate set of changes, kept distinct from Task 2 so they can be committed separately, fix:
+## Cross-platform build errors (part of step A)
+These predate the daemon. Fix:
 - `zig build -Dtarget=x86_64-macos` and `aarch64-macos`: src-zig/util/platform.zig:438 (`[*]u8` vs `[*:0]const u8`), and src-zig/native.zig:143 (`@ptrCast increases pointer alignment`).
 - `zig build -Dtarget=x86_64-windows`: src-zig/app.zig:65 (`expected *anyopaque, found comptime_int`); and std.DynLib being unsupported on Windows. Add a tiny aerogel shim over LoadLibraryW/GetProcAddress/FreeLibrary for native modules on Windows, keeping std.DynLib elsewhere.
 - Then fix whatever else these targets surface, until `zig build -Dtarget=x86_64-macos`, `aarch64-macos`, `x86_64-windows` and `x86_64-freebsd` all compile. Landlock and other Linux-only features must be comptime-gated, not stubbed in a way that pretends to sandbox.
@@ -59,8 +72,9 @@ These predate the daemon. In a separate set of changes, kept distinct from Task 
 
 ## Report back
 Concise:
-- the platform interface, listing its functions and which backends implement each
-- what changed and why, files changed, and which changes belong to the cross-platform build fix as opposed to Task 2
+- the platform layer: modules, functions, and which backends implement each
+- the final git grep result for OS-specific calls outside src-zig/platform/
+- what changed and why, and the files changed in step A and in step B, listed separately
 - test output, cross-compile results, live numbers
 - anything left undone or unverifiable on Linux (especially Windows)
-Update docs/daemon.md (architecture, platform layer, Known Limitations).
+Update docs/daemon.md (architecture, Known Limitations), and add docs/platform.md (the layer, its backends, and how to port aerogel to a new OS). Point CLAUDE.md at the rule: OS-specific code only in src-zig/platform/.
