@@ -1,0 +1,19 @@
+# Vendored 7-Zip Source
+
+- **Version:** 26.06
+- **Tarball:** `7z2606-src.tar.xz`
+- **Source URL:** `https://github.com/ip7z/7zip/releases/download/26.06/7z2606-src.tar.xz`
+- **SHA-256:** `a4e374c8f864f51df48c2cfd0e1413ec3b2ea030deae852d6a655402ebb61ac4`
+- **Directory:** `7zip-26.06/` (extracted safely into an empty directory; verified no absolute paths, `..`, symlinks, hardlinks, or device nodes)
+
+## License Summary
+
+See `7zip-26.06/DOC/License.txt` and `7zip-26.06/DOC/unRarLicense.txt`:
+
+- Most of 7-Zip is licensed under **GNU LGPL v2.1 or later**.
+- `CPP/7zip/Compress/Rar*` files are licensed under **GNU LGPL + unRAR license restriction**
+  (the unRAR code may not be used to develop a RAR/WinRAR-compatible compressor).
+  Pass `-Drar=false` to `zig build` to exclude all RAR codecs, crypto, and handlers.
+- `CPP/7zip/Compress/LzfseDecoder.cpp` and `C/ZstdDec.c`: **BSD 3-clause**.
+- `C/Xxh64.c`: **BSD 2-clause**.
+- Certain files marked public domain are public domain.
