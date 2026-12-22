@@ -411,7 +411,9 @@ async function openFromHandle(handle, options) {
   try {
     return await openDocument(handle, await fileFromHandle(handle), options);
   } catch (err) {
-    await showOpenScreen(errorText(err));
+    await showOpenScreen(err.name === "NotFoundError"
+      ? `Could not open ${handle.name}. Chromium cannot open a file through a symbolic link; open the original.`
+      : errorText(err));
     return false;
   }
 }

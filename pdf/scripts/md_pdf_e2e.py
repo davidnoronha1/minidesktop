@@ -253,7 +253,7 @@ class Browser:
         (profile / "DevToolsActivePort").unlink(missing_ok=True)
         self.proc = subprocess.Popen(
             [CHROMIUM, f"--user-data-dir={profile}", "--headless=new", "--no-first-run",
-             "--no-default-browser-check", "--remote-debugging-port=0", "--disable-gpu",
+             "--no-default-browser-check", "--remote-debugging-port=0", "--disable-gpu", "--window-size=1200,1000",
              f"http://localhost:{PORT}/"],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
@@ -280,7 +280,15 @@ class Browser:
         ws.call("Page.enable")
         ws.call("Page.addScriptToEvaluateOnNewDocument", {"source": PERM_STUB})
         # The page may already be loaded: the stub must also run in it now.
-        ws.ev(PERM_STUB)
+        def stubbed():
+            try:
+                ws.ev(PERM_STUB)
+                return True
+            except RuntimeError:  # the document is still being replaced
+                return False
+
+        if not wait_for(stubbed, 30):
+            raise RuntimeError("could not install the test stubs in the page")
         self.ws = ws
         return ws
 
@@ -408,34 +416,35 @@ def ink_count(ws):
 DIALOGS = []
 
 
-def answer_dialogs(url, stop):
-    """A second connection to the page that accepts the beforeunload dialog a page with unsaved
-    changes raises, so that Page.reload can finish. Each dialog type is recorded in DIALOGS."""
-    conn = WS(url)
-    try:
-        conn.call("Page.enable")
-        while not stop.is_set():
-            try:
-                conn.call("Page.handleJavaScriptDialog", {"accept": True})
-                DIALOGS.append("handled")
-            except RuntimeError:
-                pass  # no dialog is open
-            time.sleep(0.1)
-    finally:
-        conn.close()
-
-
 def reload(ws):
-    stop = threading.Event()
-    answerer = threading.Thread(target=answer_dialogs, args=(ws.url, stop), daemon=True)
-    answerer.start()
+    """Reloads the page, accepting the beforeunload dialog that a page with unsaved changes raises
+    (recorded in DIALOGS). The dialog is answered on the connection that asked for the reload."""
+    def send(method, params):
+        ws.n += 1
+        ws._send(json.dumps({"id": ws.n, "method": method, "params": params}))
+        return ws.n
+
+    reload_id = send("Page.reload", {"ignoreCache": True})
+    while True:
+        msg = json.loads(ws._read())
+        if msg.get("method") == "Page.javascriptDialogOpening":
+            DIALOGS.append(msg["params"]["type"])
+            send("Page.handleJavaScriptDialog", {"accept": True})
+        elif msg.get("id") == reload_id:
+            break
+    # Events sent before the reply were read above; a dialog can also arrive after it.
+    ws.sock.settimeout(1)
     try:
-        ws.call("Page.reload", {"ignoreCache": True})
-        time.sleep(1)
-        return wait_for(lambda: ws.ev("!!(window.__mdPdf && window.__mdPdf.state.app)") is True, 60)
+        while True:
+            msg = json.loads(ws._read())
+            if msg.get("method") == "Page.javascriptDialogOpening":
+                DIALOGS.append(msg["params"]["type"])
+                send("Page.handleJavaScriptDialog", {"accept": True})
+    except TimeoutError:
+        pass
     finally:
-        stop.set()
-        answerer.join(10)
+        ws.sock.settimeout(60)
+    return wait_for(lambda: ws.ev("!!(window.__mdPdf && window.__mdPdf.state.app)") is True, 60)
 
 
 def set_input_files(ws, selector, paths):
@@ -513,9 +522,11 @@ def test_early_drop(home, env, tmp):
               repr(doc_name(ws)))
         check("the early-drop file keeps its handle (window title shows the name)",
               ws.ev("document.title") == "early drop.pdf", ws.ev("document.title"))
-        add_ink(ws, 150, 600)
+        time.sleep(1)  # let the editor layer come up before drawing
+        inked = add_ink(ws, 150, 400)
         press_ctrl_s(ws)
-        check("Ctrl+S saves the early-drop file in place", wait_for(lambda: has_saved_ink(sample), 60))
+        check("Ctrl+S saves the early-drop file in place", wait_for(lambda: has_saved_ink(sample), 60),
+              f"inked={inked} toast={toast(ws)!r} dialog={modal_title(ws)!r}")
     finally:
         b.close()
 
@@ -573,17 +584,19 @@ def test_denied_permission(ws, sample):
 
 
 def test_symlink(ws, tmp):
+    """Chromium cannot open a file through a symbolic link (the launcher resolves real paths for
+    that reason). A dropped link must say so and leave both the link and its target alone."""
     real = tmp / "symlink-target" / "linked.pdf"
     write_pdf(real)
     link = tmp / "symlink-link.pdf"
     link.symlink_to(real)
+    before = sha(real)
     reload(ws)
-    check("drop of a symlink opens it", open_by_drop(ws, link))
-    add_ink(ws, 150, 490)
-    press_ctrl_s(ws)
-    check("saving through a symlink writes the target file", wait_for(lambda: has_saved_ink(real), 60))
-    check("saving through a symlink keeps the symlink", link.is_symlink(),
-          "" if link.is_symlink() else "the symlink was replaced by a regular file")
+    drop(ws, [link])
+    body = lambda: ws.ev("document.body.innerText")
+    check("a dropped symlink is refused with an explanation",
+          wait_for(lambda: "symbolic link" in body(), 30), body()[:200])
+    check("the link and its target are untouched", link.is_symlink() and sha(real) == before)
 
 
 def test_spaces_and_quotes(ws, tmp):
