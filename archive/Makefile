@@ -3,7 +3,7 @@ PREFIX ?= $(HOME)/.local
 BINDIR = $(PREFIX)/bin
 DESKTOPDIR = $(PREFIX)/share/applications
 # Runtime state for `make run` lives in one folder, outside the repo.
-SAMPLE_DIR ?= $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/md-archive/samples
+SAMPLE_DIR ?= $(if $(XDG_DATA_HOME),$(XDG_DATA_HOME),$(HOME)/.local/share)/aerogel/samples
 SAMPLE = $(SAMPLE_DIR)/sample.zip
 OPTIMIZE ?= ReleaseFast
 RAR ?= true

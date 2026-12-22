@@ -48,7 +48,7 @@ make uninstall    # Remove user-level install
 
 ### Trying it from the checkout (`make run`)
 
-`make run FILE=/path/to/archive.7z` mounts that archive read-only and opens Thunar on it, the same as `md-archive open`. With no `FILE`, a small sample zip is written to `${XDG_CACHE_HOME:-~/.cache}/md-archive/samples/sample.zip` and mounted. Nothing is installed and nothing is written into the repo.
+`make run FILE=/path/to/archive.7z` mounts that archive read-only and opens Thunar on it, the same as `md-archive open`. With no `FILE`, a small sample zip is written to `${XDG_DATA_HOME:-~/.local/share}/aerogel/samples/sample.zip` and mounted. Nothing is installed and nothing is written into the repo.
 
 To unmount, close Thunar and run:
 
