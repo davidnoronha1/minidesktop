@@ -40,9 +40,5 @@ The opencode sessions above are still there as a fallback.
 - aerogel: .gitmodules uses relative URLs (../diskspace.git, ../gsnode.git); submodules initialized (commit b0e9dc9 on file-capability).
 - minidesktop: aerogel is a submodule at aerogel/ (pinned b0e9dc9, branch file-capability, remote `local` = ~/Projects/aerogel; not on GitHub until pushed). md-pdf and md-dialog use .path = "../aerogel".
 - minidesktop: 7-Zip is a submodule at archive/vendor/7zip (ip7z/7zip tag 26.06), replacing the vendored copy.
-- wallpaper/ is its own git repo (git init, branch main, no commits yet) because the user asked for md-wallpaper as a submodule. When the md-wallpaper agent finishes:
-  1. change wallpaper/build.zig.zon `../../aerogel` -> `../aerogel` (and any README mentions);
-  2. verify build + tests;
-  3. commit inside wallpaper/ (proper commits);
-  4. in minidesktop: `git submodule add --name md-wallpaper ../md-wallpaper.git wallpaper` (relative URL, resolves against minidesktop's remote once it has one), commit;
-  5. GitHub repo davidnoronha1/md-wallpaper doesn't exist yet: the user creates it and pushes (never do this without asking).
+- minidesktop is a MONOREPO: every tool (archive, dialog, pdf, wallpaper, ...) is a plain folder in it, never its own repo or submodule. Only external dependencies (aerogel, 7-Zip) are submodules.
+- When the md-wallpaper agent finishes: change wallpaper/build.zig.zon `../../aerogel` -> `../aerogel` (and README mentions), verify build + tests, then commit wallpaper/ in minidesktop.
