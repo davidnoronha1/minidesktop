@@ -2,6 +2,7 @@
 // groups of processes.
 
 import { html, useEffect, useState } from "./ui/index.js";
+import { signal } from "./ui/signals.js";
 import { rpc } from "./common.js";
 
 const gib = (bytes) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`);
@@ -61,22 +62,24 @@ function Card({ kind, title, detail, data, rows, format }) {
 const empty = { cpu: [], mem: [], vram: [], gpu: [], points: 60, seconds: 120, cores: 0, top: null,
   totals: { mem_used: 0, mem_total: 0, vram_used: 0, vram_total: 0 } };
 
+// The last answer, so a panel that opens again is complete on its first frame.
+const latest = signal(empty);
+
 function useStats() {
-  const [data, setData] = useState(empty);
   useEffect(() => {
     let timer;
     let stopped = false;
     const load = async () => {
       const next = await rpc("/_md/stats").catch(() => null);
       if (stopped) return;
-      if (next) setData(next);
+      if (next) latest.value = next;
       // A scan is running: its rows will be ready shortly.
       timer = setTimeout(load, next?.pending ? 120 : 2000);
     };
     load();
     return () => { stopped = true; clearTimeout(timer); };
   }, []);
-  return data;
+  return latest.value;
 }
 
 function cardProps(kind, { totals, top, cores, gpu }) {

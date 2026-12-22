@@ -31,8 +31,8 @@ install: build
 	install -Dm755 $(BIN) $(BINDIR)/md-bar
 	install -Dm755 $(DAEMON) $(BINDIR)/aerogel-prod
 
-# Rebuild and restart the running bar. The daemon is restarted too, because the panels' rules
-# are only read when its browser starts; that closes any other aerogel window.
+# Rebuild and restart the running bar. The daemon is restarted too, because the proxy and its
+# rules are only read when its browser starts; that closes any other aerogel window.
 reload: install
 	-pkill -x md-bar
 	-$(BINDIR)/aerogel-prod daemon shutdown

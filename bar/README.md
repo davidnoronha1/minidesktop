@@ -8,7 +8,7 @@ rendered with Preact/htm and signals.
 
 `md-bar --ui src/ui` serves the page files (`*.html`, `*.js`, `*.css`) from that folder instead
 of the built-in copies and reloads the bar when one is saved: no build or restart. After changing
-Zig code or a panel's size, run `make reload`, which installs, restarts the daemon (closing other
+Zig code, run `make reload`, which installs, restarts the daemon (closing other
 aerogel windows) and starts the bar again through niri.
 
 To start it with niri: `spawn-at-startup "md-bar" "--ui" "/path/to/minidesktop/bar/src/ui"`.
@@ -19,7 +19,8 @@ Text is Gohu and icons are Siji, both embedded (`src/ui/fonts/`), so no system f
 
 ## Popout panels
 
-Small windows under the right end of the bar, one at a time.
+One at a time, under the right end of the bar. They are part of the bar's own page and window,
+so opening one costs no new window.
 
 | Bar readout | Opens | Panel |
 |---|---|---|
@@ -29,7 +30,18 @@ Small windows under the right end of the bar, one at a time.
 | Brightness | on click | slider |
 | Battery | on click | health, capacity, power draw, time left, Bluetooth device batteries |
 
-Click panels close on Esc, ✕, a click elsewhere or a second click on their readout.
+Hover panels close 350 ms after the pointer leaves the readout and the panel. Click panels close
+700 ms after that (not while a slider is being dragged), and at once on Esc, ✕, a click
+elsewhere or a second click on their readout.
+
+To show a panel the page posts its size to md-bar, which sends it to md-layer-proxy's control
+socket (`$XDG_RUNTIME_DIR/md-bar-layer.sock`). The proxy grows the bar's surface; the space
+reserved for the bar stays 34px, so tiled windows don't move, and clicks beside the panel go
+to the window underneath. A title change would avoid md-bar's part, but Chromium holds title
+changes back for 200 ms.
+
+Chromium windows aren't transparent, so `bar.css` paints in two key colours that the proxy
+rewrites: nothing, and the translucent background (see `src/proxy_cfg.zig`).
 
 - Nothing a page asks for waits on the system: requests return what background threads have
   already collected, and newer figures follow.
@@ -42,8 +54,9 @@ Click panels close on Esc, ✕, a click elsewhere or a second click on their rea
   is hidden. Loading NVIDIA's library instead would add about 25 MB to md-bar.
 - Pairing uses a "just works" agent: devices that need a passkey have to be paired elsewhere.
 - Also needs `pactl`, `wpctl`, `brightnessctl`, `bluetoothctl`, `busctl` and `gdbus`.
-- md-layer-proxy reads its rules when the daemon's browser starts. After updating md-bar, run
-  `aerogel-prod daemon shutdown` once, or the panels open as ordinary windows.
+- md-layer-proxy and its rules are loaded when the daemon's browser starts. After updating, run
+  `aerogel-prod daemon shutdown` once. An older md-layer-proxy rejects the rules, so update both
+  (`make install` does).
 
 ## Build, test, install
 
@@ -53,7 +66,7 @@ Requires Zig 0.17.1 on Linux and `md-layer-proxy` (built from `../wlproxy`).
 make build      # builds zig-out/bin/md-bar (ReleaseSmall, stripped)
 make test       # runs unit tests (JSON/state/parsers/icons)
 make run        # runs ./zig-out/bin/md-bar without touching waybar or user config
-make install    # installs md-bar and aerogel-prod (the daemon; left in place by uninstall) to $(PREFIX)/bin
+make install    # installs md-bar, aerogel-prod and md-layer-proxy (the last two are left by uninstall)
 make uninstall
 ```
 
@@ -64,7 +77,7 @@ Environment variables:
 
 ## Runtime behaviour
 
-- Writes a persistent `md-layer-proxy` widget config (`layer=top anchor=top,left,right size=0x34 exclusive=34 keyboard=none`) to `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.conf` (or `$HOME/.local/share/aerogel/md-bar/layer-proxy.conf`), since the shared daemon outlives `md-bar`.
+- Writes a persistent `md-layer-proxy` widget config (`layer=top anchor=top,left,right size=0x34 exclusive=34 keyboard=none control=... key=...`) to `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.conf` (or `$HOME/.local/share/aerogel/md-bar/layer-proxy.conf`), since the shared daemon outlives `md-bar`.
 - Keeps its own HTTP server, bridge, and watchers (`launchBrowser=false`), serves the bar at `/md-bar.html`, and opens the window in aerogel's shared daemon Chromium via `aerogel.client.openWindow` with `md-layer-proxy` as `--browser-wrapper` and `--browser-args` that drop the GPU, extensions, background networking and extra processes, and turn off site isolation so every app shares one renderer (see `src/proxy_cfg.zig`) (they apply to every app in the daemon).
 - Exits cleanly when the daemon reports the window closed or on `SIGTERM`/`SIGINT`/`SIGHUP` (disconnecting closes only the bar window). Fails with a clear error if an aerogel daemon is already running without the matching `md-layer-proxy` wrapper.
 - Serves embedded HTML/JS/CSS assets and shared `ui/` modules (including signals).

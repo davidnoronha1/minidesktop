@@ -1,6 +1,6 @@
 const std = @import("std");
 const c = std.c;
-const Panel = @import("panels.zig").Panel;
+const linux = std.os.linux;
 
 pub const bar_height: u32 = 34;
 
@@ -28,25 +28,27 @@ pub const default_browser_args = "--disable-gpu --in-process-gpu" ++
     ",Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,BackForwardCache" ++
     ",AutofillServerCommunication,SegmentationPlatform,HistoryEmbeddings,Compose,LensOverlay";
 
-/// Build the md-layer-proxy widget config: the bar, then one rule per popout panel. The proxy
-/// reads it once, when the daemon's browser starts.
-pub fn formatWidgetConfig(allocator: std.mem.Allocator, app_id: []const u8) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    errdefer out.deinit();
-    try out.writer.print(
-        "{s} layer=top anchor=top,left,right size=0x{d} margin=0,0,0,0 exclusive={d} keyboard=none\n",
-        .{ app_id, bar_height, bar_height },
+/// Build the md-layer-proxy widget config, one rule for the bar. The proxy reads it once, when
+/// the daemon's browser starts.
+///
+/// `control=PATH` lets the page, through md-bar, grow the surface below the bar to show a popout panel (the
+/// reserved space stays the bar's height). The page can't be transparent in Chromium, so the
+/// proxy rewrites two key colours used in bar.css: one disappears, one becomes the
+/// translucent background.
+pub fn formatWidgetConfig(allocator: std.mem.Allocator, app_id: []const u8, control_path: []const u8) ![]u8 {
+    return std.fmt.allocPrint(
+        allocator,
+        "{s} layer=top anchor=top,left,right size=0x{d} margin=0,0,0,0 exclusive={d} keyboard=none" ++
+            " control={s} key={s}:00000000 key={s}:{s}{s}\n",
+        .{ app_id, bar_height, bar_height, control_path, key_clear, key_background, background, background_alpha },
     );
-    // exclusive=0 places a panel below the space the bar reserves.
-    for (std.enums.values(Panel)) |panel| {
-        const size = panel.size();
-        try out.writer.print(
-            "chrome-localhost__md-bar-{s}.html-Default layer=overlay anchor=top,right size={d}x{d} margin=6,6,0,0 exclusive=0 keyboard={s}\n",
-            .{ @tagName(panel), size.w, size.h, if (panel.onHover()) "none" else "on-demand" },
-        );
-    }
-    return out.toOwnedSlice();
 }
+
+/// The key colours and what `key_background` turns into; bar.css paints with the keys.
+pub const key_clear = "010302";
+pub const key_background = "1d1e2f";
+const background = "1e1e2e";
+const background_alpha = "d9";
 
 /// Quote a single token for aerogel's browser_wrapper parser (no shell).
 pub fn appendQuotedArg(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, arg: []const u8) !void {
@@ -133,6 +135,23 @@ pub fn findProxy(
     return error.ProxyNotFound;
 }
 
+/// Where md-layer-proxy listens for the bar's size. Short, as Unix socket paths must be.
+pub fn controlPath(allocator: std.mem.Allocator, env: *const std.process.Environ.Map) ![]u8 {
+    return std.fs.path.join(allocator, &.{ env.get("XDG_RUNTIME_DIR") orelse "/tmp", "md-bar-layer.sock" });
+}
+
+/// Send one datagram to the proxy. Never blocks; a proxy that isn't there is ignored.
+pub fn sendControl(path: []const u8, message: []const u8) void {
+    var addr: linux.sockaddr.un = .{ .family = linux.AF.UNIX, .path = @splat(0) };
+    if (path.len >= addr.path.len) return;
+    @memcpy(addr.path[0..path.len], path);
+    const rc = linux.socket(linux.AF.UNIX, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
+    if (linux.errno(rc) != .SUCCESS) return;
+    const fd: linux.fd_t = @intCast(rc);
+    defer _ = linux.close(fd);
+    _ = linux.sendto(fd, message.ptr, message.len, linux.MSG.NOSIGNAL, @ptrCast(&addr), @sizeOf(linux.sockaddr.un));
+}
+
 /// Stable path for the md-layer-proxy config under aerogel's data folder:
 /// `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.conf` (or `~/.local/share/...`).
 /// Kept across exits because the shared daemon outlives md-bar.
@@ -152,6 +171,7 @@ pub fn writeConfig(
     io: std.Io,
     env: *const std.process.Environ.Map,
     app_id: []const u8,
+    control_path: []const u8,
 ) ![]u8 {
     const full_path = try configPath(allocator, env);
     errdefer allocator.free(full_path);
@@ -160,7 +180,7 @@ pub fn writeConfig(
         try std.Io.Dir.cwd().createDirPath(io, dir);
     }
 
-    const content = try formatWidgetConfig(allocator, app_id);
+    const content = try formatWidgetConfig(allocator, app_id, control_path);
     defer allocator.free(content);
 
     const file = try std.Io.Dir.createFileAbsolute(io, full_path, .{
@@ -172,12 +192,13 @@ pub fn writeConfig(
     return full_path;
 }
 
-test "formatWidgetConfig has the bar and every panel" {
-    const cfg = try formatWidgetConfig(std.testing.allocator, default_app_id);
+test "formatWidgetConfig is one rule for the bar" {
+    const cfg = try formatWidgetConfig(std.testing.allocator, default_app_id, "/run/bar.sock");
     defer std.testing.allocator.free(cfg);
-    try std.testing.expect(std.mem.startsWith(u8, cfg, "chrome-localhost__md-bar.html-Default layer=top anchor=top,left,right size=0x34 margin=0,0,0,0 exclusive=34 keyboard=none\n"));
-    try std.testing.expect(std.mem.indexOf(u8, cfg, "chrome-localhost__md-bar-audio.html-Default layer=overlay") != null);
-    try std.testing.expectEqual(1 + std.enums.values(Panel).len, std.mem.count(u8, cfg, "\n"));
+    try std.testing.expectEqualStrings(
+        "chrome-localhost__md-bar.html-Default layer=top anchor=top,left,right size=0x34 margin=0,0,0,0 exclusive=34 keyboard=none control=/run/bar.sock key=010302:00000000 key=1d1e2f:1e1e2ed9\n",
+        cfg,
+    );
 }
 
 test "formatBrowserWrapper quotes paths with spaces and omits shell" {

@@ -3,8 +3,8 @@
 
 import { html, render, useEffect, useState } from "./ui/index.js";
 import { batteryIcon, batteryLevel, connect, deviceIcon, lowestBattery, sendAction, state, volumeIcon } from "./common.js";
-
-const openPanel = (panel) => sendAction("panel", { panel });
+import { Popout } from "./panel.js";
+import { readout, togglePanel, watchPanels } from "./popout.js";
 
 // Middle uses mousedown because browsers do not fire click for button 1.
 function onMiddle(fn) {
@@ -79,27 +79,14 @@ function Tray() {
   });
 }
 
-// A stats panel follows the pointer: it opens after a short rest on its readout and closes
-// once the pointer has left both the readout and the panel.
-let hoverTimer = 0;
-function hoverLater(action, panel, ms) {
-  clearTimeout(hoverTimer);
-  hoverTimer = setTimeout(() => sendAction(action, { panel }), ms);
-}
-function hoverEnter(panel) {
-  // Collecting the process list takes a moment: start before the panel is asked for.
-  sendAction("stats-prefetch");
-  hoverLater("panel-show", panel, 60);
-}
-const hoverLeave = (panel) => hoverLater("panel-hide", panel, 350);
-new BroadcastChannel("md-bar-hover").onmessage = ({ data }) =>
-  data.inside ? clearTimeout(hoverTimer) : hoverLeave(data.panel);
+// Collecting the process list takes a moment: start before the panel is asked for.
+const prefetchStats = () => sendAction("stats-prefetch");
 
 function Stat({ panel, icon, value }) {
   if (value === null) return null;
   const level = value >= 90 ? "critical" : value >= 75 ? "warning" : "";
-  return html`<button class=${`stat ${level}`} onMouseEnter=${() => hoverEnter(panel)}
-    onMouseLeave=${() => hoverLeave(panel)}>${icon} <b>${value}%</b></button>`;
+  return html`<button class=${`stat ${level}`} ...${readout(panel, { hover: true, prefetch: prefetchStats })}>
+    ${icon} <b>${value}%</b></button>`;
 }
 
 function System() {
@@ -119,7 +106,8 @@ function Bluetooth() {
     const low = lowestBattery(d);
     return low === null ? d.name : `${d.name}: ${low}%`;
   }).join("\n");
-  return html`<button class="bluetooth" title=${title || "Bluetooth"} onClick=${() => openPanel("bluetooth")}>
+  return html`<button class="bluetooth" title=${title || "Bluetooth"} ...${readout("bluetooth")}
+    onClick=${() => togglePanel("bluetooth")}>
     ${!bt.powered ? "\ue00b off" : "\ue00b"}
     ${bt.powered && connected.map((d) => {
       const low = lowestBattery(d);
@@ -133,7 +121,8 @@ function Audio() {
   const output = state.audio.value?.outputs.find((d) => d.default) ?? state.audio.value?.outputs[0];
   if (!output) return null;
   return html`<button title="Scroll: volume · Click: sound panel · Right-click: mute"
-    onClick=${() => openPanel("audio")}
+    ...${readout("audio")}
+    onClick=${() => togglePanel("audio")}
     onContextMenu=${() => sendAction("audio-mute")}
     onWheel=${onWheel((delta) => sendAction("volume-step", { delta }))}
   >${volumeIcon(output)} ${output.muted ? "muted" : `${output.volume}%`}</button>`;
@@ -143,7 +132,8 @@ function Backlight() {
   const backlight = state.backlight.value;
   if (!backlight) return null;
   return html`<button title="Scroll: brightness · Click: slider"
-    onClick=${() => openPanel("brightness")}
+    ...${readout("brightness")}
+    onClick=${() => togglePanel("brightness")}
     onWheel=${onWheel((delta) => sendAction("brightness-step", { delta }))}>${"\ue1c3"} ${backlight.percent}%</button>`;
 }
 
@@ -160,12 +150,14 @@ function Battery() {
   if (!battery) return null;
   const { percent, charging } = battery;
   return html`<button class=${batteryLevel(percent)} title="Battery details"
-    onClick=${() => openPanel("battery")}>${batteryIcon(percent, charging)} ${percent}%</button>`;
+    ...${readout("battery")}
+    onClick=${() => togglePanel("battery")}>${batteryIcon(percent, charging)} ${percent}%</button>`;
 }
 
 function App() {
   useEffect(() => {
     connect();
+    watchPanels();
     window.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
   }, []);
 
@@ -185,7 +177,8 @@ function App() {
       <${Backlight} />
       <${Battery} />
       <button title="Lock / Log out / Suspend / Reboot / Shut down" onClick=${() => sendAction("power")}>${"\ue00d"}</button>
-    </nav>`;
+    </nav>
+    <${Popout} />`;
 }
 
 render(html`<${App} />`, document.getElementById("app"));

@@ -11,12 +11,10 @@ const proxy_cfg = @import("proxy_cfg.zig");
 const spawn_mod = @import("spawn.zig");
 const tray_mod = @import("tray.zig");
 const bluetooth_mod = @import("bluetooth.zig");
-const panels_mod = @import("panels.zig");
 const monitor_mod = @import("monitor.zig");
 const live_mod = @import("live.zig");
 
 const bar_html = @embedFile("ui/bar.html");
-const panel_html = @embedFile("ui/panel.html");
 
 const js_mime = "text/javascript; charset=utf-8";
 const css_mime = "text/css; charset=utf-8";
@@ -28,6 +26,7 @@ const assets = [_]Asset{
     .{ .path = "/bar.css", .mime = css_mime, .body = @embedFile("ui/bar.css") },
     .{ .path = "/panel.js", .mime = js_mime, .body = @embedFile("ui/panel.js") },
     .{ .path = "/panel.css", .mime = css_mime, .body = @embedFile("ui/panel.css") },
+    .{ .path = "/popout.js", .mime = js_mime, .body = @embedFile("ui/popout.js") },
     .{ .path = "/stats.js", .mime = js_mime, .body = @embedFile("ui/stats.js") },
     .{ .path = "/fonts.css", .mime = css_mime, .body = @embedFile("ui/fonts.css") },
     .{ .path = "/gohu-14.woff2", .mime = font_mime, .body = @embedFile("ui/fonts/gohu-14.woff2") },
@@ -51,12 +50,13 @@ const BarHost = struct {
     niri_socket: ?[]const u8,
     tray: ?*tray_mod.Tray = null,
     bluetooth: ?*bluetooth_mod.Watcher = null,
-    panels: panels_mod.Panels,
     monitor: ?*monitor_mod.Monitor = null,
     /// From `--ui`: where to look for page files before using the built-in ones.
     ui_dir: ?[]const u8 = null,
 
     rpc_token: [32]u8,
+    /// md-layer-proxy's control socket for the bar.
+    control_path: []const u8,
 
     fn file(self: *const BarHost, arena: Allocator, path: []const u8, built_in: []const u8) []const u8 {
         const dir = self.ui_dir orelse return built_in;
@@ -92,6 +92,26 @@ const BarHost = struct {
         const injected = try self.app.server.?.injectShim(with_meta);
         defer self.allocator.free(injected);
         return arena.dupe(u8, injected);
+    }
+
+    /// The page showing or hiding a panel: tell md-layer-proxy how tall the bar's surface is,
+    /// whether it may take the keyboard, and where the panel takes input.
+    fn resizeSurface(self: *BarHost, obj: std.json.ObjectMap) !void {
+        var values: [6]u32 = undefined;
+        var count: usize = 0;
+        for ([_][]const u8{ "height", "keyboard", "x", "y", "w", "h" }) |key| {
+            const value = obj.get(key) orelse break;
+            if (value != .integer) return error.InvalidAction;
+            values[count] = std.math.cast(u32, value.integer) orelse return error.InvalidAction;
+            count += 1;
+        }
+        var buf: [128]u8 = undefined;
+        const message = switch (count) {
+            2 => try std.fmt.bufPrint(&buf, "{d} {d}", .{ values[0], values[1] }),
+            6 => try std.fmt.bufPrint(&buf, "{d} {d} {d} {d} {d} {d}", .{ values[0], values[1], values[2], values[3], values[4], values[5] }),
+            else => return error.InvalidAction,
+        };
+        proxy_cfg.sendControl(self.control_path, message);
     }
 
     fn handleAction(self: *BarHost, arena: Allocator, body: []const u8) !void {
@@ -130,16 +150,8 @@ const BarHost = struct {
             spawn_mod.spawnDetached(self.allocator, &.{ "wlogout", "-b", "5" }) catch {};
         } else if (std.mem.eql(u8, act, "stats-prefetch")) {
             if (self.monitor) |m| m.prefetch();
-        } else if (std.mem.startsWith(u8, act, "panel")) {
-            const name = str(obj, "panel") orelse return error.InvalidAction;
-            const panel = std.meta.stringToEnum(panels_mod.Panel, name) orelse return error.InvalidAction;
-            if (std.mem.eql(u8, act, "panel")) {
-                try self.panels.toggle(panel);
-            } else if (std.mem.eql(u8, act, "panel-show")) {
-                try self.panels.show(panel);
-            } else if (std.mem.eql(u8, act, "panel-hide")) {
-                self.panels.hide(panel);
-            } else return error.UnknownAction;
+        } else if (std.mem.eql(u8, act, "surface")) {
+            try self.resizeSurface(obj);
         } else if (std.mem.eql(u8, act, "workspace")) {
             const id = id_u64 orelse return error.InvalidAction;
             if (self.niri_socket) |sock| {
@@ -217,17 +229,11 @@ const BarHost = struct {
     ) anyerror!void {
         const self: *BarHost = @ptrCast(@alignCast(ctx.?));
 
-        const template: ?[]const u8 = if (std.mem.eql(u8, req.path, "/md-bar.html") or
+        const page = std.mem.eql(u8, req.path, "/md-bar.html") or
             std.mem.eql(u8, req.path, "/") or
-            std.mem.eql(u8, req.path, "/index.html"))
-            bar_html
-        else if (panels_mod.Panel.fromPath(req.path) != null)
-            panel_html
-        else
-            null;
-        if (template != null and (std.mem.eql(u8, req.method, "GET") or std.mem.eql(u8, req.method, "HEAD"))) {
-            const name = if (template.?.ptr == bar_html.ptr) "/bar.html" else "/panel.html";
-            const html = try self.buildHtml(req.arena, self.file(req.arena, name, template.?));
+            std.mem.eql(u8, req.path, "/index.html");
+        if (page and (std.mem.eql(u8, req.method, "GET") or std.mem.eql(u8, req.method, "HEAD"))) {
+            const html = try self.buildHtml(req.arena, self.file(req.arena, "/bar.html", bar_html));
             try self.app.server.?.sendWithSecurityHeaders(res, "text/html; charset=utf-8", html, null);
             return;
         }
@@ -378,7 +384,13 @@ pub fn main(init: std.process.Init) u8 {
 
     // Written to a stable path under aerogel's data folder and kept on exit
     // because the shared daemon outlives md-bar.
-    const cfg_path = proxy_cfg.writeConfig(allocator, io, env, app_id) catch {
+    const control_path = proxy_cfg.controlPath(allocator, env) catch {
+        writeErr("out of memory");
+        return 1;
+    };
+    defer allocator.free(control_path);
+
+    const cfg_path = proxy_cfg.writeConfig(allocator, io, env, app_id, control_path) catch {
         writeErr("failed to write md-layer-proxy config file");
         return 1;
     };
@@ -439,14 +451,8 @@ pub fn main(init: std.process.Init) u8 {
         .niri_socket = niri_socket,
         .rpc_token = generateHexToken(io),
         .ui_dir = ui_dir,
-        .panels = .{
-            .init = init,
-            .port = 0,
-            .wrapper = wrapper,
-            .browser_args = proxy_cfg.default_browser_args,
-        },
+        .control_path = control_path,
     };
-    defer host.panels.deinit();
 
     const tray = tray_mod.create(allocator, io, onTrayChange, store) catch null;
     defer if (tray) |tr| {
@@ -513,7 +519,6 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer allocator.free(bar_url);
-    host.panels.port = srv.port;
 
     handleTerminationSignals();
 

@@ -1,7 +1,8 @@
-// The popout panels. One page serves all of them; its URL says which to show.
+// The contents of the popout panels, rendered inside the bar's page (see popout.js).
 
-import { html, render, useRef, useState } from "./ui/index.js";
-import { batteryIcon, earbudParts, batteryLevel, connect, deviceIcon, sendAction, state, volumeIcon } from "./common.js";
+import { html, useRef, useState } from "./ui/index.js";
+import { batteryIcon, batteryLevel, deviceIcon, earbudParts, sendAction, state, volumeIcon } from "./common.js";
+import { closePanel, panelEvents, shown, sizes } from "./popout.js";
 import { Stats } from "./stats.js";
 
 /**
@@ -34,7 +35,7 @@ function Panel({ title, action, children }) {
     <header>
       <h1>${title}</h1>
       ${action}
-      <button class="close" title="Close (Esc)" onClick=${() => window.close()}>✕</button>
+      <button class="close" title="Close (Esc)" onClick=${closePanel}>✕</button>
     </header>
     <main>${children}</main>`;
 }
@@ -196,20 +197,15 @@ function Battery() {
 
 const panels = { bluetooth: Bluetooth, audio: Audio, brightness: Brightness, battery: Battery };
 // These open while the pointer rests on their readout in the bar.
-const hovered = ["cpu", "memory", "vram"];
-for (const kind of hovered) panels[kind] = () => html`<${Stats} kind=${kind} />`;
-const name = location.pathname.match(/md-bar-(\w+)\.html$/)?.[1];
-const Shown = panels[name];
+for (const kind of ["cpu", "memory", "vram"]) panels[kind] = () => html`<${Stats} kind=${kind} />`;
 
-connect();
-if (hovered.includes(name)) {
-  // Opened by hovering the bar, which closes it unless the pointer moves in here.
-  const channel = new BroadcastChannel("md-bar-hover");
-  document.documentElement.addEventListener("mouseenter", () => channel.postMessage({ inside: true, panel: name }));
-  document.documentElement.addEventListener("mouseleave", () => channel.postMessage({ inside: false, panel: name }));
-} else {
-  window.addEventListener("keydown", (e) => e.key === "Escape" && window.close());
-  // Clicking anywhere else takes the keyboard away, which closes the panel.
-  window.addEventListener("blur", () => window.close());
+export function Popout() {
+  const open = shown.value;
+  if (!open) return null;
+  const Shown = panels[open.name];
+  const [width, height] = sizes[open.name];
+  // The key makes switching panels start afresh.
+  return html`<div key=${open.name} class="panel" style=${`width: ${width}px; height: ${height}px`} ...${panelEvents}>
+    <${Shown} />
+  </div>`;
 }
-if (Shown) render(html`<${Shown} />`, document.getElementById("app"));
