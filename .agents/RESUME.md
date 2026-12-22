@@ -89,3 +89,8 @@ The opencode sessions above are still there as a fallback.
   Step B running on the same Claude subagent as step A.
 - Known pre-existing bug (not fixed yet): in standalone mode the aerogel process keeps
   running after its Chromium exits (it logs "shutting down" but doesn't exit).
+- Step B committed as aerogel 48bea54 (106/106 tests passed; live: a stalled client doesn't
+  block others). Submodule bumped. Open follow-ups: no HTTP keep-alive in the daemon;
+  upload chunk writes and the first gzip still run on the loop thread; Windows/macOS
+  compile-only; standalone doesn't exit when its Chromium exits; md-pdf still runs
+  standalone, not through the daemon.
