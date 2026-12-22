@@ -1,0 +1,24 @@
+Build `md-wallpaper`, a small minidesktop tool. Read /home/david/Projects/minidesktop/VISION.md first. Work ONLY in /home/david/Projects/minidesktop/wallpaper/. You may READ /home/david/Projects/aerogel (branch file-capability, which has the new file grants: docs/files.md) and /home/david/Projects/minidesktop/pdf (closest existing aerogel tool, use it as the template), but don't modify either. No sudo, no system installs, don't commit.
+
+## What the user asked for
+"A little wallpaper setter tool for swaybg: it should preview different ways to set the wallpaper (like in Windows you can center, maximize, etc.) and then give me the command to copy-paste for that wallpaper."
+
+User setup: niri 26.04 on Wayland, one output `eDP-1` at 1920×1080, scale 1.0. Currently started from ~/.config/niri/config.kdl line 279: `spawn-at-startup "swaybg" "-c" "#1e1e2e"`. /usr/bin/swaybg is installed.
+
+## Behaviour
+- `md-wallpaper [image | directory]...`: opens an aerogel window (Chromium app window, built on aerogel as a Zig library like md-pdf). With a directory (default: ~/Pictures/Wallpapers if it exists, else ~/Pictures), show a thumbnail grid of the images in it (non-recursive by default, with a toggle for subfolders; skip hidden files). With an image, open straight into its preview.
+- **Preview every swaybg mode side by side**: stretch, fill, fit, center, tile (plus solid_color as the background-only option), each drawn into a frame with the exact aspect ratio of the real output, labelled with plain-language names (e.g. "Fill (crop to cover)", "Fit (letterbox)", "Stretch", "Center (no scaling)", "Tile"). A large preview of the selected mode. A background color picker (swaybg -c), shown in the letterbox/empty areas, defaulting to the user's current `#1e1e2e`.
+- **Accuracy matters**: replicate swaybg's real algorithm, not CSS approximations. Read swaybg's source (it's small; background-image.c `render_background_image`, from https://github.com/swaywm/swaybg) and implement the same math for each mode, including how center and tile behave at scale 1, odd sizes and images larger than the output. Draw with canvas at a downscaled size. Unit-test the geometry against values you compute from swaybg's formulas.
+- **Outputs**: read them with `niri msg --json outputs` (logical width/height/scale); fall back to `swaymsg -t get_outputs` or `wlr-randr --json` if not on niri, and to a manual resolution input otherwise. With several outputs, preview per output and let the user pick one, or apply the same choice to all.
+- **The command**: show copy-ready text with correct shell quoting (single quotes, escaping `'` in paths), always absolute paths:
+  - the one-off command: `swaybg -o eDP-1 -i '/abs/path.jpg' -m fill -c '#1e1e2e'` (omit `-o` when it applies to all outputs);
+  - the niri config line: `spawn-at-startup "swaybg" "-i" "/abs/path.jpg" "-m" "fill" "-c" "#1e1e2e"` (KDL string escaping);
+  - a short note that swaybg must be restarted (`pkill swaybg` then run the command) to take effect now.
+  Copy buttons via navigator.clipboard (localhost is a secure context), with a fallback that selects the text. **Do not** run swaybg, kill swaybg or edit the niri config: the user asked only for the command.
+- **Formats**: swaybg loads images via gdk-pixbuf (check which loaders are installed: `gdk-pixbuf-query-loaders` or /usr/lib/gdk-pixbuf-2.0/*/loaders.cache). Flag images the browser can preview but swaybg can't load. Show the image's pixel size and the output's size, and warn when the image is much smaller than the output (blurry when stretched/filled).
+- **Images reach the page through aerogel's file grants** (`/_aerogel/file/<token>`, read-only grants for the images in the chosen folder only): no blobs, no whole-folder access. Thumbnails: decode in the browser with createImageBitmap + resize, lazily as they scroll into view; never load all full images at once.
+- Small and fast: ReleaseSmall builds, a thin launcher, a native side doing only directory listing, image metadata, output discovery and grants, sandboxed (Landlock) to the chosen folder. Structure it like md-pdf so it can move to the shared aerogel daemon later. Clean, compact UI that follows prefers-color-scheme.
+- `md-wallpaper.desktop`, Makefile (`make`, `make install` user-level, `make uninstall`, `make test`), README.md.
+
+## Test (report actual output)
+Unit tests for the mode geometry (vs swaybg's formulas), shell and KDL quoting (spaces, quotes, unicode, `$`, backticks), output parsing (`niri msg --json outputs` sample including multiple outputs and scale 1.25/2). An end-to-end run with /usr/bin/chromium (headless is fine) on a generated test folder (images of several sizes and aspect ratios, one unsupported format): grid shows, preview renders all modes, the produced command and config line are exactly right. Take screenshots of the preview UI into wallpaper/docs/ so the user can see it. Concise report with sizes and startup time.
