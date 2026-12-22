@@ -1,5 +1,5 @@
-// Unprivileged FUSE mounting via fusermount3 + _FUSE_COMMFD socketpair protocol,
-// plus mountpoint naming, reuse detection, and stale mount (ENOTCONN) cleanup.
+// Mountpoint naming, mount status detection (mountinfo + ENOTCONN), stale mount cleanup
+// and fusermount3-based unmount. Mounting itself is done by libfuse (see fuse_fs.zig).
 
 const std = @import("std");
 const zutil = @import("zutil.zig");
@@ -177,77 +177,4 @@ pub fn prepareMountpoint(allocator: std.mem.Allocator, mountpoint: []const u8) !
         }
     };
     return .not_mounted;
-}
-
-/// Mounts a read-only FUSE filesystem at `mountpoint` via fusermount3 and
-/// receives the /dev/fuse file descriptor over an AF_UNIX socketpair (_FUSE_COMMFD).
-pub fn mountFuse(allocator: std.mem.Allocator, mountpoint: []const u8, fsname: []const u8) !i32 {
-    var sv: [2]c_int = undefined;
-    if (c.socketpair(c.AF_UNIX, c.SOCK_STREAM, 0, &sv) != 0) return error.SocketPairFailed;
-    errdefer {
-        _ = c.close(sv[0]);
-        _ = c.close(sv[1]);
-    }
-
-    const opts = try std.fmt.allocPrint(allocator, "ro,nosuid,nodev,subtype=md-archive,fsname={s}", .{fsname});
-    defer allocator.free(opts);
-    const opts_z = try zutil.dupeZ(allocator, opts);
-    defer allocator.free(opts_z);
-    const mp_z = try zutil.dupeZ(allocator, mountpoint);
-    defer allocator.free(mp_z);
-
-    var fd_env_buf: [64]u8 = undefined;
-    const fd_str = try std.fmt.bufPrintSentinel(&fd_env_buf, "{d}", .{sv[1]}, 0);
-
-    const pid = c.fork();
-    if (pid < 0) return error.ForkFailed;
-    if (pid == 0) {
-        _ = c.close(sv[0]);
-        // Clear FD_CLOEXEC on sv[1] so fusermount3 inherits it
-        const fl = c.fcntl(sv[1], c.F_GETFD, @as(c_int, 0));
-        if (fl >= 0) {
-            _ = c.fcntl(sv[1], c.F_SETFD, fl & ~c.FD_CLOEXEC);
-        }
-        _ = c.setenv("_FUSE_COMMFD", fd_str.ptr, 1);
-        var argv = [_:null]?[*:0]const u8{ "fusermount3", "-o", opts_z.ptr, "--", mp_z.ptr };
-        _ = c.execvp("fusermount3", @ptrCast(&argv));
-        c._exit(127);
-    }
-
-    _ = c.close(sv[1]);
-    sv[1] = -1;
-
-    // Receive fd via SCM_RIGHTS
-    var data_byte: u8 = 0;
-    var iov = c.struct_iovec{
-        .iov_base = &data_byte,
-        .iov_len = 1,
-    };
-    const cmsg_space = c.CMSG_SPACE(@sizeOf(c_int));
-    var cmsg_buf: [64]u8 align(@alignOf(c.struct_cmsghdr)) = std.mem.zeroes([64]u8);
-
-    var msg = std.mem.zeroes(c.struct_msghdr);
-    msg.msg_iov = &iov;
-    msg.msg_iovlen = 1;
-    msg.msg_control = &cmsg_buf;
-    msg.msg_controllen = cmsg_space;
-
-    const rlen = c.recvmsg(sv[0], &msg, 0);
-    _ = c.close(sv[0]);
-    sv[0] = -1;
-
-    var wstatus: c_int = 0;
-    _ = c.waitpid(pid, &wstatus, 0);
-    const code: i32 = if ((wstatus & 0x7f) == 0) (wstatus >> 8) & 0xff else -1;
-    if (code != 0 or rlen <= 0) return error.MountFailed;
-
-    const cmsg = c.CMSG_FIRSTHDR(&msg) orelse return error.MountFailed;
-    if (cmsg.*.cmsg_level != c.SOL_SOCKET or cmsg.*.cmsg_type != c.SCM_RIGHTS) {
-        return error.MountFailed;
-    }
-    var fuse_fd: c_int = -1;
-    const data_ptr: [*]const u8 = @as([*]const u8, @ptrCast(cmsg)) + @sizeOf(c.cmsghdr);
-    @memcpy(std.mem.asBytes(&fuse_fd), data_ptr[0..@sizeOf(c_int)]);
-    if (fuse_fd < 0) return error.MountFailed;
-    return fuse_fd;
 }

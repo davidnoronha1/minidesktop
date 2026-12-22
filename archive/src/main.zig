@@ -393,17 +393,9 @@ fn cmdMount(allocator: Alloc, args: []const []const u8) !u8 {
     };
     defer allocator.free(cache_dir);
 
-    const fsname = basename(archive_real);
-    const fuse_fd = fuse_mount.mountFuse(allocator, mountpoint, fsname) catch |err| {
-        stderrPrint("md-archive: FUSE mount failed: {s}\n", .{@errorName(err)});
-        dialog.showError(allocator, "md-archive", "Failed to mount archive (is FUSE available? is fusermount3 installed?)");
-        return 1;
-    };
-
     var server = fuse_fs.FuseServer.init(
         allocator,
         &archive,
-        fuse_fd,
         mountpoint,
         cache_dir,
         password,
@@ -415,11 +407,16 @@ fn cmdMount(allocator: Alloc, args: []const []const u8) !u8 {
         },
     ) catch |err| {
         stderrPrint("md-archive: failed to initialize FUSE server: {s}\n", .{@errorName(err)});
-        _ = c.close(fuse_fd);
-        fuse_mount.unmount(allocator, mountpoint, true) catch {};
         return 1;
     };
     defer server.deinit();
+
+    const fsname = basename(archive_real);
+    server.mount(fsname) catch |err| {
+        stderrPrint("md-archive: FUSE mount failed: {s}\n", .{@errorName(err)});
+        dialog.showError(allocator, "md-archive", "Failed to mount archive (is FUSE available? is fusermount3 installed?)");
+        return 1;
+    };
 
     // Serve until unmounted / idle / destroyed
     server.serve();

@@ -3,6 +3,24 @@ const sz = @import("sevenzip_sources.zig");
 
 const sevenzip_root = "vendor/7zip";
 
+/// libfuse3 include directories, from pkg-config (fuse3-devel).
+fn fuseIncludeDirs(b: *std.Build) []const []const u8 {
+    const out = b.run(&.{ "pkg-config", "--cflags", "fuse3" });
+    var dirs: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.tokenizeAny(u8, out, " \t\r\n");
+    while (it.next()) |tok| {
+        if (std.mem.startsWith(u8, tok, "-I")) dirs.append(b.allocator, tok[2..]) catch @panic("OOM");
+    }
+    return dirs.toOwnedSlice(b.allocator) catch @panic("OOM");
+}
+
+/// Wires libfuse3 into a module that calls it: headers, the C shim and the library.
+fn addFuse(b: *std.Build, m: *std.Build.Module, flags: []const []const u8) void {
+    for (fuseIncludeDirs(b)) |dir| m.addIncludePath(.{ .cwd_relative = dir });
+    m.addCSourceFiles(.{ .files = &.{"src/fuse_shim.c"}, .flags = flags });
+    m.linkSystemLibrary("fuse3", .{});
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -65,6 +83,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     c_tc.addIncludePath(b.path("src"));
+    for (fuseIncludeDirs(b)) |dir| c_tc.addIncludePath(.{ .cwd_relative = dir });
     const c_mod = c_tc.createModule();
 
     const lib7z_mod = b.createModule(.{
@@ -118,6 +137,7 @@ pub fn build(b: *std.Build) void {
     });
     exe_mod.addIncludePath(b.path("src"));
     exe_mod.addImport("c", c_mod);
+    addFuse(b, exe_mod, c_flags);
     exe_mod.addIncludePath(b.path(sevenzip_root ++ "/CPP/7zip/Bundles/Format7zF"));
     exe_mod.addCSourceFiles(.{
         .root = b.path(sevenzip_root),
@@ -159,6 +179,7 @@ pub fn build(b: *std.Build) void {
     });
     test_mod.addIncludePath(b.path("src"));
     test_mod.addImport("c", c_mod);
+    addFuse(b, test_mod, c_flags);
     test_mod.addIncludePath(b.path(sevenzip_root ++ "/CPP/7zip/Bundles/Format7zF"));
     test_mod.addCSourceFiles(.{
         .root = b.path(sevenzip_root),

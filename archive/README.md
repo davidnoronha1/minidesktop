@@ -21,15 +21,16 @@ Double-clicking an archive (or choosing **Open With > md-archive**) mounts it re
   - **Passwords**: resolved at runtime via `md-dialog` on `PATH` (fallback: `zenity`, then stderr). Kept strictly in memory (zeroed on exit), never in argv, env, logs, or files.
   - **Multivolume**: redirects non-first volumes (`.002`, `.part02.rar`, `.z01`, `.r00`) to the first volume, deduplicates multi-volume selections, and detects missing first or middle volumes with clear error messages naming the expected file.
   - **Safety**: rejects/neutralizes `..`, absolute paths, Windows drive prefixes, and NUL bytes; extracts with `openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` (with component-wise `openat(O_NOFOLLOW)` fallback); read-only FUSE mount rejects mutations with `EROFS`; bomb size sanity checks.
-- **Pure Zig FUSE server (`src/fuse_proto.zig`, `src/fuse_mount.zig`, `src/fuse_fs.zig`)**
-  - Speaks the Linux FUSE kernel protocol directly over `/dev/fuse` (no `libfuse3` headers required).
-  - Unprivileged mount via `fusermount3` using the `_FUSE_COMMFD` socketpair protocol.
-  - Worker thread pool handles requests concurrently (`INIT`, `LOOKUP`, `FORGET`, `BATCH_FORGET`, `GETATTR`, `READLINK`, `OPENDIR`, `READDIR`, `READDIRPLUS`, `RELEASEDIR`, `OPEN`, `READ`, `RELEASE`, `STATFS`, `ACCESS`, `DESTROY`, `INTERRUPT`).
-  - Reuses existing live mounts, cleans up stale `ENOTCONN` mounts, and auto-unmounts after an idle timeout (default 300s, configurable via `--idle-timeout`).
+- **FUSE server via libfuse3 (`src/fuse_fs.zig`, `src/fuse_mount.zig`, `src/fuse_shim.{h,c}`)**
+  - Uses libfuse's low-level API (`fuse3` headers and library, found with `pkg-config --cflags fuse3`). libfuse handles the kernel protocol, the unprivileged mount through `fusermount3`, and the worker threads; this code provides the archive tree and the per-operation replies.
+  - `src/fuse_shim.c` is a small C shim for `fuse_file_info` (bitfields that Zig's C translation cannot represent).
+  - Read-only: every mutating operation replies `EROFS`. `listxattr` returns an empty list, `getxattr` returns `ENODATA`.
+  - Worker threads (8 by default) serve requests concurrently. Reads are cancelled through libfuse interrupts.
+  - Reuses existing live mounts, cleans up stale `ENOTCONN` mounts, and auto-unmounts (lazy) after an idle timeout (default 300s, configurable via `--idle-timeout`).
 
 ## Dependencies
 
-- **Build**: Zig 0.17.1 (`~/.local/bin/zig`), `make`
+- **Build**: Zig 0.17.1 (`~/.local/bin/zig`), `make`, `pkg-config`, libfuse3 development files (`fuse3-devel` on Fedora/RHEL, `libfuse3-dev` on Debian/Ubuntu; the build checks `pkg-config --cflags fuse3`)
 - **Runtime**: `fusermount3` (fuse3), `/dev/fuse`, `thunar` (or `xdg-open` fallback)
 - **Optional**: `md-dialog` (or `zenity`) for GUI password/forms/progress/error dialogs; `python3` for integration tests
 
