@@ -1,0 +1,304 @@
+/* md-pdf overlay, dialogs, toast, and optional Window Controls Overlay styling */
+
+:root {
+  --mdpdf-bg: #1f2228;
+  --mdpdf-surface: #2a2e37;
+  --mdpdf-border: #3d4350;
+  --mdpdf-text: #e8eaed;
+  --mdpdf-muted: #9aa0a6;
+  --mdpdf-accent: #e05252;
+  --mdpdf-accent-hover: #ec6464;
+  --mdpdf-ok: #5cb874;
+  --mdpdf-warn: #e5a93b;
+}
+
+/* Adapt toolbar when running under PWA Window Controls Overlay */
+@media (display-mode: window-controls-overlay) {
+  .toolbar {
+    padding-left: env(titlebar-area-x, 0);
+    padding-right: calc(100vw - env(titlebar-area-x, 0) - env(titlebar-area-width, 100vw));
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .toolbar button,
+  .toolbar input,
+  .toolbar select,
+  .toolbar a,
+  .toolbar .dropdownToolbarButton {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+}
+
+/* Full-screen open-file overlay when no PDF is loaded */
+#mdpdf-open-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--mdpdf-bg);
+  color: var(--mdpdf-text);
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+#mdpdf-open-screen.hidden {
+  display: none;
+}
+
+.mdpdf-card {
+  width: min(520px, 92vw);
+  background: var(--mdpdf-surface);
+  border: 1px solid var(--mdpdf-border);
+  border-radius: 12px;
+  padding: 28px 30px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+.mdpdf-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.mdpdf-header img {
+  width: 36px;
+  height: 36px;
+}
+
+.mdpdf-header h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.mdpdf-header p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--mdpdf-muted);
+}
+
+.mdpdf-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.mdpdf-input {
+  flex: 1;
+  background: var(--mdpdf-bg);
+  color: var(--mdpdf-text);
+  border: 1px solid var(--mdpdf-border);
+  border-radius: 6px;
+  padding: 9px 11px;
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+}
+
+.mdpdf-input:focus {
+  outline: 2px solid var(--mdpdf-accent);
+  outline-offset: -1px;
+}
+
+.mdpdf-btn {
+  background: var(--mdpdf-bg);
+  color: var(--mdpdf-text);
+  border: 1px solid var(--mdpdf-border);
+  border-radius: 6px;
+  padding: 8px 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.mdpdf-btn:hover {
+  background: #343944;
+}
+
+.mdpdf-btn-primary {
+  background: var(--mdpdf-accent);
+  border-color: var(--mdpdf-accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.mdpdf-btn-primary:hover {
+  background: var(--mdpdf-accent-hover);
+}
+
+.mdpdf-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.mdpdf-hint {
+  font-size: 12px;
+  color: var(--mdpdf-muted);
+}
+
+.mdpdf-error {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(224, 82, 82, 0.16);
+  border: 1px solid rgba(224, 82, 82, 0.45);
+  color: #ffb3b3;
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.mdpdf-error.hidden {
+  display: none;
+}
+
+.mdpdf-recent {
+  margin-top: 16px;
+  border-top: 1px solid var(--mdpdf-border);
+  padding-top: 12px;
+}
+
+.mdpdf-recent h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--mdpdf-muted);
+}
+
+.mdpdf-recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.mdpdf-recent-list button {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: var(--mdpdf-text);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mdpdf-recent-list button:hover {
+  background: var(--mdpdf-bg);
+  border-color: var(--mdpdf-border);
+}
+
+/* Modal dialogs (Save As / Conflict) */
+.mdpdf-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.mdpdf-modal-backdrop.hidden {
+  display: none;
+}
+
+.mdpdf-modal {
+  width: min(460px, 92vw);
+  background: var(--mdpdf-surface);
+  color: var(--mdpdf-text);
+  border: 1px solid var(--mdpdf-border);
+  border-radius: 10px;
+  padding: 20px 22px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+}
+
+.mdpdf-modal h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+
+.mdpdf-modal p {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--mdpdf-muted);
+  line-height: 1.45;
+}
+
+.mdpdf-modal-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* Toast notifications */
+#mdpdf-toast {
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  z-index: 9900;
+  padding: 8px 14px;
+  border-radius: 7px;
+  background: var(--mdpdf-surface);
+  color: var(--mdpdf-text);
+  border: 1px solid var(--mdpdf-border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  pointer-events: none;
+}
+
+#mdpdf-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+#mdpdf-toast.ok {
+  border-color: var(--mdpdf-ok);
+}
+
+#mdpdf-toast.err {
+  border-color: var(--mdpdf-accent);
+}
+
+#mdpdf-toast.warn {
+  border-color: var(--mdpdf-warn);
+}
+
+/* Subtle drop indicator */
+body.mdpdf-dragover::after {
+  content: "Drop PDF to open";
+  position: fixed;
+  inset: 12px;
+  z-index: 9800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(31, 34, 40, 0.85);
+  border: 2px dashed var(--mdpdf-accent);
+  border-radius: 12px;
+  color: var(--mdpdf-text);
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 20px;
+  font-weight: 600;
+  pointer-events: none;
+}

@@ -1,0 +1,33 @@
+{
+  "appId": "org.minidesktop.pdf",
+  "appName": "md-pdf",
+  "port": 5189,
+  "fileServer": true,
+  "appDirectory": "./dist",
+  "loadLibrary": [
+    "./dist/native/libnative.so"
+  ],
+  "pwa": false,
+  "permissions": {
+    "functions": [
+      "open_file",
+      "revoke_file",
+      "save_file",
+      "stat_file"
+    ],
+    "strictOrigin": true,
+    "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:* blob: data:; manifest-src 'self'; base-uri 'none'; form-action 'none';",
+    "sandbox": {
+      "enabled": true,
+      "allowSubprocess": false,
+      "filesystem": {
+        "allowRead": [],
+        "allowWrite": []
+      },
+      "network": {
+        "allowConnect": false,
+        "allowBind": false
+      }
+    }
+  }
+}
