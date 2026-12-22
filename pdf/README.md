@@ -12,7 +12,7 @@ Fast, native-feeling PDF viewer and annotator for **minidesktop**, built on Mozi
 ## Dependencies
 
 - Linux (x86_64/arm64) with Landlock LSM recommended (tested on ABI v7)
-- Zig `0.17.x` (uses `../../aerogel` as a Zig path dependency)
+- Zig `0.17.x` (uses the `aerogel` submodule at `../aerogel` as a Zig path dependency)
 - `/usr/bin/chromium` (or another Chromium-family browser supported by aerogel)
 - Python 3 (only at build time to assemble `dist/` from vendored `vendor/pdfjs/`)
 - No Node.js, npm, or bun required.

@@ -53,7 +53,7 @@ lacks), markdown/document viewer.
 
 ## Aerogel's role
 
-aerogel (`../aerogel`) is the runtime for browser-based tools: it launches Chromium, injects the
+aerogel (the `aerogel/` submodule) is the runtime for browser-based tools: it launches Chromium, injects the
 bridge and exposes native functions. Today it runs one host process per app. The next step for
 aerogel is a **shared host mode**: one long-lived process that serves many tools' windows and
 loads their native modules lazily. Tool launchers then become thin clients of that host.

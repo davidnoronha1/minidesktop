@@ -3,7 +3,7 @@
     .version = "0.0.1",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
-        .aerogel = .{ .path = "../../aerogel" },
+        .aerogel = .{ .path = "../aerogel" },
     },
     .paths = .{""},
     .fingerprint = 0x4561d862b1197329,

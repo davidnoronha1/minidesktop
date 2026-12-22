@@ -3,7 +3,7 @@
 Minimal zenity-compatible dialog tool for [minidesktop](../VISION.md). Written in Zig 0.17.1 with a frontend-independent core and two swappable UI layers:
 
 - **GTK3 frontend** (Linux, default on): loads `libgtk-3.so.0` at runtime via `dlopen` (no dev headers required, links only libc).
-- **Web frontend** (cross-platform, opt-in via `-Dweb=true`): renders plain HTML/CSS/JS dialogs in a Chromium `--app` window via the `aerogel` Zig library (`../../aerogel`), including a real-path file browser.
+- **Web frontend** (cross-platform, opt-in via `-Dweb=true`): renders plain HTML/CSS/JS dialogs in a Chromium `--app` window via the `aerogel` Zig library (the `aerogel` submodule at `../aerogel`), including a real-path file browser.
 
 ## Supported subset
 
@@ -71,11 +71,11 @@ zig build -Doptimize=ReleaseSmall -Dgtk=true  -Dweb=true    # Both frontends
 
 ### Web frontend & future daemon mode
 
-The web frontend imports `aerogel` as a Zig library dependency (`.path = "../../aerogel"`), embeds [src/ui/dialog.html](src/ui/dialog.html), serves authenticated `/_md/*` JSON endpoints (checked against `Origin` and a per-process 128-bit `X-MD-Token`), and pushes live progress/timeout/close events over aerogel's WebSocket bridge (`bridge.enqueueMessage("md-dialog", ...)` → `window.aerogel.onMessage("md-dialog", ...)`).
+The web frontend imports `aerogel` as a Zig library dependency (`.path = "../aerogel"`, the `aerogel` submodule), embeds [src/ui/dialog.html](src/ui/dialog.html), serves authenticated `/_md/*` JSON endpoints (checked against `Origin` and a per-process 128-bit `X-MD-Token`), and pushes live progress/timeout/close events over aerogel's WebSocket bridge (`bridge.enqueueMessage("md-dialog", ...)` → `window.aerogel.onMessage("md-dialog", ...)`).
 
 Today `launchAerogelTransport()` in [src/web_frontend.zig](src/web_frontend.zig) spawns an in-process `aerogel.App` (cold Chromium per invocation). When minidesktop's shared warm aerogel daemon (`daemon-mode`) is ready, only that helper needs to change to send a launch request over the daemon socket.
 
-Notes on current aerogel limitations (since `../../aerogel` is unmodified):
+Notes on current aerogel limitations (the `aerogel` submodule is used unmodified):
 - Aerogel writes `[INFO]`/`[DEBUG]` logs to stderr (stdout remains clean for dialog answers).
 - Aerogel's `launch.zig` launches Chromium with `--app=http://localhost:<port>/` without `--class` or `--window-size`, so on Wayland/niri Chromium reports `app_id = "chrome-localhost__-Default"` and ignores `window.resizeTo()` on tiled surfaces.
 - Aerogel calls `Page.reload` once after attaching CDP; the page avoids sending a cancel beacon on `pagehide` and relies on explicit Cancel/Escape RPC plus `waitpid(browser_pid, WNOHANG)` for window close detection.
