@@ -7,8 +7,8 @@ temporary directory, so no real browser profile or window is ever touched.
 import base64
 import http.server
 import json
-import os
 import re
+import os
 import shutil
 import socket
 import struct
@@ -21,34 +21,25 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WEB = ROOT / "web"
+DIST = ROOT / "dist"  # the built app (make dist): the same files the installed app serves
 CHROMIUM = shutil.which("chromium") or "/usr/bin/chromium"
 
 
 class Site:
-    """Serves web/, `/_aerogel/file/<token>` for `tokens`, and `prefix -> dir` in `static`."""
+    """Serves dist/ and `prefix -> dir` in `static` (test images the page may read)."""
 
-    def __init__(self, tokens=None, static=None):
-        self.tokens = dict(tokens or {})  # token -> absolute file path
+    def __init__(self, static=None):
         self.static = dict(static or {})  # URL prefix (ending in /) -> directory
         site = self
 
         class Handler(http.server.SimpleHTTPRequestHandler):
             def __init__(self, *a, **kw):
-                super().__init__(*a, directory=str(WEB), **kw)
+                super().__init__(*a, directory=str(DIST), **kw)
 
             def log_message(self, *a):
                 pass
 
             def do_GET(self):
-                m = re.match(r"^/_aerogel/file/([0-9a-f]{32})$", self.path)
-                if m and m.group(1) in site.tokens:
-                    data = Path(site.tokens[m.group(1)]).read_bytes()
-                    self.send_response(200)
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
-                    return
                 for prefix, folder in site.static.items():
                     if self.path.startswith(prefix):
                         name = urllib.parse.unquote(self.path[len(prefix):].split("?")[0])

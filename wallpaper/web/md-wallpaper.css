@@ -243,6 +243,17 @@ input[type="number"] {
   flex-wrap: wrap;
 }
 
+.start-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.start-fallback p {
+  margin: 0;
+}
+
 .drop-zone {
   display: flex;
   flex-direction: column;

@@ -36,6 +36,11 @@
           <button id="start-file" class="btn btn-primary" type="button">Select file…</button>
           <button id="start-folder" class="btn" type="button">Open folder…</button>
         </div>
+        <div class="start-fallback">
+          <button id="start-choose" class="btn btn-ghost" type="button">Choose folder…</button>
+          <input id="input-folder" type="file" webkitdirectory hidden aria-label="Folder of images" />
+          <p class="muted">If Open folder… refuses a folder such as Downloads or your home folder, use this instead. It lists the images read-only and does not remember the folder.</p>
+        </div>
         <div id="drop-zone" class="drop-zone">
           <span>Drop an image or a folder here</span>
           <span class="muted">Works from your file manager, on this page or while browsing</span>

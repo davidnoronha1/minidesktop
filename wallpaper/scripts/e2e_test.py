@@ -7,12 +7,12 @@ folder with the generated test images and return its handles. Drag and drop is
 driven with synthetic drop events whose DataTransfer items return those same
 OPFS handles from getAsFileSystemHandle(). Everything else is the real app.
 
-Checks: start page, folder grid and thumbnails, subfolders toggle, undecodable
-file, remembered folder offered on the start page after reload, viewer zoom/pan
-keys and navigation, wallpaper layouts, the assumed $HOME path, resolution and
-setter controls, the launch-argument path (a file handed over by the launcher,
-read-only), Select file, and dropping a folder or a file on the start page and
-while browsing.
+Checks: start page, service worker cache, folder grid and thumbnails, subfolders toggle,
+undecodable file, remembered folder offered on the start page after reload, viewer zoom/pan
+keys and navigation, wallpaper layouts, the assumed $HOME path, resolution and setter
+controls, the launchQueue path (files handed over by the installed app, as handles), the
+folder fallback (a real webkitdirectory input), a dropped folder entry (webkitGetAsEntry),
+Select file, and dropping a folder or a file on the start page and while browsing.
 
 Writes screenshots into docs/. Never opens a window on the user's screen.
 """
@@ -235,6 +235,13 @@ def run_start_page(site, top):
         chrome.add_init_script(picker_shim(top, []))
         chrome.navigate(site.url)
         chrome.wait_for("document.getElementById('view-start').hidden === false", what="start page")
+        # The service worker precaches the bundle; wait for it, then the cache must hold the app.
+        chrome.wait_for("navigator.serviceWorker.ready.then(() => true)", what="service worker ready")
+        cached = chrome.wait_for(
+            "caches.keys().then(async (ks) => { for (const k of ks) { if (k.startsWith('md-wallpaper-') && await (await caches.open(k)).match('/md-wallpaper.js')) return k; } return false; })",
+            what="precached app",
+        )
+        check(str(cached).startswith("md-wallpaper-"), f"the service worker caches the app: {cached}")
         check(chrome.evaluate("document.getElementById('start-recent-wrap').hidden") is True, "no recent folders on a fresh start")
         chrome.screenshot(DOCS / "start.png")
 
@@ -267,34 +274,112 @@ def run_start_page(site, top):
         chrome.close()
 
 
-def run_launch(site):
+LAUNCH_SHIM = """
+window.__errors = []; window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
+window.__consumer = null;
+Object.defineProperty(window, 'launchQueue', { configurable: true, value: { setConsumer(cb) { window.__consumer = cb; } } });
+"""
+
+
+def run_launch(site, top):
+    """The installed app receives files through launchQueue, as handles (never paths)."""
     chrome = Chromium(width=1920, height=1080, dpr=1)
     try:
-        token = "0123456789abcdef0123456789abcdef"
-        chrome.add_init_script(
-            "window.__errors = []; window.addEventListener('error', (e) => window.__errors.push(String(e.message)));"
-            "window.aerogel = { ready: Promise.resolve(),"
-            f" launchArgs: {{ files: [{{ path: '/home/u/Pictures/sky.png', token: '{token}', size: 35979, read: true, write: false }}] }},"
-            " fileUrl: (t) => '/_aerogel/file/' + t, onLaunch(cb) { return () => {}; } };"
-        )
+        chrome.add_init_script(LAUNCH_SHIM + picker_shim(top, []))
         chrome.navigate(site.url)
+        chrome.wait_for("document.getElementById('view-start').hidden === false && window.__consumer !== null", what="launch consumer registered")
+        check(True, "the page registers a launchQueue consumer")
+        # A launch without files leaves the start page where it is.
+        chrome.evaluate("window.__consumer({ files: [] })")
+        check(chrome.evaluate("document.getElementById('view-start').hidden") is False, "a launch without files keeps the start page")
+        chrome.evaluate(
+            "(async () => { const dir = await window.__fillWallpapers();"
+            " await window.__consumer({ files: [await dir.getFileHandle('landscape-1920x1080.png')] }); })()"
+        )
         chrome.wait_for("document.getElementById('view-viewer').hidden === false && document.getElementById('viewer-img').naturalWidth === 1920", what="launch file opens")
-        check(True, "a launch-argument file opens straight into the viewer")
+        check(True, "a file handed over by launchQueue opens straight into the viewer")
         press(chrome, "w", "KeyW", 87)
         chrome.wait_for("document.getElementById('view-wallpaper').hidden === false", what="wallpaper from launch file")
         cmd = chrome.evaluate("document.getElementById('cmd-shell').textContent")
-        check("/home/u/Pictures/sky.png" in cmd and "$HOME" not in cmd, f"launch file keeps its real path: {cmd}")
+        check('"$HOME/Pictures/landscape-1920x1080.png"' in cmd, f"a launched file has no path, so it uses the assumed path: {cmd}")
         note = chrome.evaluate("document.getElementById('cmd-note').textContent")
-        check("from the command line" in note, "the note says the path came from the command line")
+        check("Assumed path" in note, "the note says the path is assumed")
         press(chrome, "Escape", "Escape", 27)
         chrome.wait_for("document.getElementById('view-viewer').hidden === false", what="back to viewer")
         press(chrome, "Escape", "Escape", 27)
         chrome.wait_for("document.querySelectorAll('.thumb-card').length === 1", what="launch files in the grid")
-        check(True, "the launch file is also listed in the grid")
+        check(True, "the launched file is also listed in the grid")
         errors = chrome.evaluate("window.__errors")
         check(not errors, f"no page errors on the launch path: {errors}")
     finally:
         chrome.close()
+
+
+def run_fallbacks(site, top, sub):
+    """The folder fallback (a real webkitdirectory input) and a dropped folder entry."""
+    chrome = Chromium(width=1920, height=1080, dpr=1)
+    try:
+        chrome.add_init_script(picker_shim(top, sub))
+        chrome.navigate(site.url)
+        chrome.wait_for("document.getElementById('view-start').hidden === false", what="start page")
+        check(chrome.evaluate("!!document.getElementById('start-choose') && document.getElementById('input-folder').webkitdirectory === true"), "the start page offers a folder input")
+
+        # Choose folder…: the browser's own file input, given the real test folder.
+        doc = chrome.call([("DOM.getDocument", {"depth": 1})])[0]["root"]["nodeId"]
+        node = chrome.call([("DOM.querySelector", {"nodeId": doc, "selector": "#input-folder"})])[0]["nodeId"]
+        chrome.call([("DOM.setFileInputFiles", {"nodeId": node, "files": [str(TESTDATA)]})])
+        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {len(top)}", what="input folder listing")
+        check(True, "Choose folder… lists the folder's top-level images")
+        check(chrome.evaluate("document.getElementById('recursive-wrap').hidden") is False, "the Subfolders toggle is offered for the folder")
+        chrome.evaluate("document.getElementById('chk-recursive').click()")
+        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {len(top) + len(sub)}", what="input folder subfolders")
+        check(True, "Subfolders reveals nested images in a chosen folder")
+        chrome.evaluate("document.getElementById('chk-recursive').click()")
+        chrome.wait_for("document.getElementById('header-title').textContent === 'testdata'", what="folder name")
+        check(True, "the chosen folder is named in the header")
+        chrome.wait_for("document.querySelectorAll('.thumb-card canvas:not([hidden])').length >= 1", what="thumbnails from the input folder")
+        check(True, "thumbnails load for the chosen folder")
+        errors = chrome.evaluate("window.__errors")
+        check(not errors, f"no page errors in the folder fallback: {errors}")
+    finally:
+        chrome.close()
+
+    # A dropped folder given as a directory entry (webkitGetAsEntry), read without the picker.
+    chrome = Chromium(width=1920, height=1080, dpr=1)
+    try:
+        chrome.add_init_script(picker_shim(top, sub) + ENTRY_JS)
+        chrome.navigate(site.url)
+        chrome.wait_for("document.getElementById('view-start').hidden === false", what="start page again")
+        chrome.evaluate(
+            """(async () => {
+              const dir = await window.__fillWallpapers();
+              const entry = await window.__toEntry(dir);
+              const ev = new Event('drop', { bubbles: true, cancelable: true });
+              ev.dataTransfer = { types: ['Files'], files: [], items: [{ kind: 'file', webkitGetAsEntry: () => entry }] };
+              window.dispatchEvent(ev);
+            })()"""
+        )
+        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {len(top) + 1}", what="dropped folder entry")
+        check(chrome.evaluate("document.getElementById('header-title').textContent") == "Wallpapers", "a dropped folder entry opens as the library")
+        errors = chrome.evaluate("window.__errors")
+        check(not errors, f"no page errors on the dropped entry path: {errors}")
+    finally:
+        chrome.close()
+
+
+ENTRY_JS = """
+window.__toEntry = async function toEntry(h) {
+  if (h.kind === 'file') {
+    return { isFile: true, isDirectory: false, name: h.name, file: (ok, err) => h.getFile().then(ok, err) };
+  }
+  const kids = [];
+  for await (const c of h.values()) kids.push(await window.__toEntry(c));
+  return {
+    isFile: false, isDirectory: true, name: h.name,
+    createReader: () => { let served = false; return { readEntries: (ok) => { const batch = served ? [] : kids; served = true; setTimeout(() => ok(batch), 0); } }; },
+  };
+};
+"""
 
 
 def main() -> int:
@@ -303,13 +388,12 @@ def main() -> int:
         subprocess.run([sys.executable, str(ROOT / "scripts" / "make_testdata.py"), str(TESTDATA)], check=True)
     top = files_in(TESTDATA)
     sub = files_in(TESTDATA / "subfolder")
-    launch_file = TESTDATA / "landscape-1920x1080.png"
-    token = "0123456789abcdef0123456789abcdef"
-    site = Site(tokens={token: str(launch_file)}, static={"/_testdata/": str(TESTDATA)})
+    site = Site(static={"/_testdata/": str(TESTDATA)})
     try:
         run_library(site, top, sub)
         run_start_page(site, top)
-        run_launch(site)
+        run_launch(site, top)
+        run_fallbacks(site, top, sub)
     finally:
         site.close()
     print()

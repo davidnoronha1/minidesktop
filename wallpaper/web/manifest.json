@@ -2,15 +2,22 @@
   "name": "md-wallpaper",
   "short_name": "Wallpaper",
   "description": "Image viewer and wallpaper layout previewer",
+  "id": "/",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#14151c",
   "theme_color": "#1e1f2a",
+  "launch_handler": { "client_mode": "navigate-new" },
   "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "file_handlers": [
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
+      "action": "/",
+      "accept": {
+        "image/*": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".svg"]
+      }
     }
   ]
 }

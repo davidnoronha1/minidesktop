@@ -1,8 +1,16 @@
 // md-wallpaper: an image viewer with a wallpaper layout previewer.
-// Views: grid (a folder or launch files), viewer (one image), wallpaper (layouts).
-// Everything runs in the page; the launcher only grants the files it was given.
+// Views: grid (a folder or files), viewer (one image), wallpaper (layouts).
+// A front-end-only installed web app: no native side, nothing runs but this page.
 
-import { ensureReadPermission, launchItems, listFolder, pickedFileItem, recentFolders, rememberFolder } from "./library.js";
+import {
+  droppedFolderItems,
+  ensureReadPermission,
+  inputFolderItems,
+  listFolder,
+  pickedFileItem,
+  recentFolders,
+  rememberFolder,
+} from "./library.js";
 import { createThumbGrid } from "./thumbs.js";
 import { createViewer } from "./viewer.js";
 import { closeWallpaper, initWallpaper, openWallpaper, wallpaperKey } from "./wallpaper.js";
@@ -13,18 +21,12 @@ const IMAGE_ACCEPT = { "image/*": IMAGE_EXTENSIONS.map((ext) => `.${ext}`) };
 const $ = (id) => document.getElementById(id);
 
 const state = {
-  source: null, // { kind: "folder" | "launch", name, handle?, items }
+  source: null, // { kind: "folder", handle } or { kind: "tree", all } ; both have name, items, folder, canRecurse
   recursive: false,
   view: "grid",
   index: -1,
   pendingRecent: null, // a remembered folder that still needs permission
 };
-
-function fileUrl(token) {
-  return window.aerogel && typeof window.aerogel.fileUrl === "function"
-    ? window.aerogel.fileUrl(token)
-    : `${location.origin}/_aerogel/file/${token}`;
-}
 
 function currentItem() {
   return state.source && state.source.items[state.index];
@@ -47,7 +49,7 @@ function updateHeader() {
     const n = state.source ? state.source.items.length : 0;
     sub.textContent = state.source ? `${n} image${n === 1 ? "" : "s"}` : "";
   }
-  $("recursive-wrap").hidden = !(state.source && state.source.kind === "folder" && state.view === "grid");
+  $("recursive-wrap").hidden = !(state.source && state.source.canRecurse && state.view === "grid");
 }
 
 function setGridStatus(text) {
@@ -73,7 +75,7 @@ function say(text) {
   else setGridStatus(text);
 }
 
-// --- Folder and launch sources --------------------------------------------------
+// --- Folder and file sources ----------------------------------------------------
 
 async function refreshRecents() {
   const sel = $("recent-select");
@@ -95,7 +97,8 @@ async function loadSource() {
   const src = state.source;
   setGridStatus(`Scanning ${src.name}…`);
   try {
-    if (src.kind === "folder") src.items = await listFolder(src.handle, { recursive: state.recursive });
+    if (src.handle) src.items = await listFolder(src.handle, { recursive: state.recursive });
+    else src.items = src.all.filter((item) => state.recursive || !item.relPath.includes("/"));
   } catch (err) {
     setGridStatus(`Could not read ${src.name}: ${err.message || err}`);
     return;
@@ -104,7 +107,7 @@ async function loadSource() {
   thumbs.setItems(src.items);
   setGridStatus(
     src.items.length === 0
-      ? src.kind === "folder"
+      ? src.folder
         ? `No images in ${src.name}${state.recursive ? " (including subfolders)" : ""}.`
         : "No images."
       : ""
@@ -112,8 +115,17 @@ async function loadSource() {
   updateHeader();
 }
 
+/** A list of items already in memory: a folder read by the fallback, or files. */
+function useTree(name, all, { folder }) {
+  state.source = { kind: "tree", name, folder, canRecurse: folder, all, items: [] };
+  state.pendingRecent = null;
+  $("btn-reopen").hidden = true;
+  showView("grid");
+  loadSource();
+}
+
 async function useFolder(handle) {
-  state.source = { kind: "folder", name: handle.name, handle, items: [] };
+  state.source = { kind: "folder", name: handle.name, handle, folder: true, canRecurse: true, items: [] };
   state.pendingRecent = null;
   $("btn-reopen").hidden = true;
   showView("grid");
@@ -127,7 +139,7 @@ async function openFolderPicker() {
   try {
     handle = await window.showDirectoryPicker({ mode: "read" });
   } catch (err) {
-    if (err.name !== "AbortError") say(`Could not open folder: ${err.message || err}`);
+    if (err.name !== "AbortError") say(`Could not open folder: ${err.message || err}. Try Choose folder… instead.`);
     return;
   }
   await useFolder(handle);
@@ -140,14 +152,18 @@ async function useFiles(handles) {
     say("No images there. md-wallpaper opens PNG, JPEG, GIF, WebP, BMP, AVIF and SVG files.");
     return;
   }
+  const all = images.map(pickedFileItem);
   state.source = {
-    kind: "file",
+    kind: "tree",
     name: images.length === 1 ? images[0].name : `${images.length} images`,
-    items: images.map(pickedFileItem),
+    folder: false,
+    canRecurse: false,
+    all,
+    items: all,
   };
   state.pendingRecent = null;
   $("btn-reopen").hidden = true;
-  thumbs.setItems(state.source.items);
+  thumbs.setItems(all);
   showViewer(0);
 }
 
@@ -170,9 +186,15 @@ async function openFilePicker() {
  * viewer). The handles are requested inside the drop event, as the browser requires.
  */
 async function handleDrop(dataTransfer) {
-  const pending = [...((dataTransfer && dataTransfer.items) || [])]
-    .filter((item) => item.kind === "file" && typeof item.getAsFileSystemHandle === "function")
-    .map((item) => item.getAsFileSystemHandle());
+  const items = [...((dataTransfer && dataTransfer.items) || [])].filter((item) => item.kind === "file");
+  // Entries are taken synchronously, as the drop event requires; they stay readable afterwards.
+  const entries = items.map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null));
+  const dirEntry = entries.find((e) => e && e.isDirectory);
+  if (dirEntry) {
+    await useDroppedFolder(dirEntry);
+    return;
+  }
+  const pending = items.filter((item) => typeof item.getAsFileSystemHandle === "function").map((item) => item.getAsFileSystemHandle());
   const settled = await Promise.allSettled(pending);
   const handles = settled.filter((r) => r.status === "fulfilled" && r.value).map((r) => r.value);
   if (handles.length === 0) {
@@ -187,6 +209,29 @@ async function handleDrop(dataTransfer) {
   await useFiles(handles);
 }
 
+/** A dropped folder, read through its entry: works where the folder picker refuses it. */
+async function useDroppedFolder(dirEntry) {
+  showView("grid");
+  setGridStatus(`Reading ${dirEntry.name}…`);
+  let all;
+  try {
+    all = await droppedFolderItems(dirEntry);
+  } catch (err) {
+    setGridStatus(`Could not read ${dirEntry.name}: ${err.message || err}`);
+    return;
+  }
+  useTree(dirEntry.name, all, { folder: true });
+}
+
+/** The fallback folder button: an <input webkitdirectory>, read-only, not remembered. */
+function useInputFolder(fileList) {
+  const files = [...(fileList || [])];
+  if (files.length === 0) return;
+  const all = inputFolderItems(files);
+  const name = (files[0].webkitRelativePath || "").split("/")[0] || "Folder";
+  useTree(name, all, { folder: true });
+}
+
 /** Opens a remembered folder, or offers a one-click re-grant if permission lapsed. */
 async function openRecent(record, { ask = false } = {}) {
   if (await ensureReadPermission(record.handle, { ask })) {
@@ -196,7 +241,7 @@ async function openRecent(record, { ask = false } = {}) {
     return;
   }
   state.pendingRecent = record;
-  state.source = { kind: "folder", name: record.name, handle: record.handle, items: [] };
+  state.source = { kind: "folder", name: record.name, handle: record.handle, folder: true, canRecurse: true, items: [] };
   thumbs.setItems([]);
   showView("grid");
   $("btn-reopen").textContent = `Reopen ${record.name}`;
@@ -222,16 +267,6 @@ async function refreshStartRecents() {
     })
   );
   $("start-recent-wrap").hidden = rows.length === 0;
-}
-
-function openLaunchFiles(files) {
-  if (!Array.isArray(files) || files.length === 0) return false;
-  state.source = { kind: "launch", name: "Opened files", items: launchItems(files, fileUrl) };
-  state.pendingRecent = null;
-  $("btn-reopen").hidden = true;
-  thumbs.setItems(state.source.items);
-  showViewer(0);
-  return true;
 }
 
 // --- Viewer and wallpaper views --------------------------------------------------
@@ -345,7 +380,12 @@ function bindEvents() {
   });
   $("chk-recursive").addEventListener("change", (e) => {
     state.recursive = e.target.checked;
-    if (state.source && state.source.kind === "folder") loadSource();
+    if (state.source && state.source.canRecurse) loadSource();
+  });
+  $("start-choose").addEventListener("click", () => $("input-folder").click());
+  $("input-folder").addEventListener("change", (e) => {
+    useInputFolder(e.target.files);
+    e.target.value = ""; // let the same folder be picked again
   });
 
   $("btn-to-grid").addEventListener("click", showGrid);
@@ -415,19 +455,9 @@ async function init() {
   bindDrop();
   showView("start");
 
-  // Files named on the command line (or handed over to a reused window).
-  const aerogel = window.aerogel;
-  if (aerogel) {
-    try {
-      await aerogel.ready;
-    } catch {}
-    const args = aerogel.launchArgs;
-    if (args && openLaunchFiles(args.files)) return;
-    if (typeof aerogel.onLaunch === "function") {
-      aerogel.onLaunch((next) => {
-        if (next && Array.isArray(next.files)) openLaunchFiles(next.files);
-      });
-    }
+  // The service worker caches every asset at install, so the app runs offline from the cache.
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch((err) => console.error("md-wallpaper: service worker failed", err));
   }
 
   // No files given: the start page, with recent folders one click away.
@@ -435,3 +465,13 @@ async function init() {
 }
 
 init();
+
+// Files handed over by the OS (double-click, `md-wallpaper file.png`, "Open with"). Each launch
+// is a file handle, never a path. A launch without files leaves the start page showing.
+if ("launchQueue" in window) {
+  window.launchQueue.setConsumer(async (params) => {
+    const handles = (params && params.files) || [];
+    if (handles.length === 0) return;
+    await useFiles(handles);
+  });
+}

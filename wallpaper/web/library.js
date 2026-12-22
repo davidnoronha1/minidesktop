@@ -1,9 +1,14 @@
-// Image sources: a folder the user picked (File System Access API, read-only)
-// or files the launcher granted read-only through aerogel.
+// Image sources, all read-only:
+//  - a folder the user picked with the File System Access API (remembered between runs);
+//  - files handed over one at a time: the file picker, a drop, or the installed app's
+//    launchQueue. These are file handles; the page never gets a real path;
+//  - a folder read through <input type="file" webkitdirectory> or a dropped folder entry
+//    (webkitGetAsEntry). These work where the folder picker refuses a folder (Chromium blocks
+//    ~/Downloads and the home folder there). They are not remembered.
 //
-// An item is { name, relPath, folderName, path, getFile(), size, dims, format }.
-// `path` is the absolute path a wallpaper command should use: the real path
-// for launch files, and an assumed $HOME/Pictures/... path for folder files.
+// An item is { name, relPath, folderName, path, format, size, dims, getFile() }. `path` is the
+// absolute path a wallpaper command should use. The page never sees a real path, so every item
+// gets an assumed $HOME/Pictures/... path (see assumedImagePath).
 
 import { assumedImagePath } from "./backends.js";
 import { extensionOf, isImageName } from "./imageinfo.js";
@@ -84,10 +89,9 @@ async function* walk(dir, prefix, recursive) {
 export async function listFolder(handle, { recursive = false } = {}) {
   const items = [];
   for await (const { entry, rel } of walk(handle, "", recursive)) {
-    items.push(folderItem(handle.name, rel, entry));
+    items.push(folderItem(handle.name, rel, () => entry.getFile(), 0));
   }
-  items.sort((a, b) => a.relPath.localeCompare(b.relPath, undefined, { numeric: true, sensitivity: "base" }));
-  return items;
+  return sortItems(items);
 }
 
 /**
@@ -95,10 +99,10 @@ export async function listFolder(handle, { recursive = false } = {}) {
  * it is treated like a folder image at the top of ~/Pictures.
  */
 export function pickedFileItem(fileHandle) {
-  return folderItem("", fileHandle.name, fileHandle);
+  return folderItem("", fileHandle.name, () => fileHandle.getFile(), 0);
 }
 
-function folderItem(folderName, relPath, fileHandle) {
+function folderItem(folderName, relPath, getFile, size) {
   const parts = relPath.split("/");
   return {
     name: parts[parts.length - 1],
@@ -106,28 +110,65 @@ function folderItem(folderName, relPath, fileHandle) {
     folderName,
     path: assumedImagePath(folderName, relPath),
     format: extensionOf(relPath),
-    size: 0,
+    size: size || 0,
     dims: null,
-    getFile: () => fileHandle.getFile(),
+    getFile,
   };
 }
 
+const isHidden = (name) => name.startsWith(".");
+
 /**
- * Items for files granted by the launcher. `launchArgs.files` entries carry
- * the absolute path and a token that /_aerogel/file/<token> serves read-only.
+ * Items for a folder read through <input webkitdirectory>. Every image is returned, nested
+ * ones included, so the Subfolders toggle can filter without reading again.
  */
-export function launchItems(files, fileUrl) {
-  return files.map((f) => ({
-    name: f.path.split("/").pop() || f.path,
-    relPath: f.path.split("/").pop() || f.path,
-    folderName: "",
-    path: f.path,
-    format: extensionOf(f.path),
-    size: Number(f.size || 0),
-    dims: null,
-    getFile: () => fetch(fileUrl(f.token)).then((r) => {
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return r.blob();
-    }),
-  }));
+export function inputFolderItems(files) {
+  const items = [];
+  for (const file of files) {
+    const parts = (file.webkitRelativePath || file.name).split("/");
+    const rel = parts.slice(1);
+    if (rel.length === 0 || rel.some(isHidden) || !isImageName(file.name)) continue;
+    items.push(folderItem(parts[0], rel.join("/"), () => Promise.resolve(file), file.size));
+  }
+  return sortItems(items);
 }
+
+/**
+ * Items for a dropped folder entry (from DataTransferItem.webkitGetAsEntry). Reads every
+ * level, so Subfolders can filter afterwards. The files are read only when an item is opened.
+ */
+export async function droppedFolderItems(dirEntry) {
+  const items = [];
+  const readAll = (reader) =>
+    new Promise((resolve, reject) => {
+      const out = [];
+      const next = () =>
+        reader.readEntries((batch) => {
+          if (batch.length === 0) resolve(out);
+          else {
+            out.push(...batch);
+            next();
+          }
+        }, reject);
+      next();
+    });
+  const fileOf = (entry) => new Promise((resolve, reject) => entry.file(resolve, reject));
+  async function walk(dir, prefix) {
+    for (const entry of await readAll(dir.createReader())) {
+      if (isHidden(entry.name)) continue;
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isFile) {
+        if (isImageName(entry.name)) items.push(folderItem(dirEntry.name, rel, () => fileOf(entry), 0));
+      } else if (entry.isDirectory) {
+        await walk(entry, rel);
+      }
+    }
+  }
+  await walk(dirEntry, "");
+  return sortItems(items);
+}
+
+function sortItems(items) {
+  return items.sort((a, b) => a.relPath.localeCompare(b.relPath, undefined, { numeric: true, sensitivity: "base" }));
+}
+
