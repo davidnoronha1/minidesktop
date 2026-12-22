@@ -102,9 +102,9 @@ function System() {
   const system = state.system.value;
   if (!system) return null;
   return html`
-    <${Stat} panel="cpu" icon="󰻠" value=${system.cpu} />
-    <${Stat} panel="memory" icon="󰍛" value=${system.mem} />
-    <${Stat} panel="vram" icon="󰢮" value=${system.vram} />`;
+    <${Stat} panel="cpu" icon=${"\ue026"} value=${system.cpu} />
+    <${Stat} panel="memory" icon=${"\ue021"} value=${system.mem} />
+    <${Stat} panel="vram" icon=${"\ue09f"} value=${system.vram} />`;
 }
 
 function Bluetooth() {
@@ -113,7 +113,7 @@ function Bluetooth() {
   const connected = bt.devices.filter((d) => d.connected);
   const title = connected.map((d) => `${d.name}${d.battery === null ? "" : `: ${d.battery}%`}`).join("\n");
   return html`<button class="bluetooth" title=${title || "Bluetooth"} onClick=${() => openPanel("bluetooth")}>
-    ${!bt.powered ? "󰂲" : "󰂯"}
+    ${!bt.powered ? "\ue00b off" : "\ue00b"}
     ${bt.powered && connected.map((d) => html`
       <span key=${d.mac} class=${d.battery === null ? "device" : `device ${batteryLevel(d.battery)}`}>
         ${deviceIcon(d.icon)}${d.battery === null ? "" : ` ${d.battery}%`}</span>`)}
@@ -135,7 +135,7 @@ function Backlight() {
   if (!backlight) return null;
   return html`<button title="Scroll: brightness · Click: slider"
     onClick=${() => openPanel("brightness")}
-    onWheel=${onWheel((delta) => sendAction("brightness-step", { delta }))}>󰃠 ${backlight.percent}%</button>`;
+    onWheel=${onWheel((delta) => sendAction("brightness-step", { delta }))}>${"\ue1c3"} ${backlight.percent}%</button>`;
 }
 
 function Battery() {
@@ -163,7 +163,7 @@ function App() {
   return html`
     <nav>
       <button title="Open app launcher" onClick=${() => sendAction("launcher")}>Apps</button>
-      <button title="Overview: see and drag all windows" onClick=${() => sendAction("overview")}>󰕰</button>
+      <button title="Overview: see and drag all windows" onClick=${() => sendAction("overview")}>${"\ue005"}</button>
       <${Workspaces} />
       <${Taskbar} />
     </nav>
@@ -175,7 +175,7 @@ function App() {
       <${Audio} />
       <${Backlight} />
       <${Battery} />
-      <button title="Lock / Log out / Suspend / Reboot / Shut down" onClick=${() => sendAction("power")}>⏻</button>
+      <button title="Lock / Log out / Suspend / Reboot / Shut down" onClick=${() => sendAction("power")}>${"\ue00d"}</button>
     </nav>`;
 }
 

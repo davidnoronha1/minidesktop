@@ -20,6 +20,7 @@ const panel_html = @embedFile("ui/panel.html");
 
 const js_mime = "text/javascript; charset=utf-8";
 const css_mime = "text/css; charset=utf-8";
+const font_mime = "font/woff2";
 const Asset = struct { path: []const u8, mime: []const u8, body: []const u8 };
 
 const assets = [_]Asset{
@@ -28,6 +29,9 @@ const assets = [_]Asset{
     .{ .path = "/panel.js", .mime = js_mime, .body = @embedFile("ui/panel.js") },
     .{ .path = "/panel.css", .mime = css_mime, .body = @embedFile("ui/panel.css") },
     .{ .path = "/stats.js", .mime = js_mime, .body = @embedFile("ui/stats.js") },
+    .{ .path = "/fonts.css", .mime = css_mime, .body = @embedFile("ui/fonts.css") },
+    .{ .path = "/gohu-14.woff2", .mime = font_mime, .body = @embedFile("ui/fonts/gohu-14.woff2") },
+    .{ .path = "/siji.woff2", .mime = font_mime, .body = @embedFile("ui/fonts/siji.woff2") },
     .{ .path = "/common.js", .mime = js_mime, .body = @embedFile("ui/common.js") },
     .{ .path = "/ui/index.js", .mime = js_mime, .body = @embedFile("ui_index") },
     .{ .path = "/ui/signals.js", .mime = js_mime, .body = @embedFile("ui_signals") },

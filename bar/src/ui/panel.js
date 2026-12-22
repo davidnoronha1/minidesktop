@@ -57,7 +57,7 @@ function BluetoothRow({ device, busy }) {
         </span>
       </span>
       ${paired && !connected && html`<button class="quiet" title="Forget this device" disabled=${!!busy}
-        onClick=${() => act("remove")}>󰆴</button>`}
+        onClick=${() => act("remove")}>${"\ue1e6"}</button>`}
       <button class=${!connected && "primary"} disabled=${!!busy} onClick=${() => act(primary)}>
         ${primary[0].toUpperCase() + primary.slice(1)}</button>
     </li>`;
@@ -95,7 +95,7 @@ function AudioDevices({ title, direction, devices }) {
     <h2>${title}</h2>
     <div class="level">
       <button class="glyph" title="Mute" aria-pressed=${current.muted} onClick=${() => send("mute")}>
-        ${mic ? (current.muted ? "󰍭" : "󰍬") : volumeIcon(current)}</button>
+        ${mic ? "\ue04c" : volumeIcon(current)}</button>
       <${Slider} value=${current.volume} max=${Math.min(150, Math.max(100, current.volume))}
         onChange=${(v) => send("volume", { delta: v })} />
       <output>${current.volume}%</output>
@@ -103,7 +103,7 @@ function AudioDevices({ title, direction, devices }) {
     <ul>${devices.map((d) => html`
       <li key=${d.name} class=${["choice", d.default && "active"].filter(Boolean).join(" ")}
         onClick=${() => sendAction("audio-default", { direction, name: d.name })}>
-        <span class="glyph">${d.default ? "󰄬" : ""}</span>
+        <span class="glyph">${d.default ? "\ue190" : ""}</span>
         <span class="grow name" title=${d.label}>${d.label}</span>
       </li>`)}</ul>`;
 }
@@ -124,7 +124,7 @@ function Brightness() {
   return html`
     <${Panel} title="Brightness">
       <div class="level">
-        <span class="glyph">󰃠</span>
+        <span class="glyph">${"\ue1c3"}</span>
         <${Slider} value=${backlight.percent} min=${1}
           onChange=${(v) => sendAction("brightness-set", { delta: v })} />
         <output>${backlight.percent}%</output>

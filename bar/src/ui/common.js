@@ -56,23 +56,21 @@ export function connect() {
   window.addEventListener("dragstart", (e) => e.preventDefault());
 }
 
+// Icons are Siji glyphs.
 export function batteryIcon(percent, charging) {
-  return charging ? "󰂄" : ["󰁺", "󰁼", "󰁾", "󰂀", "󰁹"][Math.min(4, Math.floor(percent / 20))];
+  return charging ? "\ue23a" : ["\ue242", "\ue244", "\ue246", "\ue248", "\ue24a"][Math.min(4, Math.floor(percent / 20))];
 }
 
 export const batteryLevel = (percent) => (percent <= 10 ? "critical" : percent <= 25 ? "warning" : "");
 
 export function volumeIcon(device) {
-  if (device.muted) return "󰝟";
-  return device.headphone ? "󰋋" : ["󰕿", "󰖀", "󰕾"][Math.min(2, Math.floor(device.volume / 33))];
+  if (device.muted) return "\ue202";
+  return device.headphone ? "\ue04d" : ["\ue204", "\ue050", "\ue203"][Math.min(2, Math.floor(device.volume / 33))];
 }
 
 export function deviceIcon(icon) {
-  if (icon.startsWith("audio")) return "󰋋";
-  if (icon === "input-mouse") return "󰍽";
-  if (icon === "input-keyboard") return "󰌌";
-  if (icon === "input-gaming") return "󰊴";
-  if (icon === "phone") return "󰄜";
-  if (icon === "computer") return "󰇄";
-  return "󰂯";
+  if (icon.startsWith("audio")) return "\ue04d";
+  if (icon === "input-gaming") return "\ue19d";
+  if (icon === "computer") return "\ue1d8";
+  return "\ue00b";
 }

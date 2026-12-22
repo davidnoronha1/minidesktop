@@ -4,6 +4,10 @@ A waybar replacement for minidesktop: a Zig 0.17.1 host using `aerogel` and
 `md-layer-proxy` to display a full-width, 34px-tall top layer-shell panel
 rendered with Preact/htm and signals.
 
+## Fonts
+
+Text is Gohu and icons are Siji, both embedded (`src/ui/fonts/`), so no system fonts are needed.
+
 ## Popout panels
 
 Small windows under the right end of the bar, one at a time.
