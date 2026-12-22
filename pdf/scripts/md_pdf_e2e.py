@@ -547,6 +547,22 @@ def test_drop_save_reopen(ws, sample):
           open_by_drop(ws, sample) and (wait_for(lambda: ink_count(ws), 30) or 0) >= 1, f"ink={ink_count(ws)}")
 
 
+def test_close(ws, sample):
+    button = "document.getElementById('mdpdf-close-btn')"
+    reload(ws)
+    open_by_drop(ws, sample)
+    check("Close button is visible while a document is open", ws.ev(f"{button}.getBoundingClientRect().width > 0"))
+    before = sha(sample)
+    add_ink(ws)
+    check("the new ink marks the document unsaved", wait_for(lambda: ws.ev("window.__mdPdf.state.dirty"), 10))
+    ws.ev(f"{button}.click(); 1")
+    check("Close with unsaved changes asks first", wait_for(lambda: "Discard" in (modal_title(ws) or ""), 10))
+    click_modal(ws, "Discard changes")
+    check("Close returns to the start page", wait_for(lambda: start_page_visible(ws), 10))
+    check("discarded changes are not written", sha(sample) == before)
+    check("the document can be opened again", open_by_drop(ws, sample) and not start_page_visible(ws))
+
+
 def test_changed_on_disk(ws, sample):
     reload(ws)
     check("reopen for the changed-on-disk test", open_by_drop(ws, sample))
@@ -732,6 +748,7 @@ def main():
         sample = tmp / "sample.pdf"
         write_pdf(sample)
         test_drop_save_reopen(ws, sample)
+        test_close(ws, sample)
         test_changed_on_disk(ws, sample)
         test_denied_permission(ws, sample)
         test_symlink(ws, tmp)

@@ -429,6 +429,36 @@ async function pickAndOpen() {
   await openFromHandle(handle);
 }
 
+// Closes the open document and returns to the start page.
+async function closeDocument() {
+  if (state.busy) {
+    showToast("A save is still in progress", "err", 4500);
+    return false;
+  }
+  if (state.dirty && !(await confirmDiscard())) return false;
+  // pdf.js's close() saves a modified document itself, so mark it clean first.
+  state.dirty = false;
+  await state.app.close();
+  state.handle = null;
+  state.name = "";
+  state.baseline = null;
+  updateTitle();
+  await showOpenScreen("");
+  return true;
+}
+
+// Adds the Close button at the right end of pdf.js's toolbar.
+function addCloseButton() {
+  const btn = document.createElement("button");
+  btn.id = "mdpdf-close-btn";
+  btn.type = "button";
+  btn.className = "toolbarButton";
+  btn.title = "Close file";
+  btn.innerHTML = "<span>Close file</span>";
+  btn.addEventListener("click", () => closeDocument());
+  document.getElementById("toolbarViewerRight").appendChild(btn);
+}
+
 // ---------------------------------------------------------------------------
 // Saving
 // ---------------------------------------------------------------------------
@@ -634,6 +664,7 @@ async function bootstrap() {
   const app = window.PDFViewerApplication;
   state.app = app;
   await app.initializedPromise;
+  addCloseButton();
 
   app.setTitle = () => updateTitle();
   app._hasChanges = () => state.dirty;

@@ -8,7 +8,8 @@ installed Chromium web app. Front end only: no server and no native code when it
 - pdf.js's annotation editor: highlight, free text, ink, stamp, signature, comments, undo and redo.
 - **Ctrl+S** writes the annotations back to the same file (File System Access API `createWritable`,
   which writes a swap file and renames it over the original, so a failed write leaves the old file).
-- **Ctrl+Shift+S** saves a copy. **Ctrl+O** opens another file.
+- **Ctrl+Shift+S** saves a copy. **Ctrl+O** opens another file. The ✕ button at the right of the
+  toolbar closes the file and returns to the open screen.
 - A file changed by another program or window since it was opened is detected before a save; you
   choose between Save As, reloading from disk, or overwriting.
 - The window title shows `• ` while there are unsaved changes, and closing with changes asks first.
