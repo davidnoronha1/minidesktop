@@ -16,18 +16,26 @@ export const sizes = {
   memory: [340, 200],
   vram: [340, 200],
 };
-/** How long the pointer rests on a stats readout before it opens. */
-const OPEN_MS = 60;
-/** How long after the pointer leaves both readout and panel they close. */
-const HOVER_CLOSE_MS = 350;
-const CLICK_CLOSE_MS = 700;
+/** How long the pointer rests on a readout before its panel opens: enough to ignore one passing by. */
+const OPEN_MS = 30;
+/** How long after the pointer leaves both readout and panel it closes. */
+const CLOSE_MS = 400;
+/** How long the panel takes to slide back up; the same as in panel.css. */
+const LEAVE_MS = 110;
+/** The surface grows to this as the pointer arrives, so opening doesn't wait for a resize. */
+const TALLEST = Math.max(...Object.values(sizes).map(([, height]) => height));
 
-/** {name, hover} or null. A hover panel follows the pointer and never takes the keyboard. */
+/** {name, x, slide} or null. `slide` is set for a panel that comes out of the bar rather than
+    replacing another. */
 export const shown = signal(null);
 
-/** The pointer is on a readout that opens by click. */
+/** The pointer is on a readout. */
 const armed = signal(false);
 
+/** The panel is sliding away. */
+export const leaving = signal(false);
+
+let leaveTimer = 0;
 let openTimer = 0;
 let closeTimer = 0;
 /** A button is held down in the panel, e.g. on a slider: the pointer may stray. */
@@ -37,43 +45,57 @@ function show(next) {
   clearTimeout(openTimer);
   clearTimeout(closeTimer);
   dragging = false;
-  shown.value = next;
+  const open = shown.peek();
+  if (!next) {
+    if (!open || leaving.peek()) return;
+    leaving.value = true;
+    leaveTimer = setTimeout(() => {
+      leaving.value = false;
+      shown.value = null;
+    }, LEAVE_MS);
+    return;
+  }
+  clearTimeout(leaveTimer);
+  leaving.value = false;
+  shown.value = { ...next, slide: open?.name === next.name ? open.slide : !open };
 }
+
+/** The panel that is open and staying. */
+const current = () => (leaving.peek() ? null : shown.peek());
 
 export const closePanel = () => show(null);
 
-export function togglePanel(name) {
-  const open = shown.peek();
-  show(open?.name === name && !open.hover ? null : { name, hover: false });
-}
-
 function closeSoon() {
   clearTimeout(closeTimer);
-  const open = shown.peek();
-  if (open && !dragging) closeTimer = setTimeout(closePanel, open.hover ? HOVER_CLOSE_MS : CLICK_CLOSE_MS);
+  if (shown.peek() && !dragging) closeTimer = setTimeout(closePanel, CLOSE_MS);
 }
 
-/** Handlers for the bar readout of a panel; `hover` ones also open it by resting there. */
-export function readout(name, { hover = false, prefetch } = {}) {
+/** Where a panel sits: centred under its readout, so the pointer can go straight down into it. */
+function place(name, element) {
+  const box = element.getBoundingClientRect();
+  const [width] = sizes[name];
+  const x = Math.round(box.left + box.width / 2 - width / 2);
+  return { name, x: Math.max(GAP, Math.min(x, window.innerWidth - GAP - width)) };
+}
+
+/** Handlers for the bar readout of a panel. */
+export function readout(name, { prefetch } = {}) {
   return {
     "data-readout": true,
-    onMouseEnter: () => {
-      // niri gives a panel the keyboard only if the surface already accepts it when clicked.
-      // Without the keyboard, a click elsewhere couldn't close the panel.
-      if (!hover) armed.value = true;
+    onMouseEnter: (e) => {
+      armed.value = true;
       prefetch?.();
-      const open = shown.peek();
-      if (open?.name === name) clearTimeout(closeTimer);
-      else if (hover && (!open || open.hover)) {
-        clearTimeout(openTimer);
-        openTimer = setTimeout(show, OPEN_MS, { name, hover: true });
-      }
+      clearTimeout(openTimer);
+      if (current()?.name === name) clearTimeout(closeTimer);
+      else if (!dragging) openTimer = setTimeout(show, OPEN_MS, place(name, e.currentTarget));
     },
     onMouseLeave: () => {
       armed.value = false;
       clearTimeout(openTimer);
       if (shown.peek()?.name === name) closeSoon();
     },
+    // For a pointer that doesn't wait, or a touch screen.
+    onClick: (e) => show(place(name, e.currentTarget)),
   };
 }
 
@@ -97,7 +119,7 @@ export function watchPanels() {
   });
   // A click on another part of the bar closes too.
   window.addEventListener("pointerdown", (e) => {
-    if (shown.peek()?.hover === false && !e.target.closest(".panel, [data-readout]")) closePanel();
+    if (shown.peek() && !e.target.closest(".panel, [data-readout]")) closePanel();
   });
   const release = (e) => {
     if (!dragging) return;
@@ -108,18 +130,24 @@ export function watchPanels() {
   window.addEventListener("pointercancel", release);
   window.addEventListener("keydown", (e) => e.key === "Escape" && closePanel());
   // Clicking anywhere else takes the keyboard away.
-  window.addEventListener("blur", () => shown.peek()?.hover === false && closePanel());
+  window.addEventListener("blur", () => closePanel());
 
   // One request at a time, so a quick close can't overtake the open before it.
   let sent = Promise.resolve();
+  let last = "";
   effect(() => {
     const open = shown.value;
-    const ready = armed.value;
-    let surface = { height: BAR, keyboard: ready ? 1 : 0 };
+    // niri gives the keyboard only to a surface that already accepts it when clicked; with
+    // it, Esc and a click elsewhere close the panel.
+    const wanted = armed.value || open !== null;
+    let surface = { height: wanted ? BAR + GAP + TALLEST : BAR, keyboard: wanted ? 1 : 0 };
     if (open) {
       const [w, h] = sizes[open.name];
-      surface = { height: BAR + GAP + h, keyboard: ready || !open.hover ? 1 : 0, x: window.innerWidth - GAP - w, y: BAR, w, h: GAP + h };
+      surface = { ...surface, x: open.x, y: BAR, w, h: GAP + h };
     }
+    const body = JSON.stringify(surface);
+    if (body === last) return;
+    last = body;
     sent = sent.then(() => rpc("/_md/action", { action: "surface", ...surface })).catch(() => {});
   });
 }

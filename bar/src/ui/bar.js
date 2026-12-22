@@ -4,7 +4,8 @@
 import { html, render, useEffect, useState } from "./ui/index.js";
 import { batteryIcon, batteryLevel, connect, deviceIcon, lowestBattery, sendAction, state, volumeIcon } from "./common.js";
 import { Popout } from "./panel.js";
-import { readout, togglePanel, watchPanels } from "./popout.js";
+import { readout, watchPanels } from "./popout.js";
+import { loadStats } from "./stats.js";
 
 // Middle uses mousedown because browsers do not fire click for button 1.
 function onMiddle(fn) {
@@ -79,13 +80,10 @@ function Tray() {
   });
 }
 
-// Collecting the process list takes a moment: start before the panel is asked for.
-const prefetchStats = () => sendAction("stats-prefetch");
-
 function Stat({ panel, icon, value }) {
   if (value === null) return null;
   const level = value >= 90 ? "critical" : value >= 75 ? "warning" : "";
-  return html`<button class=${`stat ${level}`} ...${readout(panel, { hover: true, prefetch: prefetchStats })}>
+  return html`<button class=${`stat ${level}`} ...${readout(panel, { prefetch: loadStats })}>
     ${icon} <b>${value}%</b></button>`;
 }
 
@@ -102,12 +100,7 @@ function Bluetooth() {
   const bt = state.bluetooth.value;
   if (!bt) return null;
   const connected = bt.devices.filter((d) => d.connected);
-  const title = connected.map((d) => {
-    const low = lowestBattery(d);
-    return low === null ? d.name : `${d.name}: ${low}%`;
-  }).join("\n");
-  return html`<button class="bluetooth" title=${title || "Bluetooth"} ...${readout("bluetooth")}
-    onClick=${() => togglePanel("bluetooth")}>
+  return html`<button class="bluetooth" ...${readout("bluetooth")}>
     ${!bt.powered ? "\ue00b off" : "\ue00b"}
     ${bt.powered && connected.map((d) => {
       const low = lowestBattery(d);
@@ -120,9 +113,8 @@ function Bluetooth() {
 function Audio() {
   const output = state.audio.value?.outputs.find((d) => d.default) ?? state.audio.value?.outputs[0];
   if (!output) return null;
-  return html`<button title="Scroll: volume · Click: sound panel · Right-click: mute"
+  return html`<button class="volume"
     ...${readout("audio")}
-    onClick=${() => togglePanel("audio")}
     onContextMenu=${() => sendAction("audio-mute")}
     onWheel=${onWheel((delta) => sendAction("volume-step", { delta }))}
   >${volumeIcon(output)} ${output.muted ? "muted" : `${output.volume}%`}</button>`;
@@ -131,9 +123,8 @@ function Audio() {
 function Backlight() {
   const backlight = state.backlight.value;
   if (!backlight) return null;
-  return html`<button title="Scroll: brightness · Click: slider"
+  return html`<button class="brightness"
     ...${readout("brightness")}
-    onClick=${() => togglePanel("brightness")}
     onWheel=${onWheel((delta) => sendAction("brightness-step", { delta }))}>${"\ue1c3"} ${backlight.percent}%</button>`;
 }
 
@@ -149,9 +140,8 @@ function Battery() {
   }, []);
   if (!battery) return null;
   const { percent, charging } = battery;
-  return html`<button class=${batteryLevel(percent)} title="Battery details"
-    ...${readout("battery")}
-    onClick=${() => togglePanel("battery")}>${batteryIcon(percent, charging)} ${percent}%</button>`;
+  return html`<button class=${`battery ${batteryLevel(percent)}`}
+    ...${readout("battery")}>${batteryIcon(percent, charging)} ${percent}%</button>`;
 }
 
 function App() {

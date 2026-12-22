@@ -65,14 +65,20 @@ const empty = { cpu: [], mem: [], vram: [], gpu: [], points: 60, seconds: 120, c
 // The last answer, so a panel that opens again is complete on its first frame.
 const latest = signal(empty);
 
+/** Also tells md-bar to scan, so it is called as soon as the pointer reaches a readout. */
+export async function loadStats() {
+  const next = await rpc("/_md/stats").catch(() => null);
+  if (next) latest.value = next;
+  return next;
+}
+
 function useStats() {
   useEffect(() => {
     let timer;
     let stopped = false;
     const load = async () => {
-      const next = await rpc("/_md/stats").catch(() => null);
+      const next = await loadStats();
       if (stopped) return;
-      if (next) latest.value = next;
       // A scan is running: its rows will be ready shortly.
       timer = setTimeout(load, next?.pending ? 120 : 2000);
     };

@@ -2,7 +2,7 @@
 
 import { html, useRef, useState } from "./ui/index.js";
 import { batteryIcon, batteryLevel, deviceIcon, earbudParts, sendAction, state, volumeIcon } from "./common.js";
-import { closePanel, panelEvents, shown, sizes } from "./popout.js";
+import { closePanel, panelEvents, leaving, shown, sizes } from "./popout.js";
 import { Stats } from "./stats.js";
 
 /**
@@ -205,7 +205,8 @@ export function Popout() {
   const Shown = panels[open.name];
   const [width, height] = sizes[open.name];
   // The key makes switching panels start afresh.
-  return html`<div key=${open.name} class="panel" style=${`width: ${width}px; height: ${height}px`} ...${panelEvents}>
+  const motion = leaving.value ? "leaving" : open.slide ? "entering" : "";
+  return html`<div key=${open.name} class=${`panel ${motion}`} style=${`left: ${open.x}px; width: ${width}px; height: ${height}px`} ...${panelEvents}>
     <${Shown} />
   </div>`;
 }

@@ -25,14 +25,13 @@ so opening one costs no new window.
 | Bar readout | Opens | Panel |
 |---|---|---|
 | CPU, memory, VRAM | on hover | two minutes of history and the five largest applications |
-| Bluetooth (with each connected device's battery) | on click | power, connect, disconnect, pair, forget, scan |
-| Volume | on click | output and input: volume, mute, default device (scroll: volume, right-click: mute) |
-| Brightness | on click | slider |
-| Battery | on click | health, capacity, power draw, time left, Bluetooth device batteries |
+| Bluetooth (with each connected device's battery) | on hover | power, connect, disconnect, pair, forget, scan |
+| Volume | on hover | output and input: volume, mute, default device (scroll: volume, right-click: mute) |
+| Brightness | on hover | slider |
+| Battery | on hover | health, capacity, power draw, time left, Bluetooth device batteries |
 
-Hover panels close 350 ms after the pointer leaves the readout and the panel. Click panels close
-700 ms after that (not while a slider is being dragged), and at once on Esc, ✕, a click
-elsewhere or a second click on their readout.
+Every panel opens on hover, under its readout, and closes 400 ms after the pointer leaves both
+(not while a slider is being dragged), or at once on Esc, ✕ or a click elsewhere.
 
 To show a panel the page posts its size to md-bar, which sends it to md-layer-proxy's control
 socket (`$XDG_RUNTIME_DIR/md-bar-layer.sock`). The proxy grows the bar's surface; the space

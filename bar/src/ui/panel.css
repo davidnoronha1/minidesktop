@@ -1,5 +1,5 @@
 /* The popout panel under the bar. Everything is scoped to it: the bar's own rules differ. */
-.panel { position: fixed; top: 40px; right: 6px; display: flex; flex-direction: column; overflow: hidden; white-space: normal; background: var(--surface); border: 1px solid #45475a; border-radius: 10px;
+.panel { position: fixed; top: 40px; display: flex; flex-direction: column; overflow: hidden; white-space: normal; background: var(--surface); border: 1px solid #45475a; border-radius: 10px;
 
   header { display: flex; align-items: center; gap: 8px; padding: 8px 8px 4px 14px; }
   h1, h2, strong { font-size: 14px; font-weight: normal; }
@@ -72,3 +72,18 @@
   .part.absent { opacity: 0.45; }
   .stats li.waiting { color: #585b70; }
 }
+
+/* Out from under the bar and back: the panel moves while being clipped at its resting top edge.
+   No fading, which would leave colours that md-layer-proxy doesn't recognise. */
+@keyframes slide-out {
+  from { transform: translateY(-100%); clip-path: inset(100% 0 0 0 round 10px); }
+  to { transform: translateY(0); clip-path: inset(0 0 0 0 round 10px); }
+}
+/* A name of its own: an animation that keeps its name isn't restarted. */
+@keyframes slide-back {
+  from { transform: translateY(0); clip-path: inset(0 0 0 0 round 10px); }
+  to { transform: translateY(-100%); clip-path: inset(100% 0 0 0 round 10px); }
+}
+.panel.entering { animation: slide-out 120ms cubic-bezier(0.2, 0.8, 0.3, 1); }
+.panel.leaving { animation: slide-back 110ms ease-in forwards; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .panel.entering, .panel.leaving { animation-duration: 1ms; } }
