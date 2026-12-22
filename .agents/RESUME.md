@@ -81,3 +81,6 @@ The opencode sessions above are still there as a fallback.
 - Task 1 + the explicit-grant fix committed in aerogel as 0318773 and pushed. Step A is
   running in the same session (logs/platform-stepA-oc.log). After verifying and committing
   A, send step B (daemon-transfer.md, the Task 2 section). Then update the submodule pointer.
+- opencode's free limit is reached too (2026-12-22), so both tasks moved to Claude's own
+  subagents: step A (platform layer) and md-wallpaper portable, which continues opencode's
+  partial work (session/wayland/x11.zig; test count dropped from 22 to 10, to fix).
