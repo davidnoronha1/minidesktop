@@ -41,7 +41,7 @@ to the window underneath. A title change would avoid md-bar's part, but Chromium
 changes back for 200 ms.
 
 Chromium windows aren't transparent, so `bar.css` paints in two key colours that the proxy
-rewrites: nothing, and the translucent background (see `src/proxy_cfg.zig`).
+rewrites: nothing, and the panel background, solid unless `background_alpha` is lowered (see `src/proxy_cfg.zig`).
 
 - Nothing a page asks for waits on the system: requests return what background threads have
   already collected, and newer figures follow.

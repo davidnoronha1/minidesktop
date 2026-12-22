@@ -34,7 +34,7 @@ pub const default_browser_args = "--disable-gpu --in-process-gpu" ++
 /// `control=PATH` lets the page, through md-bar, grow the surface below the bar to show a popout panel (the
 /// reserved space stays the bar's height). The page can't be transparent in Chromium, so the
 /// proxy rewrites two key colours used in bar.css: one disappears, one becomes the
-/// translucent background.
+/// background, which is see-through if `background_alpha` is below ff.
 pub fn formatWidgetConfig(allocator: std.mem.Allocator, app_id: []const u8, control_path: []const u8) ![]u8 {
     return std.fmt.allocPrint(
         allocator,
@@ -48,7 +48,7 @@ pub fn formatWidgetConfig(allocator: std.mem.Allocator, app_id: []const u8, cont
 pub const key_clear = "010302";
 pub const key_background = "1d1e2f";
 const background = "1e1e2e";
-const background_alpha = "d9";
+const background_alpha = "ff";
 
 /// Quote a single token for aerogel's browser_wrapper parser (no shell).
 pub fn appendQuotedArg(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, arg: []const u8) !void {
@@ -196,7 +196,7 @@ test "formatWidgetConfig is one rule for the bar" {
     const cfg = try formatWidgetConfig(std.testing.allocator, default_app_id, "/run/bar.sock");
     defer std.testing.allocator.free(cfg);
     try std.testing.expectEqualStrings(
-        "chrome-localhost__md-bar.html-Default layer=top anchor=top,left,right size=0x34 margin=0,0,0,0 exclusive=34 keyboard=none control=/run/bar.sock key=010302:00000000 key=1d1e2f:1e1e2ed9\n",
+        "chrome-localhost__md-bar.html-Default layer=top anchor=top,left,right size=0x34 margin=0,0,0,0 exclusive=34 keyboard=none control=/run/bar.sock key=010302:00000000 key=1d1e2f:1e1e2eff\n",
         cfg,
     );
 }
