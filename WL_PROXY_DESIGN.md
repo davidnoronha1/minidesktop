@@ -50,8 +50,9 @@ The match key is the Wayland `app_id`. aerogel's daemon notes (`aerogel/docs/dae
 | `PWA.launch` (`"pwa": true`) | `chrome-<32-char-id>-Default`, unique and stable | yes |
 | `Target.createTarget` | `chromium` for every window | no |
 
-**So every widget must be a `"pwa": true` app in standalone display mode.** A PWA launched without
-`PWA.changeAppUserSettings(displayMode: standalone)` also reports `chromium`. Titles are not a safe fallback: they can change,
+**Widgets use `chromium --app=URL`**, which reports `chrome-<host>__<path>-<profile>`. PWAs also have a
+unique ID, but Chromium always draws its own frame on them; see
+[Which kind of Chromium window](#which-kind-of-chromium-window). Titles are not a safe fallback: they can change,
 and may arrive after the decision has to be made.
 
 ## Translation
