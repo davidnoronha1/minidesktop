@@ -1,48 +1,52 @@
-ZIG ?= $(shell command -v zig 2>/dev/null || echo $(HOME)/.local/bin/zig)
-OPTIMIZE ?= ReleaseFast
+# md-pdf: a front-end-only installed web app (pdf.js + File System Access API).
+# No compiler, no server at run time. `make install` only needs headless Chromium once.
+
 PREFIX ?= $(HOME)/.local
+XDG_DATA_HOME ?= $(HOME)/.local/share
+export XDG_DATA_HOME
 BINDIR := $(PREFIX)/bin
-APPDIR := $(PREFIX)/share/md-pdf
 DESKTOPDIR := $(PREFIX)/share/applications
 ICONDIR := $(PREFIX)/share/icons/hicolor/scalable/apps
+# Shared profile for every installed web app; never the user's own Chromium profile.
+WEBAPPS ?= $(XDG_DATA_HOME)/minidesktop/webapps
+CHROMIUM ?= $(shell command -v chromium 2>/dev/null || echo /usr/bin/chromium)
+# aerogel does the install-time work (serve, wait for the service worker, install headless).
+# It is needed only by `make install` and `make uninstall`, never by the installed app.
+AEROGEL ?= aerogel
+# The installed app's identity is its origin, so this port must stay fixed.
+PORT ?= 5189
+PYTHON ?= python3
 
-.PHONY: all build dist testdata test run install uninstall clean
+.PHONY: all build dist testdata install uninstall clean
 
 all: build
 
-build:
-	$(ZIG) build -Doptimize=$(OPTIMIZE)
-	python3 scripts/build_dist.py
-
-dist:
-	python3 scripts/build_dist.py
+build dist:
+	$(PYTHON) scripts/build_dist.py
 
 testdata:
-	python3 scripts/make_sample_pdf.py testdata/sample.pdf
+	$(PYTHON) scripts/make_sample_pdf.py testdata/sample.pdf
 
-test:
-	$(ZIG) build test --summary all
-
-run: build
-	./zig-out/bin/md-pdf $(FILE)
-
+# Serves dist/ on localhost only while installing, installs headless, then writes our launcher
+# and desktop entry. Re-running updates the cached app (the cache name is a hash of dist/).
 install: build
-	install -d $(BINDIR) $(APPDIR) $(DESKTOPDIR) $(ICONDIR)
-	install -m 755 zig-out/bin/md-pdf $(BINDIR)/md-pdf
-	rm -rf $(APPDIR)
-	cp -r dist $(APPDIR)
-	install -m 644 md-pdf.desktop $(DESKTOPDIR)/md-pdf.desktop
-	install -m 644 web/icon.svg $(ICONDIR)/md-pdf.svg
-	@echo "Installed md-pdf to $(BINDIR)/md-pdf and assets to $(APPDIR)"
-	@echo "To make md-pdf your default PDF viewer, run:"
+	@test -x "$(CHROMIUM)" || { echo "md-pdf: Chromium not found at $(CHROMIUM); set CHROMIUM=..." >&2; exit 1; }
+	APP_ID=$$("$(AEROGEL)" install-pwa --dir dist --port $(PORT) --profile "$(WEBAPPS)" --browser "$(CHROMIUM)") && \
+	install -d "$(BINDIR)" "$(DESKTOPDIR)" "$(ICONDIR)" && \
+	sed -e "s|@APP_ID@|$$APP_ID|" -e "s|@PROFILE@|$(WEBAPPS)|" -e "s|@CHROMIUM@|$(CHROMIUM)|" launcher.in > "$(BINDIR)/md-pdf" && \
+	chmod 755 "$(BINDIR)/md-pdf" && \
+	install -m 644 md-pdf.desktop "$(DESKTOPDIR)/md-pdf.desktop" && \
+	install -m 644 web/icon.svg "$(ICONDIR)/md-pdf.svg" && \
+	echo "Installed md-pdf web app ($$APP_ID) and launcher $(BINDIR)/md-pdf"
+	@echo "To make md-pdf the default PDF viewer, run this yourself (make never changes it):"
 	@echo "  xdg-mime default md-pdf.desktop application/pdf"
 
 uninstall:
-	rm -f $(BINDIR)/md-pdf
-	rm -rf $(APPDIR)
-	rm -f $(DESKTOPDIR)/md-pdf.desktop
-	rm -f $(ICONDIR)/md-pdf.svg
-	@echo "Uninstalled md-pdf (default mime associations were not changed)."
+	"$(AEROGEL)" install-pwa --uninstall --profile "$(WEBAPPS)" --port $(PORT) --browser "$(CHROMIUM)" || true
+	-unlink "$(BINDIR)/md-pdf"
+	-unlink "$(DESKTOPDIR)/md-pdf.desktop"
+	-unlink "$(ICONDIR)/md-pdf.svg"
+	@echo "Uninstalled md-pdf (default mime associations were not changed; profile kept at $(WEBAPPS))."
 
 clean:
-	rm -rf zig-out .zig-cache dist
+	-rm -r dist

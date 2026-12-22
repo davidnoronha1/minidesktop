@@ -1,4 +1,3 @@
-zig-out/
-.zig-cache/
 dist/
 testdata/large/
+__pycache__/

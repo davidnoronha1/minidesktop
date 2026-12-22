@@ -1,20 +1,18 @@
 {
   "name": "md-pdf",
   "short_name": "md-pdf",
-  "description": "Fast PDF viewer and annotator backed by pdf.js and aerogel",
-  "id": "http://localhost:8080/",
-  "start_url": "http://localhost:8080/",
-  "scope": "http://localhost:8080/",
+  "description": "PDF viewer and annotator: pdf.js in an installed web app, saves in place",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "display_override": ["window-controls-overlay"],
   "background_color": "#1e1f22",
   "theme_color": "#1e1f22",
+  "launch_handler": { "client_mode": "navigate-new" },
   "icons": [
-    {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    }
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "file_handlers": [
+    { "action": "/", "accept": { "application/pdf": [".pdf"] } }
   ]
 }
