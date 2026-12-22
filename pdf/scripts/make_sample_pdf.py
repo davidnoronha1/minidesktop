@@ -28,10 +28,10 @@ def make_pdf(out_path: Path) -> None:
             ("F1", 12, 72, 690, "This is a clean test PDF for verifying annotation editing and in-place save."),
             ("F1", 12, 72, 668, "Try highlighting this sentence with the pdf.js highlight tool."),
             ("F1", 12, 72, 646, "Add a free-text note, draw an ink stroke, or place a signature anywhere."),
-            ("F1", 12, 72, 624, "Press Ctrl+S to atomically write annotations straight back to this file."),
+            ("F1", 12, 72, 624, "Press Ctrl+S to write annotations straight back to this file."),
             ("F1", 11, 72, 580, "Section 1: Overview"),
-            ("F1", 11, 72, 560, "Aerogel serves the viewer over localhost and provides native open_file,"),
-            ("F1", 11, 72, 544, "save_file (atomic temp+fsync+rename), and stat_file conflict detection."),
+            ("F1", 11, 72, 560, "md-pdf opens files through the browser's file handles, reads them in ranges,"),
+            ("F1", 11, 72, 544, "and refuses to overwrite a file that changed on disk since it was opened."),
         ],
         [
             ("F2", 18, 72, 730, "Page 2: Verification Notes"),

@@ -14,5 +14,9 @@ done
 i=0
 while [ "$i" -lt "$count" ]; do shift; i=$((i + 1)); done
 
+# Placeholder keys hide Chromium's "Google API keys are missing" bar.
+export GOOGLE_API_KEY="${GOOGLE_API_KEY:-no}" GOOGLE_DEFAULT_CLIENT_ID="${GOOGLE_DEFAULT_CLIENT_ID:-no}"
+export GOOGLE_DEFAULT_CLIENT_SECRET="${GOOGLE_DEFAULT_CLIENT_SECRET:-no}"
+
 exec "$CHROMIUM" --user-data-dir="$PROFILE" --profile-directory=Default \
   --app-id="$APP_ID" --no-first-run --no-default-browser-check "$@"

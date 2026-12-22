@@ -13,6 +13,9 @@ installed Chromium web app. Front end only: no server and no native code when it
   choose between Save As, reloading from disk, or overwriting.
 - The window title shows `• ` while there are unsaved changes, and closing with changes asks first.
 - Recent files are kept as file handles in IndexedDB, so the open screen lists them without paths.
+- "Open folder…" lists a folder's PDFs. Where Chromium refuses a folder (such as ~/Downloads),
+  "Browse folder (read-only)" lists the top-level PDFs of a folder chosen with a plain file input.
+  Those files open read-only: Save asks for a new file.
 
 Files are read with `File.slice()`, so large PDFs load by range.
 
@@ -22,7 +25,7 @@ Files are read with `File.slice()`, so large PDFs load by range.
 |---|---|
 | Web app (pdf.js viewer plus md-pdf glue) | `web/md-pdf.js`, `web/md-pdf.css`, `web/manifest.json`, `web/icon.svg` |
 | Service worker template (precaches every asset, offline) | `web/sw.js` |
-| Assembled app | `dist/` (from `scripts/build_dist.py`, no compiler) |
+| Assembled app | `dist/` (from `scripts/build_dist.sh`: POSIX sh and awk, no compiler) |
 | Launcher script template | `launcher.in` (sh; becomes `$PREFIX/bin/md-pdf`) |
 | Desktop entry | `md-pdf.desktop` |
 
@@ -42,7 +45,7 @@ What the install does:
 1. `aerogel install-pwa` serves `dist/` on `localhost:5189` only while installing. The port is fixed
    because a web app's identity is its origin.
 2. It waits until the service worker is active (its install step has cached every asset), installs
-   the app headlessly into the shared profile `$XDG_DATA_HOME/minidesktop/webapps`, and sets it to
+   the app headlessly into the shared profile `$XDG_DATA_HOME/aerogel/webapps`, and sets it to
    standalone display.
 3. It removes the duplicate desktop entry Chromium writes, then writes `md-pdf` (the launcher) and
    `md-pdf.desktop` (with `MimeType=application/pdf`) under `PREFIX`.
@@ -60,14 +63,27 @@ After install the app runs without any server: the launcher starts Chromium with
 and `--app-id`, and the service worker serves the app from its cache. Paths given to the launcher are
 resolved with `realpath` first, because Chromium cannot deliver a symlink path to the file handler.
 
-## Build
+## Build and run
 
 ```sh
-make build      # dist/ only
+make build              # dist/ only
+make run                # opens the working copy in a window (served from dist/, nothing installed)
+make run FILE=x.pdf     # installs the working copy, then opens x.pdf in it (see the warning below)
+make test               # end-to-end tests in headless Chromium, in temporary HOME and XDG folders
 ```
+
+`make run` uses `aerogel app` (see `aerogel/docs/web_app.md`). `FILE=` installs the working copy into
+the shared web app profile and replaces the installed md-pdf, so `make run FILE=...` prints a
+warning. Run `make install` from the version you want to restore it.
+
+`make test` builds the aerogel submodule on demand (`AEROGEL=...` uses another build) and takes a free
+port of its own, never 5189. It includes a 200 MB PDF (`MD_PDF_BIG_MB=...` changes the size).
 
 ## Not verified
 
 Chromium's file handling did not open a window when run headless here, so the path from
-`md-pdf file.pdf` (launch queue to a file handle) was not verified on a real display. Annotation
-save, conflict prompts and 200 MB files were not verified in this change either.
+`md-pdf file.pdf` (launch queue to a file handle) was not verified on a real display. The
+`make test` suite covers the install, the launcher's argument handling, drops (including a drop right
+after start), Save in place, conflicts, denied permission, symlinks, paths with spaces, folders, the
+read-only browse, a 200 MB file and offline start. Not verified on a real display: the browser's own
+file picker and the folder picker that Chromium refuses.
