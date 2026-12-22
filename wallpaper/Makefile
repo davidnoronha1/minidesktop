@@ -11,12 +11,16 @@ AEROGEL_DIR ?= ../aerogel
 
 all: build
 
-build:
+build: dist
 	$(ZIG) build --release=$(OPTIMIZE)
-	python3 scripts/build_dist.py
+
+WEB_FILES := index.html md-wallpaper.css md-wallpaper.js library.js thumbs.js viewer.js wallpaper.js \
+	imageinfo.js swaybg-math.js backends.js manifest.json icon.svg
 
 dist:
-	python3 scripts/build_dist.py
+	rm -rf dist
+	mkdir -p dist
+	cp $(addprefix web/,$(WEB_FILES)) aerogel.cfg.json dist/
 
 testdata:
 	python3 scripts/make_testdata.py testdata
