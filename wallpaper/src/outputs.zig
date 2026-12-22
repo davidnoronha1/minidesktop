@@ -257,14 +257,9 @@ fn tryWayland(alloc: std.mem.Allocator, env: *const std.process.Environ.Map) ?Di
 
 fn tryX11(alloc: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) ?DiscoveryResult {
     if (!nonEmpty(env, "DISPLAY")) return null;
-    if (x11_mod.queryPureZig(alloc, env)) |raw| {
+    if (x11_mod.queryMonitors(alloc)) |raw| {
         if (raw.len > 0) {
             if (fromX11(alloc, raw)) |list| return .{ .source = "x11", .outputs = list } else |_| {}
-        }
-    } else |_| {}
-    if (x11_mod.queryViaLibXrandr(alloc)) |raw| {
-        if (raw.len > 0) {
-            if (fromX11(alloc, raw)) |list| return .{ .source = "libXrandr", .outputs = list } else |_| {}
         }
     } else |_| {}
     if (runCapture(alloc, io, &.{ "xrandr", "--listmonitors" })) |out| {
@@ -301,11 +296,10 @@ fn tryCompositorCli(alloc: std.mem.Allocator, io: std.Io) ?DiscoveryResult {
 }
 
 /// Discovers outputs without depending on any one compositor. For the
-/// session's own display server the native protocol client runs first:
-///   Wayland: pure-Zig wl_output/xdg-output -> niri msg / swaymsg /
+/// session's own display server the native client runs first:
+///   Wayland: libwayland-client wl_output/xdg-output -> niri msg / swaymsg /
 ///            wlr-randr -> (Xwayland RandR as a last resort)
-///   X11:     pure-Zig RandR GetMonitors -> dlopen libXrandr ->
-///            xrandr --listmonitors
+///   X11:     libX11/libXrandr RandR GetMonitors -> xrandr --listmonitors
 /// and finally an empty list, which makes the UI offer manual entry.
 /// `alloc` should be an arena: results are not individually freeable.
 pub fn discover(alloc: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) DiscoveryResult {
