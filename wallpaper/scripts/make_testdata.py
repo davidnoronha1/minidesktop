@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a realistic test folder of images for md-wallpaper E2E tests.
+"""Generate a test folder of images for md-wallpaper's tests.
 
 Creates:
 - landscape 1920x1080 PNG (exact match for eDP-1)

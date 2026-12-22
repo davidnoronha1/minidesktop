@@ -47,7 +47,7 @@ mime associations on its own. Setting defaults is a documented, explicit step.
 | `md-archive` | xarchiver | 7-Zip's library (statically linked, all its formats) with async streaming reads; pure Zig read-only FUSE mount opened in Thunar; `.tap` for thunar-archive-plugin | in progress |
 | `md-dialog` | zenity | zenity-compatible CLI subset; swappable UI layer: GTK3 (loaded at runtime, fast on Linux) or web via aerogel (cross-platform) | in progress |
 | `md-pdf` | evince/atril/xournal | pdf.js annotation editor in a Chromium app window; save writes back to the file | in progress |
-| `md-wallpaper` | azote/waypaper/nitrogen | previews fill/fit/stretch/center/tile/solid at each output's real size, using the chosen setter's own math (swaybg, sway, feh, xwallpaper, GNOME, hyprpaper, swww, Plasma), then gives the command and the autostart line for the detected compositor; any Wayland compositor or X11; never runs a setter or edits config | in progress |
+| `md-wallpaper` | azote/waypaper/nitrogen, plus an image viewer | front end only, in aerogel's shared host: a folder picker (read-only), a viewer, and layout previews (fill/fit/stretch/center/tile/solid) using each setter's own math (swaybg, feh, xwallpaper, GNOME, hyprpaper, swww, Plasma); prints the command and autostart line, never runs a setter or edits config | in progress |
 
 Candidates after that: image viewer, media player (with native remux for codecs the browser
 lacks), markdown/document viewer.

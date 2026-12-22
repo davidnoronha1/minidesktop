@@ -497,6 +497,29 @@ export function renderOps(canvas, bitmap, pl, bufferW, bufferH) {
   ctx.restore();
 }
 
+// --- Assumed image paths -----------------------------------------------------
+
+// The browser never sees absolute paths, so folder images are assumed to live
+// in ~/Pictures. A path that starts with HOME_PREFIX is kept literal, so the
+// copied command expands it in the user's shell.
+export const HOME_PREFIX = "$HOME/";
+
+export function isHomePath(p) {
+  return typeof p === "string" && p.startsWith(HOME_PREFIX);
+}
+
+/** `$HOME/Pictures/<folder>/<rel>`, or `$HOME/Pictures/<rel>` when the folder is itself Pictures. */
+export function assumedImagePath(folderName, relPath) {
+  const rel = String(relPath).split("/").filter(Boolean).join("/");
+  if (!folderName || folderName === "Pictures") return HOME_PREFIX + "Pictures/" + rel;
+  return HOME_PREFIX + "Pictures/" + folderName + "/" + rel;
+}
+
+/** Double-quoted shell word that still expands $HOME: "$HOME/…" with the rest escaped. */
+function homeShellWord(p) {
+  return '"$HOME/' + p.slice(HOME_PREFIX.length).replace(/[\\"$`]/g, (c) => "\\" + c) + '"';
+}
+
 // --- Quoting -----------------------------------------------------------------
 
 // Paths (anything with "/") are always quoted, so copied commands look the
@@ -518,7 +541,10 @@ export function shellDoubleQuote(s) {
 /** Shell command line from argv; `style` "single" (default) or "double". */
 export function shellJoin(argv, style = "single") {
   return argv
-    .map((a) => (isSimpleToken(String(a)) ? String(a) : style === "double" ? shellDoubleQuote(a) : shellQuote(a)))
+    .map((a) => {
+      if (isHomePath(a)) return homeShellWord(a);
+      return isSimpleToken(String(a)) ? String(a) : style === "double" ? shellDoubleQuote(a) : shellQuote(a);
+    })
     .join(" ");
 }
 
@@ -561,7 +587,12 @@ export function swayExecEscape(shellCmd) {
  * special character backslash-escaped for wordexp.
  */
 export function swayBgPath(path) {
-  let out = '"';
+  if (isHomePath(path)) return '"$HOME/' + swayBgChars(path.slice(HOME_PREFIX.length)) + '"';
+  return '"' + swayBgChars(path) + '"';
+}
+
+function swayBgChars(path) {
+  let out = "";
   for (const ch of String(path)) {
     if (/[A-Za-z0-9/._,:@+%=-]/.test(ch) || ch.codePointAt(0) >= 0x80) {
       out += ch;
@@ -573,7 +604,7 @@ export function swayBgPath(path) {
       out += "\\\\" + ch; // wordexp \c ; sway \\ -> \
     }
   }
-  return out + '"';
+  return out;
 }
 
 /** Hyprlang value: `#` must be doubled (a single `#` starts a comment). */
@@ -641,13 +672,19 @@ export function commandArgv(backendId, { outputName, imagePath, mode, color, bin
   }
 }
 
+/** Shell word that expands $HOME inside a GVariant string: "'file://$HOME/…'". */
+function homeFileUriWord(p) {
+  const encoded = fileUri("/" + p.slice(HOME_PREFIX.length)).slice("file://".length);
+  return `"'file://$HOME${encoded}'"`;
+}
+
 function gsettingsLines({ imagePath, mode, color }) {
   const key = "org.gnome.desktop.background";
   const lines = [];
   if (mode !== "solid_color" && imagePath) {
-    const uri = fileUri(imagePath);
-    lines.push(`gsettings set ${key} picture-uri ${gvariantArg(uri)}`);
-    lines.push(`gsettings set ${key} picture-uri-dark ${gvariantArg(uri)}`);
+    const uri = isHomePath(imagePath) ? homeFileUriWord(imagePath) : gvariantArg(fileUri(imagePath));
+    lines.push(`gsettings set ${key} picture-uri ${uri}`);
+    lines.push(`gsettings set ${key} picture-uri-dark ${uri}`);
   }
   lines.push(`gsettings set ${key} picture-options ${gvariantArg(backendById("gsettings").modes[mode])}`);
   lines.push(`gsettings set ${key} color-shading-type "'solid'"`);
@@ -710,8 +747,11 @@ export function formatSnippet(envId, backendId, opts) {
   if (b.id === "hyprpaper") note += " hyprpaper reads the wallpaper block from ~/.config/hypr/hyprpaper.conf.";
 
   switch (envId) {
-    case "niri":
-      return { text: "spawn-at-startup " + argv.map(kdlQuote).join(" "), note };
+    case "niri": {
+      // spawn-at-startup runs without a shell, so $HOME needs `sh -c`.
+      const words = argv.some(isHomePath) ? ["sh", "-c", shellJoin(argv)] : argv;
+      return { text: "spawn-at-startup " + words.map(kdlQuote).join(" "), note };
+    }
     case "sway-output": {
       if (b.id !== "swaybg") break; // only swaybg maps onto sway's own `output bg`
       const target = opts.outputName ? (isSimpleToken(opts.outputName) ? opts.outputName : `"${opts.outputName.replace(/["\\]/g, "\\$&")}"`) : "*";
