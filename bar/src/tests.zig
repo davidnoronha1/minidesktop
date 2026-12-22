@@ -8,6 +8,7 @@ test {
     _ = @import("proxy_cfg.zig");
     _ = @import("bluetooth.zig");
     _ = @import("earbuds.zig");
+    _ = @import("live.zig");
     _ = @import("power.zig");
     _ = @import("monitor.zig");
     _ = @import("groups.zig");

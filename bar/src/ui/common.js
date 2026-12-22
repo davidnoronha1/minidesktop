@@ -69,11 +69,10 @@ export function earbudParts(device) {
   return parts && [["L", parts.left], ["R", parts.right], ["Case", parts.case]];
 }
 
-/** The figures to show for a connected device: each earbud if known, else the one BlueZ has. */
-export function batteries(device) {
-  const buds = (earbudParts(device) ?? []).filter(([label, part]) => part && label !== "Case");
-  if (buds.length) return buds.map(([label, part]) => ({ label, percent: part.battery }));
-  return device.battery === null ? [] : [{ label: "", percent: device.battery }];
+/** The one figure for a connected device: the emptier earbud if known, else what BlueZ has. */
+export function lowestBattery(device) {
+  const buds = [device.parts?.left, device.parts?.right].filter(Boolean).map((part) => part.battery);
+  return buds.length ? Math.min(...buds) : device.battery;
 }
 
 export function volumeIcon(device) {

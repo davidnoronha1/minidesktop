@@ -164,9 +164,22 @@ pub const Watcher = struct {
         publish(self.allocator, self.io, self.store);
     }
 
+    /// At login the bar can start before the audio server, and the server can be restarted:
+    /// subscribe again whenever the subscription ends.
     fn runLoop(self: *Watcher) void {
-        self.refresh();
+        while (!self.stopping.load(.acquire)) {
+            self.refresh();
+            self.follow();
+            // In short steps, so stop() isn't kept waiting.
+            var waited: u32 = 0;
+            while (waited < 2000 and !self.stopping.load(.acquire)) : (waited += 100) {
+                std.Io.sleep(self.io, .{ .nanoseconds = 100 * std.time.ns_per_ms }, .awake) catch return;
+            }
+        }
+    }
 
+    /// Refresh on every relevant event until `pactl subscribe` ends.
+    fn follow(self: *Watcher) void {
         var child = std.process.spawn(self.io, .{
             .argv = &.{ "pactl", "subscribe" },
             .stdin = .ignore,
@@ -189,6 +202,8 @@ pub const Watcher = struct {
         defer pending.deinit(self.allocator);
 
         var buf: [4096]u8 = undefined;
+        // What changed while there was no subscription.
+        self.refresh();
         while (!self.stopping.load(.acquire)) {
             const n = std.c.read(stdout.handle, &buf, buf.len);
             if (n < 0) {

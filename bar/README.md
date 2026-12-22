@@ -4,6 +4,15 @@ A waybar replacement for minidesktop: a Zig 0.17.1 host using `aerogel` and
 `md-layer-proxy` to display a full-width, 34px-tall top layer-shell panel
 rendered with Preact/htm and signals.
 
+## Changing it
+
+`md-bar --ui src/ui` serves the page files (`*.html`, `*.js`, `*.css`) from that folder instead
+of the built-in copies and reloads the bar when one is saved: no build or restart. After changing
+Zig code or a panel's size, run `make reload`, which installs, restarts the daemon (closing other
+aerogel windows) and starts the bar again through niri.
+
+To start it with niri: `spawn-at-startup "md-bar" "--ui" "/path/to/minidesktop/bar/src/ui"`.
+
 ## Fonts
 
 Text is Gohu and icons are Siji, both embedded (`src/ui/fonts/`), so no system fonts are needed.

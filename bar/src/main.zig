@@ -14,6 +14,7 @@ const bluetooth_mod = @import("bluetooth.zig");
 const power_mod = @import("power.zig");
 const panels_mod = @import("panels.zig");
 const monitor_mod = @import("monitor.zig");
+const live_mod = @import("live.zig");
 
 const bar_html = @embedFile("ui/bar.html");
 const panel_html = @embedFile("ui/panel.html");
@@ -53,7 +54,15 @@ const BarHost = struct {
     bluetooth: ?*bluetooth_mod.Watcher = null,
     panels: panels_mod.Panels,
     monitor: ?*monitor_mod.Monitor = null,
+    /// From `--ui`: where to look for page files before using the built-in ones.
+    ui_dir: ?[]const u8 = null,
+
     rpc_token: [32]u8,
+
+    fn file(self: *const BarHost, arena: Allocator, path: []const u8, built_in: []const u8) []const u8 {
+        const dir = self.ui_dir orelse return built_in;
+        return live_mod.read(arena, self.io, dir, path) orelse built_in;
+    }
 
     fn originAllowed(self: *const BarHost, origin_val: ?[]const u8) bool {
         const expected = self.app.origin orelse return false;
@@ -216,7 +225,8 @@ const BarHost = struct {
         else
             null;
         if (template != null and (std.mem.eql(u8, req.method, "GET") or std.mem.eql(u8, req.method, "HEAD"))) {
-            const html = try self.buildHtml(req.arena, template.?);
+            const name = if (template.?.ptr == bar_html.ptr) "/bar.html" else "/panel.html";
+            const html = try self.buildHtml(req.arena, self.file(req.arena, name, template.?));
             try self.app.server.?.sendWithSecurityHeaders(res, "text/html; charset=utf-8", html, null);
             return;
         }
@@ -224,7 +234,7 @@ const BarHost = struct {
         if (std.mem.eql(u8, req.method, "GET")) {
             for (assets) |asset| {
                 if (std.mem.eql(u8, req.path, asset.path)) {
-                    try self.app.server.?.sendWithSecurityHeaders(res, asset.mime, asset.body, null);
+                    try self.app.server.?.sendWithSecurityHeaders(res, asset.mime, self.file(req.arena, asset.path, asset.body), null);
                     return;
                 }
             }
@@ -291,6 +301,11 @@ fn pushPatch(ctx: ?*anyopaque, patch_json: []const u8) void {
     }
 }
 
+fn reloadPages(ctx: ?*anyopaque) void {
+    const app: *aerogel.App = @ptrCast(@alignCast(ctx.?));
+    if (app.bridge) |br| br.enqueueMessage("md-bar-reload", "");
+}
+
 fn onTrayChange(ctx: ?*anyopaque) void {
     const store: *state_mod.Store = @ptrCast(@alignCast(ctx.?));
     store.markTrayDirty();
@@ -341,6 +356,21 @@ pub fn main(init: std.process.Init) u8 {
     const allocator = init.gpa;
     const io = init.io;
     const env = init.environ_map;
+
+    var ui_dir: ?[]const u8 = null;
+    var args = init.minimal.args.iterate();
+    _ = args.next();
+    while (args.next()) |arg| {
+        if (std.mem.eql(u8, arg, "--ui")) {
+            ui_dir = args.next() orelse {
+                writeErr("--ui needs a folder");
+                return 2;
+            };
+        } else {
+            writeErr("usage: md-bar [--ui FOLDER]");
+            return 2;
+        }
+    }
 
     const app_id = env.get("MD_BAR_APP_ID") orelse proxy_cfg.default_app_id;
 
@@ -412,6 +442,7 @@ pub fn main(init: std.process.Init) u8 {
         .store = store,
         .niri_socket = niri_socket,
         .rpc_token = generateHexToken(io),
+        .ui_dir = ui_dir,
         .panels = .{
             .init = init,
             .port = 0,
@@ -469,6 +500,12 @@ pub fn main(init: std.process.Init) u8 {
     const monitor = monitor_mod.Monitor.start(allocator, io, store) catch null;
     defer if (monitor) |m| m.stop();
     host.monitor = monitor;
+
+    const ui_watcher = if (ui_dir) |dir| live_mod.Watcher.start(allocator, dir, reloadPages, app) catch blk: {
+        writeErr("cannot watch the --ui folder; pages won't reload by themselves");
+        break :blk null;
+    } else null;
+    defer if (ui_watcher) |w| w.stop();
 
     app.start() catch {
         writeErr("failed to start md-bar HTTP server");

@@ -7,7 +7,11 @@ PROXY ?= $(CURDIR)/../wlproxy/zig-out/bin/md-layer-proxy
 AEROGEL_SRC := $(CURDIR)/../aerogel
 DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 
-.PHONY: all build test run install uninstall clean
+PROXY_DIR := $(CURDIR)/../wlproxy
+# The page files are read from here, so saving one reloads the bar.
+UI ?= $(CURDIR)/src/ui
+
+.PHONY: all build test run install reload uninstall clean
 
 all: build
 
@@ -22,8 +26,18 @@ run: build
 	MD_BAR_PROXY="$(PROXY)" AEROGEL_DAEMON="$(DAEMON)" ./$(BIN)
 
 install: build
+	$(MAKE) -C $(PROXY_DIR) build
+	install -Dm755 $(PROXY_DIR)/zig-out/bin/md-layer-proxy $(BINDIR)/md-layer-proxy
 	install -Dm755 $(BIN) $(BINDIR)/md-bar
 	install -Dm755 $(DAEMON) $(BINDIR)/aerogel-prod
+
+# Rebuild and restart the running bar. The daemon is restarted too, because the panels' rules
+# are only read when its browser starts; that closes any other aerogel window.
+reload: install
+	-pkill -x md-bar
+	-$(BINDIR)/aerogel-prod daemon shutdown
+	sleep 1
+	niri msg action spawn -- $(BINDIR)/md-bar --ui $(UI)
 
 uninstall:
 	rm -f $(BINDIR)/md-bar
