@@ -12,18 +12,20 @@ Requires Zig 0.17.1 on Linux and `md-layer-proxy` (built from `../wlproxy`).
 make build      # builds zig-out/bin/md-bar (ReleaseSmall, stripped)
 make test       # runs unit tests (JSON/state/parsers/icons)
 make run        # runs ./zig-out/bin/md-bar without touching waybar or user config
-make install    # installs to $(PREFIX)/bin/md-bar (default ~/.local)
+make install    # installs md-bar and aerogel-prod (the daemon; left in place by uninstall) to $(PREFIX)/bin
 make uninstall
 ```
 
 Environment variables:
 - `MD_BAR_PROXY=/path/to/md-layer-proxy` overrides proxy discovery at runtime.
-- `MD_BAR_APP_ID=...` overrides the `app_id` rule written to the proxy config (default `chrome-localhost__-Default`).
+- `MD_BAR_APP_ID=...` overrides the `app_id` rule written to the proxy config (default `chrome-localhost__md-bar.html-Default`).
+- `AEROGEL_DAEMON=/path/to/aerogel-prod` overrides the daemon binary used for autostart.
 
 ## Runtime behaviour
 
-- Writes a temporary `md-layer-proxy` widget config (`layer=top anchor=top,left,right size=0x34 exclusive=34 keyboard=none`) into `$XDG_RUNTIME_DIR` and removes it on exit.
-- Launches Chromium via `aerogel` through `md-layer-proxy`, with `--disable-gpu --in-process-gpu` to save memory, and a dedicated browser profile at `$XDG_DATA_HOME/aerogel/bar-browser` (or `$HOME/.local/share/aerogel/bar-browser`).
+- Writes a persistent `md-layer-proxy` widget config (`layer=top anchor=top,left,right size=0x34 exclusive=34 keyboard=none`) to `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.conf` (or `$HOME/.local/share/aerogel/md-bar/layer-proxy.conf`), since the shared daemon outlives `md-bar`.
+- Keeps its own HTTP server, bridge, and watchers (`launchBrowser=false`), serves the bar at `/md-bar.html`, and opens the window in aerogel's shared daemon Chromium via `aerogel.client.openWindow` with `md-layer-proxy` as `--browser-wrapper` and `--browser-args` that drop the GPU, extensions, the spare renderer and the separate network and storage processes (they apply to every app in the daemon).
+- Exits cleanly when the daemon reports the window closed or on `SIGTERM`/`SIGINT`/`SIGHUP` (disconnecting closes only the bar window). Fails with a clear error if an aerogel daemon is already running without the matching `md-layer-proxy` wrapper.
 - Serves embedded HTML/JS/CSS assets and shared `ui/` modules (including signals).
 - Protects `/_md/state` and `/_md/action` with origin validation and a per-process `X-MD-Token` header.
 - Event-driven updates with no polling:

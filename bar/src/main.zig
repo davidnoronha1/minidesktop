@@ -181,7 +181,9 @@ const BarHost = struct {
     ) anyerror!void {
         const self: *BarHost = @ptrCast(@alignCast(ctx.?));
 
-        const is_index = std.mem.eql(u8, req.path, "/") or std.mem.eql(u8, req.path, "/index.html");
+        const is_index = std.mem.eql(u8, req.path, "/md-bar.html") or
+            std.mem.eql(u8, req.path, "/") or
+            std.mem.eql(u8, req.path, "/index.html");
         if (is_index and (std.mem.eql(u8, req.method, "GET") or std.mem.eql(u8, req.method, "HEAD"))) {
             const html = try self.buildHtml();
             try self.app.server.?.sendWithSecurityHeaders(res, "text/html; charset=utf-8", html, null);
@@ -271,20 +273,20 @@ fn writeErr(msg: []const u8) void {
     _ = std.c.write(2, "\n", 1);
 }
 
-/// The bar's Chromium, for the signal handler. 0 until it has started.
-var browser_pid: std.atomic.Value(std.c.pid_t) = .init(0);
+/// Set by SIGTERM/SIGINT/SIGHUP so `aerogel.client.openWindow` closes the bar's
+/// control connection (and therefore its daemon window) and normal cleanup runs.
+var stop_flag: std.atomic.Value(bool) = .init(false);
 
-/// Stopping md-bar stops its browser; app.wait() then returns and the normal cleanup runs.
 fn onTerminate(_: std.posix.SIG) callconv(.c) void {
-    const pid = browser_pid.load(.acquire);
-    if (pid > 0) _ = std.c.kill(pid, .TERM) else std.c._exit(1);
+    stop_flag.store(true, .release);
 }
 
 fn handleTerminationSignals() void {
     const action: std.posix.Sigaction = .{
         .handler = .{ .handler = onTerminate },
         .mask = std.posix.sigemptyset(),
-        .flags = std.posix.SA.RESTART,
+        // No SA_RESTART so poll() wakes immediately when a signal arrives.
+        .flags = 0,
     };
     for ([_]std.posix.SIG{ .TERM, .INT, .HUP }) |sig| std.posix.sigaction(sig, &action, null);
 }
@@ -302,14 +304,13 @@ pub fn main(init: std.process.Init) u8 {
     };
     defer allocator.free(proxy_path);
 
-    const cfg_path = proxy_cfg.writeTempConfig(allocator, io, env, app_id) catch {
+    // Written to a stable path under aerogel's data folder and kept on exit
+    // because the shared daemon outlives md-bar.
+    const cfg_path = proxy_cfg.writeConfig(allocator, io, env, app_id) catch {
         writeErr("failed to write md-layer-proxy config file");
         return 1;
     };
-    defer {
-        std.Io.Dir.deleteFileAbsolute(io, cfg_path) catch {};
-        allocator.free(cfg_path);
-    }
+    defer allocator.free(cfg_path);
 
     const wrapper = proxy_cfg.formatBrowserWrapper(allocator, proxy_path, cfg_path) catch {
         writeErr("failed to format browser_wrapper");
@@ -320,14 +321,13 @@ pub fn main(init: std.process.Init) u8 {
     const port = aerogel.utils.freePort(io);
 
     const app = aerogel.App.init(init, .{
-        .browser_wrapper = wrapper,
         .config = .{
             .appId = "md-bar",
             .appName = "md-bar",
             .fileServer = true,
             .port = port,
             .appDirectory = ".",
-            .launchBrowser = true,
+            .launchBrowser = false,
             .browser = "chrome",
             .permissions = .{
                 .strictOrigin = true,
@@ -344,21 +344,6 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
     defer app.deinit();
-
-    // Dedicated Chromium profile so an already-running browser can't swallow the bar window.
-    const bar_data_dir = proxy_cfg.browserDataDir(allocator, env) catch {
-        writeErr("failed to compute bar browser data dir");
-        return 1;
-    };
-    std.Io.Dir.cwd().createDirPath(io, bar_data_dir) catch {};
-    if (app.browser_data_dir) |old| app.allocator.free(old);
-    app.browser_data_dir = app.allocator.dupe(u8, bar_data_dir) catch {
-        allocator.free(bar_data_dir);
-        app.browser_data_dir = null;
-        writeErr("out of memory setting browser_data_dir");
-        return 1;
-    };
-    allocator.free(bar_data_dir);
 
     const store = state_mod.Store.init(allocator, io) catch {
         writeErr("failed to create state store");
@@ -426,14 +411,38 @@ pub fn main(init: std.process.Init) u8 {
     defer if (bl_watcher) |bw| bw.stop();
 
     app.start() catch {
-        writeErr("failed to start md-bar browser");
+        writeErr("failed to start md-bar HTTP server");
         return 1;
     };
-    browser_pid.store(app.browser_pid, .release);
+
+    const bar_url = std.fmt.allocPrint(allocator, "http://localhost:{d}/md-bar.html", .{srv.port}) catch {
+        writeErr("out of memory building bar URL");
+        return 1;
+    };
+    defer allocator.free(bar_url);
+
     handleTerminationSignals();
 
-    // Blocks until the bar browser exits (zero polling via bridge.watchBrowser).
-    app.wait();
+    _ = aerogel.client.openWindow(init, .{
+        .url = bar_url,
+        .browser_wrapper = wrapper,
+        .browser_args = proxy_cfg.default_browser_args,
+        .stop_flag = &stop_flag,
+    }) catch |err| {
+        switch (err) {
+            error.DaemonBrowserWrapperMismatch => writeErr(
+                "an aerogel daemon is already running without the matching md-layer-proxy wrapper; run 'aerogel daemon shutdown' and retry",
+            ),
+            error.DaemonStartTimeout => writeErr("timed out waiting for aerogel daemon to start"),
+            error.DaemonBinaryNotFound => writeErr("aerogel daemon binary not found (set AEROGEL_DAEMON or add aerogel-prod to PATH)"),
+            else => {
+                var buf: [256]u8 = undefined;
+                const msg = std.fmt.bufPrint(&buf, "failed to open bar window via aerogel daemon: {s}", .{@errorName(err)}) catch "failed to open bar window via aerogel daemon";
+                writeErr(msg);
+            },
+        }
+        return 1;
+    };
 
     return 0;
 }

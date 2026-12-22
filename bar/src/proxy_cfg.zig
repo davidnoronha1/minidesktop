@@ -3,8 +3,17 @@ const c = std.c;
 
 pub const bar_height: u32 = 34;
 
-/// Default app_id Chromium sets for `--app=http://localhost:<port>/`.
-pub const default_app_id = "chrome-localhost__-Default";
+/// Default app_id Chromium sets for `--app=http://localhost:<port>/md-bar.html`.
+pub const default_app_id = "chrome-localhost__md-bar.html-Default";
+
+/// Extra Chromium flags for the aerogel daemon's browser, which only runs aerogel apps: they drop
+/// what those don't use (GPU, extensions, the spare renderer, separate network and storage
+/// processes). They apply to every app in the daemon. Chromium keeps only the last
+/// --enable-features/--disable-features, so these repeat aerogel's own entries.
+pub const default_browser_args = "--disable-gpu --in-process-gpu" ++
+    " --disable-extensions --disable-component-extensions-with-background-pages" ++
+    " --enable-features=WindowControlsOverlay,NetworkServiceInProcess2" ++
+    " --disable-features=OutdatedBuildDetector,NetworkServiceOutOfProcess,StorageServiceOutOfProcess,SpareRendererForSitePerProcess";
 
 /// Build the md-layer-proxy widget config text for the top bar.
 pub fn formatWidgetConfig(allocator: std.mem.Allocator, app_id: []const u8) ![]u8 {
@@ -31,11 +40,7 @@ pub fn appendQuotedArg(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, ar
     try buf.append(allocator, '"');
 }
 
-/// Appended to the wrapper so these reach Chromium after its own arguments. A 34px bar has no use
-/// for a GPU, and dropping it saves about 115 MB.
-const low_memory = " /bin/sh -c 'exec \"$0\" \"$@\" --disable-gpu --in-process-gpu'";
-
-/// Format `<proxy_path> --config <config_path> -- sh ...` for aerogel's `browser_wrapper`.
+/// Format `<proxy_path> --config <config_path> --` for aerogel's `browser_wrapper`.
 pub fn formatBrowserWrapper(
     allocator: std.mem.Allocator,
     proxy_path: []const u8,
@@ -47,7 +52,6 @@ pub fn formatBrowserWrapper(
     try buf.appendSlice(allocator, " --config ");
     try appendQuotedArg(&buf, allocator, config_path);
     try buf.appendSlice(allocator, " --");
-    try buf.appendSlice(allocator, low_memory);
     return buf.toOwnedSlice(allocator);
 }
 
@@ -105,22 +109,32 @@ pub fn findProxy(
     return error.ProxyNotFound;
 }
 
-/// Write the temporary md-layer-proxy widget config into $XDG_RUNTIME_DIR (or /tmp).
-pub fn writeTempConfig(
+/// Stable path for the md-layer-proxy config under aerogel's data folder:
+/// `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.conf` (or `~/.local/share/...`).
+/// Kept across exits because the shared daemon outlives md-bar.
+pub fn configPath(allocator: std.mem.Allocator, env: *const std.process.Environ.Map) ![]u8 {
+    if (env.get("XDG_DATA_HOME")) |xdg| {
+        if (xdg.len > 0) {
+            return std.fs.path.join(allocator, &.{ xdg, "aerogel", "md-bar", "layer-proxy.conf" });
+        }
+    }
+    const home = env.get("HOME") orelse "/tmp";
+    return std.fs.path.join(allocator, &.{ home, ".local", "share", "aerogel", "md-bar", "layer-proxy.conf" });
+}
+
+/// Write the md-layer-proxy widget config at its stable path under aerogel's data folder.
+pub fn writeConfig(
     allocator: std.mem.Allocator,
     io: std.Io,
     env: *const std.process.Environ.Map,
     app_id: []const u8,
 ) ![]u8 {
-    const base = if (env.get("XDG_RUNTIME_DIR")) |r|
-        (if (r.len > 0) r else "/tmp")
-    else
-        "/tmp";
-    const pid = c.getpid();
-    const filename = try std.fmt.allocPrint(allocator, "md-bar-{d}.conf", .{pid});
-    defer allocator.free(filename);
-    const full_path = try std.fs.path.join(allocator, &.{ base, filename });
+    const full_path = try configPath(allocator, env);
     errdefer allocator.free(full_path);
+
+    if (std.fs.path.dirname(full_path)) |dir| {
+        try std.Io.Dir.cwd().createDirPath(io, dir);
+    }
 
     const content = try formatWidgetConfig(allocator, app_id);
     defer allocator.free(content);
@@ -134,42 +148,41 @@ pub fn writeTempConfig(
     return full_path;
 }
 
-/// Compute dedicated browser profile directory: <data>/aerogel/bar-browser.
-pub fn browserDataDir(allocator: std.mem.Allocator, env: *const std.process.Environ.Map) ![]u8 {
-    if (env.get("XDG_DATA_HOME")) |xdg| {
-        if (xdg.len > 0) {
-            return std.fs.path.join(allocator, &.{ xdg, "aerogel", "bar-browser" });
-        }
-    }
-    const home = env.get("HOME") orelse "/tmp";
-    return std.fs.path.join(allocator, &.{ home, ".local", "share", "aerogel", "bar-browser" });
-}
-
 test "formatWidgetConfig produces expected line" {
-    const cfg = try formatWidgetConfig(std.testing.allocator, "chrome-localhost__-Default");
+    const cfg = try formatWidgetConfig(std.testing.allocator, default_app_id);
     defer std.testing.allocator.free(cfg);
     try std.testing.expectEqualStrings(
-        "chrome-localhost__-Default layer=top anchor=top,left,right size=0x34 margin=0,0,0,0 exclusive=34 keyboard=none\n",
+        "chrome-localhost__md-bar.html-Default layer=top anchor=top,left,right size=0x34 margin=0,0,0,0 exclusive=34 keyboard=none\n",
         cfg,
     );
 }
 
-test "formatBrowserWrapper quotes paths with spaces" {
+test "formatBrowserWrapper quotes paths with spaces and omits shell" {
     const w = try formatBrowserWrapper(std.testing.allocator, "/opt/my proxy/md-layer-proxy", "/tmp/a \"b\".conf");
     defer std.testing.allocator.free(w);
     try std.testing.expectEqualStrings(
-        "\"/opt/my proxy/md-layer-proxy\" --config \"/tmp/a \\\"b\\\".conf\" --" ++ low_memory,
+        "\"/opt/my proxy/md-layer-proxy\" --config \"/tmp/a \\\"b\\\".conf\" --",
         w,
     );
 }
 
-test "browserDataDir respects XDG_DATA_HOME" {
+test "configPath uses XDG_DATA_HOME under aerogel data folder" {
     var env = std.process.Environ.Map.init(std.testing.allocator);
     defer env.deinit();
     try env.put("HOME", "/home/test");
     try env.put("XDG_DATA_HOME", "/tmp/xdg-data");
 
-    const dir = try browserDataDir(std.testing.allocator, &env);
-    defer std.testing.allocator.free(dir);
-    try std.testing.expectEqualStrings("/tmp/xdg-data/aerogel/bar-browser", dir);
+    const path = try configPath(std.testing.allocator, &env);
+    defer std.testing.allocator.free(path);
+    try std.testing.expectEqualStrings("/tmp/xdg-data/aerogel/md-bar/layer-proxy.conf", path);
+}
+
+test "configPath falls back to HOME/.local/share" {
+    var env = std.process.Environ.Map.init(std.testing.allocator);
+    defer env.deinit();
+    try env.put("HOME", "/home/test");
+
+    const path = try configPath(std.testing.allocator, &env);
+    defer std.testing.allocator.free(path);
+    try std.testing.expectEqualStrings("/home/test/.local/share/aerogel/md-bar/layer-proxy.conf", path);
 }
