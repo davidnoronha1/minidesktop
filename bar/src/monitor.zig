@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = std.c;
 const state_mod = @import("state.zig");
+const spawn_mod = @import("spawn.zig");
 const groups_mod = @import("groups.zig");
 
 pub const interval_ms = 2000;
@@ -13,64 +14,42 @@ pub const history_len = 60;
 const top_count = 5;
 
 // ---------------------------------------------------------------------------
-// NVIDIA management library, loaded at runtime. Without it there are no VRAM figures.
+// NVIDIA figures come from short runs of nvidia-smi. Its library would hold about 25 MB in
+// md-bar for as long as the bar runs.
 
-const NvProcess = extern struct { pid: c_uint, used: c_ulonglong, gpu_instance: c_uint, compute_instance: c_uint };
-const NvMemory = extern struct { total: c_ulonglong, free: c_ulonglong, used: c_ulonglong };
-const NvUtilization = extern struct { gpu: c_uint, memory: c_uint };
-const NvDevice = *opaque {};
+/// Ticks of `interval_ms` between queries for the totals; the history repeats in between.
+const gpu_every = 2;
 
-const Gpu = struct {
-    lib: std.DynLib,
-    device: NvDevice,
-    memory_info: *const fn (NvDevice, *NvMemory) callconv(.c) c_int,
-    utilization: *const fn (NvDevice, *NvUtilization) callconv(.c) c_int,
-    graphics: ProcessesFn,
-    compute: ProcessesFn,
+const GpuTotals = struct { used: u64, total: u64, busy: u8 };
 
-    const ProcessesFn = *const fn (NvDevice, *c_uint, [*]NvProcess) callconv(.c) c_int;
+/// `--query-gpu=memory.used,memory.total,utilization.gpu --format=csv,noheader,nounits`,
+/// first GPU only. Memory is in MiB.
+pub fn parseGpuQuery(text: []const u8) ?GpuTotals {
+    var it = std.mem.tokenizeAny(u8, text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len], ", \r");
+    const used = std.fmt.parseInt(u64, it.next() orelse return null, 10) catch return null;
+    const total = std.fmt.parseInt(u64, it.next() orelse return null, 10) catch return null;
+    // "[N/A]" on some GPUs.
+    const busy = std.fmt.parseInt(u8, it.next() orelse "0", 10) catch 0;
+    return .{ .used = used * 1024 * 1024, .total = total * 1024 * 1024, .busy = @min(busy, 100) };
+}
 
-    fn open() ?Gpu {
-        var lib = std.DynLib.open("libnvidia-ml.so.1") catch return null;
-        return load(&lib) orelse {
-            lib.close();
-            return null;
-        };
+/// VRAM bytes per process from `nvidia-smi pmon -c 1 -s m`, whose columns are
+/// gpu, pid, type, fb (MiB), ... Unlike the query options it lists graphics processes too.
+pub fn parsePmon(arena: Allocator, text: []const u8) !std.AutoArrayHashMapUnmanaged(u32, u64) {
+    var map: std.AutoArrayHashMapUnmanaged(u32, u64) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.startsWith(u8, line, "#")) continue;
+        var it = std.mem.tokenizeScalar(u8, line, ' ');
+        _ = it.next() orelse continue;
+        const pid = std.fmt.parseInt(u32, it.next() orelse continue, 10) catch continue;
+        _ = it.next() orelse continue;
+        const mib = std.fmt.parseInt(u64, it.next() orelse continue, 10) catch continue;
+        const entry = try map.getOrPutValue(arena, pid, 0);
+        entry.value_ptr.* += mib * 1024 * 1024;
     }
-
-    fn load(lib: *std.DynLib) ?Gpu {
-        const init = lib.lookup(*const fn () callconv(.c) c_int, "nvmlInit_v2") orelse return null;
-        const handle = lib.lookup(*const fn (c_uint, *NvDevice) callconv(.c) c_int, "nvmlDeviceGetHandleByIndex_v2") orelse return null;
-        if (init() != 0) return null;
-        var device: NvDevice = undefined;
-        if (handle(0, &device) != 0) return null;
-        return .{
-            .device = device,
-            .memory_info = lib.lookup(@FieldType(Gpu, "memory_info"), "nvmlDeviceGetMemoryInfo") orelse return null,
-            .utilization = lib.lookup(@FieldType(Gpu, "utilization"), "nvmlDeviceGetUtilizationRates") orelse return null,
-            .graphics = lib.lookup(ProcessesFn, "nvmlDeviceGetGraphicsRunningProcesses_v3") orelse return null,
-            .compute = lib.lookup(ProcessesFn, "nvmlDeviceGetComputeRunningProcesses_v3") orelse return null,
-            .lib = lib.*,
-        };
-    }
-
-    /// VRAM bytes per process. A process doing both graphics and compute is listed twice
-    /// with the same figure.
-    fn processes(self: *Gpu, arena: Allocator) !std.AutoArrayHashMapUnmanaged(u32, u64) {
-        var map: std.AutoArrayHashMapUnmanaged(u32, u64) = .empty;
-        for ([_]ProcessesFn{ self.graphics, self.compute }) |list| {
-            var buf: [128]NvProcess = undefined;
-            var count: c_uint = buf.len;
-            if (list(self.device, &count, &buf) != 0) continue;
-            for (buf[0..count]) |p| {
-                if (p.used == std.math.maxInt(c_ulonglong)) continue;
-                const entry = try map.getOrPutValue(arena, p.pid, 0);
-                entry.value_ptr.* = @max(entry.value_ptr.*, p.used);
-            }
-        }
-        return map;
-    }
-};
+    return map;
+}
 
 // ---------------------------------------------------------------------------
 // /proc
@@ -187,7 +166,10 @@ pub const Monitor = struct {
     allocator: Allocator,
     io: std.Io,
     store: *state_mod.Store,
-    gpu: ?Gpu,
+    /// Cleared when nvidia-smi can't be run or understood. Sampler thread only.
+    has_gpu: bool = true,
+    gpu: ?GpuTotals = null,
+    tick: u64 = 0,
     cores: u32,
 
     thread: ?std.Thread = null,
@@ -212,7 +194,6 @@ pub const Monitor = struct {
             .allocator = allocator,
             .io = io,
             .store = store,
-            .gpu = Gpu.open(),
             .cores = @intCast(std.Thread.getCpuCount() catch 1),
         };
         if (c.pipe(&self.wake) != 0) return error.PipeFailed;
@@ -244,15 +225,13 @@ pub const Monitor = struct {
             totals.mem_used = totals.mem_total -| (parseKb(text, "MemAvailable:") orelse 0);
             out.mem = share(totals.mem_used, totals.mem_total);
         }
-        if (self.gpu) |*gpu| {
-            var memory: NvMemory = undefined;
-            if (gpu.memory_info(gpu.device, &memory) == 0) {
-                totals.vram_total = memory.total;
-                totals.vram_used = memory.used;
-                out.vram = share(memory.used, memory.total);
-            }
-            var util: NvUtilization = undefined;
-            if (gpu.utilization(gpu.device, &util) == 0) out.gpu = @intCast(@min(util.gpu, 100));
+        if (self.has_gpu and self.tick % gpu_every == 0) self.queryGpu();
+        self.tick += 1;
+        if (self.gpu) |gpu| {
+            totals.vram_total = gpu.total;
+            totals.vram_used = gpu.used;
+            out.vram = share(gpu.used, gpu.total);
+            out.gpu = gpu.busy;
         }
 
         {
@@ -268,6 +247,21 @@ pub const Monitor = struct {
             .mem = out.mem,
             .vram = if (totals.vram_total > 0) out.vram else null,
         }) catch {};
+    }
+
+    fn queryGpu(self: *Monitor) void {
+        const text = spawn_mod.runCapture(self.allocator, self.io, &.{
+            "nvidia-smi",
+            "--query-gpu=memory.used,memory.total,utilization.gpu",
+            "--format=csv,noheader,nounits",
+        }, 4096) catch {
+            // One failure after it has worked may be passing; never having worked means no GPU.
+            if (self.gpu == null) self.has_gpu = false;
+            return;
+        };
+        defer self.allocator.free(text);
+        self.gpu = parseGpuQuery(text);
+        if (self.gpu == null) self.has_gpu = false;
     }
 
     fn runLoop(self: *Monitor) void {
@@ -329,7 +323,10 @@ pub const Monitor = struct {
         // A stale baseline would average over however long the panel was closed.
         const compare = self.seen_at != 0 and elapsed > 200 and elapsed < 10_000;
         const page_size: u64 = std.heap.pageSize();
-        const vram_by_pid = if (self.gpu) |*gpu| try gpu.processes(arena) else std.AutoArrayHashMapUnmanaged(u32, u64).empty;
+        var vram_by_pid: std.AutoArrayHashMapUnmanaged(u32, u64) = .empty;
+        if (spawn_mod.runCapture(arena, self.io, &.{ "nvidia-smi", "pmon", "-c", "1", "-s", "m" }, 64 * 1024)) |text| {
+            vram_by_pid = try parsePmon(arena, text);
+        } else |_| {}
 
         var procs: std.ArrayList(groups_mod.Proc) = .empty;
         var usage: std.ArrayList(groups_mod.Usage) = .empty;
@@ -414,4 +411,26 @@ test "parsePidStat copes with parentheses in the name" {
 
 test "parseKb finds a line" {
     try std.testing.expectEqual(@as(?u64, 2048), parseKb("MemTotal:  4 kB\nMemAvailable:    2 kB\n", "MemAvailable:"));
+}
+
+test "parseGpuQuery reads MiB and tolerates a missing utilisation" {
+    const g = parseGpuQuery("759, 4096, 24\n").?;
+    try std.testing.expectEqual(@as(u64, 759 * 1024 * 1024), g.used);
+    try std.testing.expectEqual(@as(u8, 24), g.busy);
+    try std.testing.expectEqual(@as(u8, 0), parseGpuQuery("1, 2, [N/A]").?.busy);
+    try std.testing.expect(parseGpuQuery("NVIDIA-SMI has failed") == null);
+}
+
+test "parsePmon takes pid and framebuffer columns" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const map = try parsePmon(arena.allocator(),
+        \\# gpu         pid   type     fb   ccpm    command
+        \\    0        983     G    110      0    niri
+        \\    0       1562   C+G     99      0    zed-editor
+        \\    0          -     -      -      -    -
+        \\
+    );
+    try std.testing.expectEqual(@as(usize, 2), map.count());
+    try std.testing.expectEqual(@as(?u64, 110 * 1024 * 1024), map.get(983));
 }

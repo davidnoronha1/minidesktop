@@ -21,8 +21,8 @@ Click panels close on Esc, ✕, a click elsewhere or a second click on their rea
 - Processes are grouped by application (`src/groups.zig`): each belongs to its topmost ancestor
   below a shell, terminal, compositor or supervisor.
 - CPU is a share of all threads. Memory per application is proportional (PSS).
-- VRAM needs NVIDIA's `libnvidia-ml.so.1`; without it that readout is hidden. Loading it adds
-  about 25 MB to md-bar.
+- VRAM comes from `nvidia-smi` (run every 4 s, about 1% of one core); without it that readout
+  is hidden. Loading NVIDIA's library instead would add about 25 MB to md-bar.
 - Pairing uses a "just works" agent: devices that need a passkey have to be paired elsewhere.
 - Also needs `pactl`, `wpctl`, `brightnessctl`, `bluetoothctl`, `busctl` and `gdbus`.
 - md-layer-proxy reads its rules when the daemon's browser starts. After updating md-bar, run
@@ -52,7 +52,7 @@ Environment variables:
 - Exits cleanly when the daemon reports the window closed or on `SIGTERM`/`SIGINT`/`SIGHUP` (disconnecting closes only the bar window). Fails with a clear error if an aerogel daemon is already running without the matching `md-layer-proxy` wrapper.
 - Serves embedded HTML/JS/CSS assets and shared `ui/` modules (including signals).
 - Protects `/_md/state` and `/_md/action` with origin validation and a per-process `X-MD-Token` header.
-- Event-driven updates (only the CPU, memory and VRAM totals are sampled, every 2 s):
+- Event-driven updates (only the CPU, memory and VRAM totals are sampled: every 2 s, VRAM every 4 s):
   - niri workspaces and windows via `$NIRI_SOCKET` `EventStream`
   - audio devices via `pactl -f json`, triggered by `pactl subscribe`
   - Bluetooth devices via `busctl`, triggered by `gdbus monitor`
