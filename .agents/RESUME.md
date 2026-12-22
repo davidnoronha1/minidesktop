@@ -53,3 +53,12 @@ The opencode sessions above are still there as a fallback.
 - minidesktop's aerogel submodule is at 105c7d8 (0806647). The submodule URL
   is GitHub; `local` (~/Projects/aerogel) is only a faster fetch remote. A fresh
   clone needs file-capability pushed to GitHub first; the user hasn't approved that.
+
+## Update 2026-12-22 (pushed, new agents)
+- Pushed: aerogel `file-capability` to origin. Created a private GitHub repo,
+  davidnoronha1/minidesktop, and pushed master. A fresh recursive clone works.
+- agy agent: daemon file grants + non-blocking HTTP. Resumed conversation
+  b2e5457c-0050-4eca-9211-9299ba3992d1, brief daemon-files.md,
+  log logs/daemon-files-agy.log, working in ~/Projects/aerogel (uncommitted).
+- agy agent: md-wallpaper on any Wayland compositor + X11 (new
+  conversation), brief wallpaper-portable.md, log logs/wallpaper-portable-agy.log.
