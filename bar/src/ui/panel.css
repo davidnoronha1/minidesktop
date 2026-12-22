@@ -70,3 +70,4 @@ main.stats { padding: 4px 12px; }
 li.parts, li.parts:hover { background: none; align-items: stretch; }
 .part { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; background: #313244; white-space: nowrap; }
 .part.absent { opacity: 0.45; }
+.stats li.waiting { color: #585b70; }

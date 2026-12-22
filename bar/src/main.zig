@@ -11,7 +11,6 @@ const proxy_cfg = @import("proxy_cfg.zig");
 const spawn_mod = @import("spawn.zig");
 const tray_mod = @import("tray.zig");
 const bluetooth_mod = @import("bluetooth.zig");
-const power_mod = @import("power.zig");
 const panels_mod = @import("panels.zig");
 const monitor_mod = @import("monitor.zig");
 const live_mod = @import("live.zig");
@@ -266,11 +265,6 @@ const BarHost = struct {
         if (std.mem.eql(u8, req.path, "/_md/state") and std.mem.eql(u8, req.method, "GET")) {
             const body = try self.store.fullStateJson(req.arena);
             try res.send(200, "application/json", body);
-            return;
-        }
-        if (std.mem.eql(u8, req.path, "/_md/battery") and std.mem.eql(u8, req.method, "GET")) {
-            const info = try power_mod.read(req.arena, self.io);
-            try res.send(200, "application/json", try std.json.Stringify.valueAlloc(req.arena, info, .{}));
             return;
         }
         if (std.mem.eql(u8, req.path, "/_md/stats") and std.mem.eql(u8, req.method, "GET")) {

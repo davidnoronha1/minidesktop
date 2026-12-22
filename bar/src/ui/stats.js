@@ -40,7 +40,7 @@ function Card({ kind, title, detail, data, rows, format }) {
   const [picked, setPicked] = useState(null);
   const values = data[kind];
   const now = values.at(-1) ?? 0;
-  const max = rows[0]?.value ?? 1;
+  const max = rows?.[0]?.value ?? 1;
   return html`
     <section class=${kind}>
       <h2>
@@ -49,7 +49,7 @@ function Card({ kind, title, detail, data, rows, format }) {
         <strong>${picked ? picked.value : now}%</strong>
       </h2>
       <${Graph} values=${values} points=${data.points} seconds=${data.seconds} onPick=${setPicked} />
-      <ol>${rows.map((row) => html`
+      <ol>${rows === null ? [0, 1, 2, 3, 4].map((i) => html`<li key=${i} class="waiting">…</li>`) : rows.map((row) => html`
         <li key=${row.name} style=${`--share: ${(row.value / max) * 100}%`}>
           <span class="grow name">${row.name}${row.count > 1 && html`<i> ×${row.count}</i>`}</span>
           <span>${format(row.value)}</span>
@@ -57,8 +57,12 @@ function Card({ kind, title, detail, data, rows, format }) {
     </section>`;
 }
 
+// Shown until the first answer, so the panel is never blank.
+const empty = { cpu: [], mem: [], vram: [], gpu: [], points: 60, seconds: 120, cores: 0, top: null,
+  totals: { mem_used: 0, mem_total: 0, vram_used: 0, vram_total: 0 } };
+
 function useStats() {
-  const [data, setData] = useState(null);
+  const [data, setData] = useState(empty);
   useEffect(() => {
     let timer;
     let stopped = false;
@@ -66,7 +70,8 @@ function useStats() {
       const next = await rpc("/_md/stats").catch(() => null);
       if (stopped) return;
       if (next) setData(next);
-      timer = setTimeout(load, 2000);
+      // A scan is running: its rows will be ready shortly.
+      timer = setTimeout(load, next?.pending ? 120 : 2000);
     };
     load();
     return () => { stopped = true; clearTimeout(timer); };
@@ -76,17 +81,16 @@ function useStats() {
 
 function cardProps(kind, { totals, top, cores, gpu }) {
   if (kind === "cpu") {
-    return { kind: "cpu", title: "CPU", detail: `${cores} threads`, rows: top.cpu, format: (v) => `${v.toFixed(1)}%` };
+    return { kind: "cpu", title: "CPU", detail: `${cores} threads`, rows: top?.cpu ?? null, format: (v) => `${v.toFixed(1)}%` };
   }
   if (kind === "memory") {
-    return { kind: "mem", title: "Memory", detail: `${gib(totals.mem_used)} of ${gib(totals.mem_total)}`, rows: top.mem, format: gib };
+    return { kind: "mem", title: "Memory", detail: `${gib(totals.mem_used)} of ${gib(totals.mem_total)}`, rows: top?.mem ?? null, format: gib };
   }
   const detail = `${gib(totals.vram_used)} of ${gib(totals.vram_total)} · GPU ${gpu.at(-1) ?? 0}%`;
-  return { kind: "vram", title: "VRAM", detail, rows: top.vram, format: gib };
+  return { kind: "vram", title: "VRAM", detail, rows: top?.vram ?? null, format: gib };
 }
 
 export function Stats({ kind }) {
   const data = useStats();
-  if (!data) return null;
   return html`<main class="stats"><${Card} ...${cardProps(kind, data)} data=${data} /></main>`;
 }

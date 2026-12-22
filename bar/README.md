@@ -31,6 +31,8 @@ Small windows under the right end of the bar, one at a time.
 
 Click panels close on Esc, ✕, a click elsewhere or a second click on their readout.
 
+- Nothing a page asks for waits on the system: requests return what background threads have
+  already collected, and newer figures follow.
 - Processes are grouped by application (`src/groups.zig`): each belongs to its topmost ancestor
   below a shell, terminal, compositor or supervisor.
 - CPU is a share of all threads. Memory per application is proportional (PSS).

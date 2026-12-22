@@ -111,11 +111,13 @@ pub const Watcher = struct {
     child_pid: std.atomic.Value(c.pid_t) = .init(-1),
     thread: ?std.Thread = null,
 
-    /// Guards `busy`, `failure` and the order of publishing.
+    /// Orders publishing: held while BlueZ is read, so never taken by the HTTP server.
     mutex: std.Io.Mutex = .init,
+    /// Guards `busy` and `failure`, and is only ever held briefly.
+    action_mutex: std.Io.Mutex = .init,
     busy: ?[17]u8 = null,
     failure: ?[]const u8 = null,
-    action_thread: ?std.Thread = null,
+    actions_running: std.atomic.Value(u32) = .init(0),
 
     /// Connected earbuds and their last answer. Guarded by `mutex`.
     buds: [max_earbuds]Earbuds = undefined,
@@ -140,7 +142,9 @@ pub const Watcher = struct {
         if (pid > 0) _ = c.kill(pid, .TERM);
         if (self.thread) |t| t.join();
         // Bounded by the `timeout` around bluetoothctl.
-        if (self.action_thread) |t| t.join();
+        while (self.actions_running.load(.acquire) != 0) {
+            std.Io.sleep(self.io, .{ .nanoseconds = 50 * std.time.ns_per_ms }, .awake) catch break;
+        }
         _ = c.write(self.buds_wake[1], "x", 1);
         if (self.buds_thread) |t| t.join();
         for (self.buds_wake) |fd| _ = c.close(fd);
@@ -157,22 +161,25 @@ pub const Watcher = struct {
     }
 
     /// Run one device action at a time on its own thread; requests made meanwhile are ignored.
-    /// Called only from the HTTP server's thread.
+    /// Returns at once.
     pub fn act(self: *Watcher, action: Action, mac: []const u8) !void {
         if (!isAddress(mac)) return error.InvalidAddress;
         {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
+            self.action_mutex.lockUncancelable(self.io);
+            defer self.action_mutex.unlock(self.io);
             if (self.busy != null) return;
             self.busy = mac[0..17].*;
             self.failure = null;
         }
-        if (self.action_thread) |t| t.join();
-        self.action_thread = std.Thread.spawn(.{}, runAction, .{ self, action, mac[0..17].* }) catch |err| {
+        _ = self.actions_running.fetchAdd(1, .acq_rel);
+        const thread = std.Thread.spawn(.{}, runAction, .{ self, action, mac[0..17].* }) catch |err| {
+            _ = self.actions_running.fetchSub(1, .acq_rel);
+            self.action_mutex.lockUncancelable(self.io);
+            defer self.action_mutex.unlock(self.io);
             self.busy = null;
             return err;
         };
-        self.refresh();
+        thread.detach();
     }
 
     /// Not bluetoothctl's own --timeout, which makes it wait that long even after it has
@@ -184,6 +191,9 @@ pub const Watcher = struct {
     }
 
     fn runAction(self: *Watcher, action: Action, mac: [17]u8) void {
+        defer _ = self.actions_running.fetchSub(1, .acq_rel);
+        // Show "Working…".
+        self.refresh();
         const m: []const u8 = &mac;
         const ok = switch (action) {
             .connect => self.bluetoothctl(&.{ "timeout", "15", "bluetoothctl", "connect", m }),
@@ -195,8 +205,8 @@ pub const Watcher = struct {
                 self.bluetoothctl(&.{ "timeout", "15", "bluetoothctl", "connect", m }),
         };
         {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
+            self.action_mutex.lockUncancelable(self.io);
+            defer self.action_mutex.unlock(self.io);
             self.busy = null;
             self.failure = if (ok) null else switch (action) {
                 .connect => "Could not connect. Is the device on and in range?",
@@ -227,8 +237,16 @@ pub const Watcher = struct {
             self.store.setBluetooth(null) catch {};
             return;
         };
-        if (self.busy) |*mac| state.busy = mac;
-        state.failure = self.failure;
+        var busy: [17]u8 = undefined;
+        {
+            self.action_mutex.lockUncancelable(self.io);
+            defer self.action_mutex.unlock(self.io);
+            if (self.busy) |mac| {
+                busy = mac;
+                state.busy = &busy;
+            }
+            state.failure = self.failure;
+        }
         self.addParts(a, &state) catch {};
         self.store.setBluetooth(state) catch {};
     }

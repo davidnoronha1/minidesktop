@@ -7,6 +7,7 @@ const c = std.c;
 const state_mod = @import("state.zig");
 const spawn_mod = @import("spawn.zig");
 const groups_mod = @import("groups.zig");
+const power_mod = @import("power.zig");
 
 pub const interval_ms = 2000;
 pub const history_len = 60;
@@ -165,8 +166,12 @@ const Totals = struct {
 
 const Seen = struct { start: u64, ticks: u64, memory: Memory = .{} };
 
-/// A scan this recent is served as it is.
+/// A scan this recent is not repeated.
 const fresh_ms = 1500;
+/// An older result than this is not worth showing while the next scan runs.
+const stale_ms = 30_000;
+/// Ticks of `interval_ms` between battery readings.
+const battery_every = 3;
 /// Shortest span CPU use is measured over.
 const min_span_ms = 250;
 
@@ -198,14 +203,16 @@ pub const Monitor = struct {
     totals: Totals = .{},
     last_cpu: ?CpuTimes = null,
 
-    /// Guards the scan's state and its last result.
-    scan_mutex: std.Io.Mutex = .init,
-    /// What each process had used at the previous scan.
-    seen: std.AutoArrayHashMapUnmanaged(u32, Seen) = .empty,
-    seen_at: i64 = 0,
+    /// Guards the last scan's result, which requests read while the next scan runs.
+    top_mutex: std.Io.Mutex = .init,
     top: ?Top = null,
     top_arena: std.heap.ArenaAllocator,
-    /// The scan started by hovering. The handle is the HTTP server thread's alone.
+    top_at: i64 = 0,
+
+    /// What each process had used at the previous scan. The scanner thread's alone.
+    seen: std.AutoArrayHashMapUnmanaged(u32, Seen) = .empty,
+    seen_at: i64 = 0,
+    /// The handle is the HTTP server thread's alone.
     scanner: ?std.Thread = null,
     scanning: std.atomic.Value(bool) = .init(false),
 
@@ -251,6 +258,7 @@ pub const Monitor = struct {
             out.mem = share(totals.mem_used, totals.mem_total);
         }
         if (self.has_gpu and self.tick % gpu_every == 0) self.queryGpu();
+        if (self.tick % battery_every == 0) self.readBatteries();
         self.tick += 1;
         if (self.gpu) |gpu| {
             totals.vram_total = gpu.total;
@@ -272,6 +280,14 @@ pub const Monitor = struct {
             .mem = out.mem,
             .vram = if (totals.vram_total > 0) out.vram else null,
         }) catch {};
+    }
+
+    /// Read ahead of time: firmware can be slow to answer, and the panel shouldn't wait.
+    fn readBatteries(self: *Monitor) void {
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const list = power_mod.read(arena.allocator(), self.io) catch return;
+        self.store.setPower(list) catch {};
     }
 
     fn queryGpu(self: *Monitor) void {
@@ -297,43 +313,45 @@ pub const Monitor = struct {
         }
     }
 
-    /// Start a scan in the background, so that it is done by the time a panel that is about
-    /// to open asks for it. HTTP server thread only.
+    /// Start a scan in the background unless one is running or has just finished. HTTP server
+    /// thread only, and it never waits for a scan.
     pub fn prefetch(self: *Monitor) void {
-        if (self.scanning.swap(true, .acq_rel)) return;
+        if (self.scanning.load(.acquire)) return;
+        {
+            self.top_mutex.lockUncancelable(self.io);
+            defer self.top_mutex.unlock(self.io);
+            if (self.top != null and self.milliseconds() - self.top_at < fresh_ms) return;
+        }
         if (self.scanner) |t| t.join();
+        self.scanning.store(true, .release);
         self.scanner = std.Thread.spawn(.{}, scanInBackground, .{self}) catch null;
         if (self.scanner == null) self.scanning.store(false, .release);
     }
 
     fn scanInBackground(self: *Monitor) void {
         defer self.scanning.store(false, .release);
-        self.scan_mutex.lockUncancelable(self.io);
-        defer self.scan_mutex.unlock(self.io);
-        _ = self.freshTop() catch {};
+        var arena: std.heap.ArenaAllocator = .init(self.allocator);
+        const top = self.scan(arena.allocator()) catch {
+            arena.deinit();
+            return;
+        };
+        self.top_mutex.lockUncancelable(self.io);
+        defer self.top_mutex.unlock(self.io);
+        self.top_arena.deinit();
+        self.top_arena = arena;
+        self.top = top;
+        self.top_at = self.milliseconds();
     }
 
     fn milliseconds(self: *const Monitor) i64 {
         return std.Io.Timestamp.now(self.io, .awake).toMilliseconds();
     }
 
-    /// The last scan if it is recent, else a new one. `scan_mutex` held; the result is valid
-    /// until it is released.
-    fn freshTop(self: *Monitor) !Top {
-        if (self.top) |top| {
-            if (self.milliseconds() - self.seen_at < fresh_ms) return top;
-        }
-        var arena: std.heap.ArenaAllocator = .init(self.allocator);
-        errdefer arena.deinit();
-        const top = try self.scan(arena.allocator());
-        self.top_arena.deinit();
-        self.top_arena = arena;
-        self.top = top;
-        return top;
-    }
-
-    /// The panel's data: history (oldest first), totals and the largest groups of processes.
+    /// The panel's data, without waiting for anything: history (oldest first), totals and the
+    /// last scan's groups. `top` is null before there is a usable scan, and `pending` says a
+    /// newer one is on its way.
     pub fn statsJson(self: *Monitor, arena: Allocator) ![]u8 {
+        self.prefetch();
         var cpu: [history_len]u8 = undefined;
         var mem: [history_len]u8 = undefined;
         var vram: [history_len]u8 = undefined;
@@ -353,9 +371,10 @@ pub const Monitor = struct {
                 gpu_busy[i] = s.gpu;
             }
         }
-        self.scan_mutex.lockUncancelable(self.io);
-        defer self.scan_mutex.unlock(self.io);
-        const top = try self.freshTop();
+        // Held while serializing: the next scan frees these rows when it finishes.
+        self.top_mutex.lockUncancelable(self.io);
+        defer self.top_mutex.unlock(self.io);
+        const age = self.milliseconds() - self.top_at;
         // std.json writes a []u8 as a string, so widen the series.
         return std.json.Stringify.valueAlloc(arena, .{
             .seconds = history_len * interval_ms / 1000,
@@ -366,7 +385,8 @@ pub const Monitor = struct {
             .vram = try widen(arena, vram[0..n]),
             .gpu = try widen(arena, gpu_busy[0..n]),
             .totals = totals,
-            .top = top,
+            .top = if (age < stale_ms) self.top else null,
+            .pending = self.scanning.load(.acquire),
         }, .{});
     }
 

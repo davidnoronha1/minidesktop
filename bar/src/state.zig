@@ -1,6 +1,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const earbuds = @import("earbuds.zig");
+const power = @import("power.zig");
 
 pub const Workspace = struct {
     id: u64,
@@ -69,9 +70,9 @@ pub const System = struct {
     vram: ?u8,
 };
 
-pub const Key = enum { workspaces, windows, audio, backlight, bluetooth, system, tray };
-const keys = [_][]const u8{ "workspaces", "windows", "audio", "backlight", "bluetooth", "system", "tray" };
-const empty_values = [keys.len][]const u8{ "[]", "[]", "null", "null", "null", "null", "[]" };
+pub const Key = enum { workspaces, windows, audio, backlight, bluetooth, system, power, tray };
+const keys = [_][]const u8{ "workspaces", "windows", "audio", "backlight", "bluetooth", "system", "power", "tray" };
+const empty_values = [keys.len][]const u8{ "[]", "[]", "null", "null", "null", "null", "null", "[]" };
 
 pub fn writeWorkspacesJson(s: *std.json.Stringify, workspaces: []const Workspace) !void {
     try s.beginArray();
@@ -254,6 +255,10 @@ pub const Store = struct {
         self.replace(.system, try stringify(self.allocator, system));
     }
 
+    pub fn setPower(self: *Store, batteries: []const power.Info) !void {
+        self.replace(.power, try stringify(self.allocator, batteries));
+    }
+
     /// Non-blocking callback safe to invoke from tray.zig's thread.
     pub fn markTrayDirty(self: *Store) void {
         self.mutex.lock(self.io) catch return;
@@ -408,7 +413,7 @@ test "Store emits only changed keys and suppresses unchanged" {
     const full = try store.fullStateJson(alloc);
     defer alloc.free(full);
     try std.testing.expectEqualStrings(
-        "{\"workspaces\":[],\"windows\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"system\":null,\"tray\":[]}",
+        "{\"workspaces\":[],\"windows\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"system\":null,\"power\":null,\"tray\":[]}",
         full,
     );
 }

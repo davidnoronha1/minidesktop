@@ -1,7 +1,7 @@
 // The popout panels. One page serves all of them; its URL says which to show.
 
-import { html, render, useEffect, useRef, useState } from "./ui/index.js";
-import { batteryIcon, earbudParts, batteryLevel, connect, deviceIcon, rpc, sendAction, state, volumeIcon } from "./common.js";
+import { html, render, useRef, useState } from "./ui/index.js";
+import { batteryIcon, earbudParts, batteryLevel, connect, deviceIcon, sendAction, state, volumeIcon } from "./common.js";
 import { Stats } from "./stats.js";
 
 /**
@@ -77,6 +77,7 @@ function BluetoothRow({ device, busy }) {
 
 function Bluetooth() {
   const bt = state.bluetooth.value;
+  if (bt === undefined) return html`<${Panel} title="Bluetooth" />`;
   if (!bt) return html`<${Panel} title="Bluetooth"><${Empty}>No Bluetooth adapter.<//><//>`;
   const mine = bt.devices.filter((d) => d.paired || d.connected);
   const found = bt.devices.filter((d) => !d.paired && !d.connected);
@@ -122,6 +123,7 @@ function AudioDevices({ title, direction, devices }) {
 
 function Audio() {
   const audio = state.audio.value;
+  if (audio === undefined) return html`<${Panel} title="Sound" />`;
   if (!audio) return html`<${Panel} title="Sound"><${Empty}>No audio server.<//><//>`;
   return html`
     <${Panel} title="Sound">
@@ -132,6 +134,7 @@ function Audio() {
 
 function Brightness() {
   const backlight = state.backlight.value;
+  if (backlight === undefined) return html`<${Panel} title="Brightness" />`;
   if (!backlight) return html`<${Panel} title="Brightness"><${Empty}>No backlight.<//><//>`;
   return html`
     <${Panel} title="Brightness">
@@ -173,14 +176,7 @@ function BatteryDetails({ battery: b }) {
 }
 
 function Battery() {
-  const [batteries, setBatteries] = useState(null);
-  // sysfs doesn't signal small changes, so ask while the panel is open.
-  useEffect(() => {
-    const load = () => rpc("/_md/battery").then(setBatteries).catch(() => {});
-    load();
-    const timer = setInterval(load, 5000);
-    return () => clearInterval(timer);
-  }, []);
+  const batteries = state.power.value;
   const others = state.bluetooth.value?.devices.filter((d) => d.connected && d.battery !== null) ?? [];
   return html`
     <${Panel} title="Battery">

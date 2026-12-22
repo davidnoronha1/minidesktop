@@ -6,15 +6,17 @@ const tokenMeta = document.querySelector('meta[name="md-bar-token"]');
 const rpcToken = tokenMeta?.getAttribute("content") || "";
 tokenMeta?.remove();
 
-// One signal per top-level state key; each component reads only its own signal.
+// One signal per top-level state key; each component reads only its own signal. A value is
+// undefined until the first answer arrives, and null when md-bar has nothing to report.
 export const state = {
-  workspaces: signal(null),
-  windows: signal(null),
-  audio: signal(null),
-  backlight: signal(null),
-  bluetooth: signal(null),
-  system: signal(null),
-  tray: signal(null),
+  workspaces: signal(undefined),
+  windows: signal(undefined),
+  audio: signal(undefined),
+  backlight: signal(undefined),
+  bluetooth: signal(undefined),
+  system: signal(undefined),
+  power: signal(undefined),
+  tray: signal(undefined),
 };
 
 // A pushed message holds only the keys that changed; a null value hides the module.
