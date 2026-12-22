@@ -316,6 +316,36 @@ input[type="number"] {
   cursor: grabbing;
 }
 
+.zoom-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+}
+
+.zoom-field input {
+  width: 68px !important;
+}
+
+/* The part of the image a crop keeps; everything outside it is dimmed. */
+.crop-frame,
+.zoom-selection {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.crop-frame {
+  outline: 2px solid var(--accent);
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.6);
+}
+
+.zoom-selection {
+  border: 1px dashed #fff;
+  background: rgba(122, 162, 247, 0.2);
+}
+
 #viewer-img {
   position: absolute;
   left: 0;

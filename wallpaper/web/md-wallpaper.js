@@ -13,7 +13,7 @@ import {
 } from "./library.js";
 import { createThumbGrid } from "./thumbs.js";
 import { createViewer } from "./viewer.js";
-import { WallpaperView, closeWallpaper, initWallpaper, openWallpaper, wallpaperKey } from "./wallpaper.js";
+import { WallpaperView, closeWallpaper, initWallpaper, openWallpaper, screenResolution, wallpaperKey } from "./wallpaper.js";
 import { formatBytes, IMAGE_EXTENSIONS, isImageName } from "./imageinfo.js";
 import { Button, TitleBar, html, render } from "./ui/index.js";
 
@@ -36,6 +36,8 @@ const state = {
   gridStatus: "",
   viewerInfo: "",
   viewerError: "",
+  zoomPercent: 100,
+  crop: null, // the framed region in image pixels while cropping
   dropHint: false,
 };
 
@@ -239,6 +241,7 @@ function showViewer(index) {
   state.index = index;
   const item = items[index];
   state.viewerError = "";
+  state.crop = null;
   state.viewerInfo = [
     item.dims ? `${item.dims.width}×${item.dims.height}` : "",
     item.size ? formatBytes(item.size) : "",
@@ -247,6 +250,59 @@ function showViewer(index) {
     .join(" · ");
   showView("viewer");
   viewer.show(item);
+}
+
+function toggleCrop() {
+  if (state.crop) {
+    viewer.setCrop(null);
+    return;
+  }
+  const screenSize = screenResolution();
+  viewer.setCrop(screenSize.w / screenSize.h);
+}
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else $("viewer-stage").requestFullscreen();
+}
+
+/** Saves the framed region at screen size as a new PNG, then shows its wallpaper layouts. */
+async function saveCrop() {
+  const item = currentItem();
+  const rect = viewer.cropRect();
+  if (!item || !rect) return;
+  const { w, h } = screenResolution();
+  try {
+    // The picker comes first: it needs the click that is still fresh.
+    const handle = await window.showSaveFilePicker({
+      suggestedName: `${item.name.replace(/\.[^.]*$/, "")}-crop-${w}x${h}.png`,
+      startIn: "pictures",
+      types: [{ description: "PNG image", accept: { "image/png": [".png"] } }],
+    });
+    const bitmap = await createImageBitmap(await item.getFile(), { imageOrientation: "from-image" });
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, w, h);
+    bitmap.close();
+    const writable = await handle.createWritable();
+    await writable.write(await canvas.convertToBlob({ type: "image/png" }));
+    await writable.close();
+    await useFiles([handle]);
+    showWallpaper();
+  } catch (err) {
+    if (err.name === "AbortError") return;
+    state.viewerError = `Could not save the crop: ${err.message || err}`;
+    renderUI();
+  }
+}
+
+/** What a crop keeps, and how much it has to be enlarged to fill the screen. */
+function cropLabel() {
+  const { w } = screenResolution();
+  const { sw, sh } = state.crop;
+  const up = w / sw;
+  return `keeps ${Math.round(sw)}×${Math.round(sh)} px${up > 1.01 ? `, ${up.toFixed(1)}× upscale` : ""}`;
 }
 
 function showWallpaper() {
@@ -348,11 +404,23 @@ function ViewerView() {
       <${Button} id="btn-zoom-out" variant="icon" title="Zoom out (−)" onClick=${() => viewer.zoomBy(1 / 1.25)}>−<//>
       <${Button} id="btn-zoom-in" variant="icon" title="Zoom in (+)" onClick=${() => viewer.zoomBy(1.25)}>+<//>
       <span class="bar-sep"></span>
+      <label class="zoom-field" title="Zoom (%)">
+        <input id="zoom-input" type="number" min="2" max="3200" step="10" aria-label="Zoom percent" value=${state.zoomPercent}
+          onChange=${(e) => viewer.setPercent(Number(e.target.value))} />%
+      </label>
+      <${Button} id="btn-fullscreen" title="Full screen (Shift+F)" onClick=${toggleFullscreen}>Full screen<//>
+      <span class="bar-sep"></span>
+      <${Button} id="btn-crop" title="Frame part of the image for this screen (c)" aria-pressed=${Boolean(state.crop)} onClick=${toggleCrop}>
+        ${state.crop ? "Cancel crop" : "Crop to screen"}
+      <//>
+      <${Button} id="btn-save-crop" variant="primary" hidden=${!state.crop} onClick=${saveCrop}>Use as wallpaper…<//>
       <${Button} id="btn-to-wallpaper" variant="primary" title="Wallpaper layouts (w)" onClick=${showWallpaper}>Wallpaper layouts<//>
-      <span id="viewer-info" class="viewer-info">${state.viewerInfo}</span>
+      <span id="viewer-info" class="viewer-info">${state.crop ? cropLabel() : state.viewerInfo}</span>
     </div>
     <div id="viewer-stage" class="viewer-stage">
       <img id="viewer-img" alt="" draggable=${false} />
+      <div id="viewer-frame" class="crop-frame"></div>
+      <div id="viewer-selection" class="zoom-selection"></div>
       <div id="viewer-error" class="status-msg" hidden=${!state.viewerError}>${state.viewerError}</div>
     </div>
   </main>`;
@@ -387,7 +455,10 @@ function bindKeys() {
       else if (e.key === "ArrowRight") showViewer(state.index + 1);
       else wallpaperKey(e.key);
     } else if (state.view === "viewer") {
-      if (e.key === "Escape") showGrid();
+      if (e.key === "Escape" && state.crop) toggleCrop();
+      else if (e.key === "Escape") showGrid();
+      else if (e.key === "c") toggleCrop();
+      else if (e.key === "F") toggleFullscreen();
       else if (e.key === "ArrowLeft") showViewer(state.index - 1);
       else if (e.key === "ArrowRight") showViewer(state.index + 1);
       else if (e.key === "f") viewer.fit();
@@ -438,11 +509,18 @@ function bindDrop() {
 function init() {
   initWallpaper(renderUI);
   renderUI();
-  $("viewer-img").hidden = true;
+  for (const id of ["viewer-img", "viewer-frame", "viewer-selection"]) $(id).hidden = true;
 
   viewer = createViewer({
     stage: $("viewer-stage"),
     img: $("viewer-img"),
+    frame: $("viewer-frame"),
+    selection: $("viewer-selection"),
+    onView: ({ percent, crop }) => {
+      state.zoomPercent = percent;
+      state.crop = crop;
+      renderUI();
+    },
     onLoaded: (info) => {
       const item = currentItem();
       if (!item) return;

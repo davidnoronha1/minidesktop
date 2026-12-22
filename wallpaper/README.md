@@ -1,6 +1,6 @@
 # md-wallpaper
 
-A [minidesktop](../VISION.md) image viewer that also previews how a picture lands in each wallpaper layout (fill, fit, stretch, center, tile, solid colour) and prints the exact command and autostart line for your setter. It is a front-end-only installed web app (a service worker and a manifest; `make run` opens it in an aerogel `app` window). It never runs a setter, edits a config, or writes a file.
+A [minidesktop](../VISION.md) image viewer that also previews how a picture lands in each wallpaper layout (fill, fit, stretch, center, tile, solid colour) and prints the exact command and autostart line for your setter. It is a front-end-only installed web app (a service worker and a manifest; `make run` opens it in an aerogel `app` window). It never runs a setter or edits a config, and the only file it writes is a crop you choose to save.
 
 ## Usage
 
@@ -16,7 +16,8 @@ With no image named, a start page offers **Select file…** (one image, straight
 - **Open folder…** uses the browser's folder picker (read-only). The folder is remembered; after a restart it reopens by itself if the browser still allows it, otherwise **Reopen** asks again. **Subfolders** includes nested images.
 - **Choose folder…** (start page) is the fallback for folders the folder picker refuses, such as `~/Downloads` and the home folder. It reads the folder through the browser's plain file input, read-only, and does not remember it. A dropped folder is read the same way.
 - **Library**: thumbnails load lazily, a few at a time, and are freed when scrolled away, so a folder of thousands stays responsive. Each card shows the dimensions and file size.
-- **Viewer**: fit, 100%, zoom (buttons, `+`/`-`, mouse wheel) and drag to pan. `←`/`→` move through the folder, `Esc` goes back.
+- **Viewer**: fit, 100%, zoom (buttons, `+`/`-`, mouse wheel) an exact percentage) and drag to pan. **Shift+drag** zooms into the selected region. **Full screen** (`Shift+F`) shows just the image. `←`/`→` move through the folder, `Esc` goes back.
+- **Crop to screen** (`c`): frames the part of the image to keep, in your screen's aspect ratio; pan and zoom to choose it. **Use as wallpaper…** saves that part as a new PNG at screen resolution (setters cannot crop by themselves; the original is untouched) and shows its layouts and command. Save it in `~/Pictures`, which the command assumes.
 - **Wallpaper layouts**: the current image in every layout mode, for a resolution and a setter you pick.
   - **Resolution**: "This screen" (CSS screen size × device pixel ratio). It falls back to 1920×1080 if the browser reports no screen size. Common sizes and "Custom…" are also offered.
   - **Setter**: swaybg by default. Also feh, xwallpaper, GNOME (gsettings), hyprpaper, swww and KDE Plasma. Each one's own option names and placement maths are used. Choices are remembered.

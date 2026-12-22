@@ -140,6 +140,37 @@ def run_library(site, top, sub):
         chrome.evaluate("document.getElementById('viewer-stage').dispatchEvent(new PointerEvent('pointermove', {clientX: 40, clientY: 10, bubbles: true, pointerId: 1}))")
         chrome.evaluate("document.getElementById('viewer-stage').dispatchEvent(new PointerEvent('pointerup', {bubbles: true, pointerId: 1}))")
         chrome.screenshot(DOCS / "viewer.png")
+        # Shift+drag a region: it grows to fill the view.
+        press(chrome, "f", "KeyF", 70)
+        before = chrome.evaluate("parseFloat(document.getElementById('viewer-img').style.width)")
+        chrome.evaluate("(() => { const s = document.getElementById('viewer-stage'); const r = s.getBoundingClientRect(); const at = (dx, dy) => ({bubbles: true, pointerId: 1, button: 0, shiftKey: true, clientX: r.left + r.width / 2 + dx, clientY: r.top + r.height / 2 + dy}); s.dispatchEvent(new PointerEvent('pointerdown', at(-r.width / 8, -r.height / 8))); s.dispatchEvent(new PointerEvent('pointermove', at(r.width / 8, r.height / 8))); s.dispatchEvent(new PointerEvent('pointerup', at(r.width / 8, r.height / 8))); })()")
+        after = chrome.evaluate("parseFloat(document.getElementById('viewer-img').style.width)")
+        check(abs(after / before - 4) < 0.05, f"Shift+drag over a quarter of the view zooms 4x ({before:.0f} -> {after:.0f}px)")
+
+        # Zoom to a percentage, then crop part of the image for this screen.
+        chrome.evaluate("const z = document.getElementById('zoom-input'); z.value = '200'; z.dispatchEvent(new Event('change'))")
+        check(chrome.evaluate("document.getElementById('viewer-img').style.width") == "3840px", "the zoom field sets 200%")
+        press(chrome, "c", "KeyC", 67)
+        check(chrome.evaluate("!document.getElementById('viewer-frame').hidden && !document.getElementById('btn-save-crop').hidden"), "c shows the crop frame and the save button")
+        aspect = chrome.evaluate("(() => { const r = document.getElementById('viewer-frame').getBoundingClientRect(); return r.width / r.height - screen.width / screen.height; })()")
+        check(abs(aspect) < 0.01, "the crop frame has the screen's aspect ratio")
+        chrome.evaluate("const z2 = document.getElementById('zoom-input'); z2.value = '400'; z2.dispatchEvent(new Event('change'))")
+        kept = chrome.evaluate("document.getElementById('viewer-info').textContent")
+        check(kept.startswith("keeps "), f"the viewer says what the crop keeps: {kept}")
+        chrome.evaluate("window.showSaveFilePicker = async (o) => (await (await navigator.storage.getDirectory()).getDirectoryHandle('crops', { create: true })).getFileHandle(o.suggestedName, { create: true })")
+        chrome.evaluate("document.getElementById('btn-save-crop').click()")
+        chrome.wait_for("document.getElementById('view-wallpaper').hidden === false && document.getElementById('cmd-shell').textContent.includes('-crop-')", what="cropped wallpaper")
+        size = chrome.evaluate("`${Math.round(screen.width * (window.devicePixelRatio || 1))}×${Math.round(screen.height * (window.devicePixelRatio || 1))}`")
+        chrome.wait_for(f"document.getElementById('meta-bar').textContent.includes('Image {size}')", what="crop has the screen size")
+        check(True, "Use as wallpaper saves a screen-sized crop and shows its layouts")
+
+        # Back to the folder (now a remembered one) for the rest.
+        chrome.navigate(site.url)
+        chrome.wait_for("document.querySelectorAll('#start-recent .recent-item').length === 1", what="start page after crop")
+        chrome.evaluate("document.querySelector('#start-recent .recent-item').click()")
+        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="library again")
+        chrome.evaluate(f"document.querySelectorAll('.thumb-card')[{landscape_idx}].click()")
+        chrome.wait_for("document.getElementById('view-viewer').hidden === false && document.getElementById('viewer-img').naturalWidth === 1920", what="viewer again")
         press(chrome, "ArrowRight", "ArrowRight", 39)
         want = f"{landscape_idx + 2} / {n_top}"
         sub_label = chrome.wait_for(f"document.getElementById('header-sub').textContent === '{want}' && document.getElementById('header-sub').textContent", what="next image")
