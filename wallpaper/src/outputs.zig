@@ -36,81 +36,73 @@ fn computeBufferDim(logical: u32, scale: f64) u32 {
     return @intCast((@as(u64, logical) * frac + 60) / 120);
 }
 
-fn jsonFloat(v: std.json.Value) ?f64 {
-    return switch (v) {
-        .float => |f| f,
-        .integer => |i| @floatFromInt(i),
-        .number_string => |s| std.fmt.parseFloat(f64, s) catch null,
-        else => null,
-    };
-}
+// The compositor CLIs' JSON, limited to the fields used here. Unknown fields are
+// ignored; std.json does the type checking.
+const json_options: std.json.ParseOptions = .{ .ignore_unknown_fields = true };
 
-fn jsonU32(v: std.json.Value) ?u32 {
-    return switch (v) {
-        .integer => |i| if (i >= 0 and i <= std.math.maxInt(u32)) @intCast(i) else null,
-        .float => |f| if (f >= 0 and f <= @as(f64, std.math.maxInt(u32))) @intFromFloat(@round(f)) else null,
-        else => null,
-    };
-}
+const Rect = struct {
+    x: i32 = 0,
+    y: i32 = 0,
+    width: u32 = 0,
+    height: u32 = 0,
+    /// Only niri puts the scale here.
+    scale: f64 = 1.0,
+};
 
-fn jsonI32(v: ?std.json.Value) i32 {
-    const val = v orelse return 0;
-    return switch (val) {
-        .integer => |i| std.math.cast(i32, i) orelse 0,
-        .float => |f| if (std.math.isFinite(f) and @abs(f) < 1e9) @intFromFloat(@round(f)) else 0,
-        else => 0,
-    };
-}
+const NiriOutput = struct {
+    name: ?[]const u8 = null,
+    make: ?[]const u8 = null,
+    model: ?[]const u8 = null,
+    /// Null for a disabled output.
+    logical: ?Rect = null,
+};
 
-fn jsonStr(v: std.json.Value) []const u8 {
-    return switch (v) {
-        .string => |s| s,
-        else => "",
-    };
-}
+const SwayOutput = struct {
+    name: []const u8 = "",
+    make: ?[]const u8 = null,
+    model: ?[]const u8 = null,
+    active: bool = true,
+    scale: ?f64 = null,
+    rect: ?Rect = null,
+};
 
-/// Parses `niri msg --json outputs`.
-/// Shape: `{ "eDP-1": { "name": "eDP-1", "make": "...", "model": "...", "logical": { "width": 1920, "height": 1080, "scale": 1.0 } } }`
+const WlrOutput = struct {
+    name: []const u8 = "",
+    make: ?[]const u8 = null,
+    model: ?[]const u8 = null,
+    enabled: bool = true,
+    scale: f64 = 1.0,
+    transform: []const u8 = "normal",
+    position: ?struct { x: i32 = 0, y: i32 = 0 } = null,
+    modes: []const struct { width: u32 = 0, height: u32 = 0, current: bool = false } = &.{},
+};
+
+/// Parses `niri msg --json outputs`: an object keyed by output name.
 pub fn parseNiriOutputs(alloc: std.mem.Allocator, json_text: []const u8) ![]OutputInfo {
-    var parsed = try std.json.parseFromSlice(std.json.Value, alloc, json_text, .{});
+    var parsed = try std.json.parseFromSlice(std.json.ArrayHashMap(NiriOutput), alloc, json_text, json_options);
     defer parsed.deinit();
-
-    if (parsed.value != .object) return error.InvalidOutputJson;
 
     var list: std.ArrayList(OutputInfo) = .empty;
     errdefer list.deinit(alloc);
 
-    var it = parsed.value.object.iterator();
+    var it = parsed.value.map.iterator();
     while (it.next()) |entry| {
-        const obj_val = entry.value_ptr.*;
-        if (obj_val != .object) continue;
-        const obj = obj_val.object;
-
-        const logical_val = obj.get("logical") orelse continue;
-        if (logical_val != .object) continue;
-        const logical = logical_val.object;
-
-        const lw = jsonU32(logical.get("width") orelse continue) orelse continue;
-        const lh = jsonU32(logical.get("height") orelse continue) orelse continue;
-        if (lw == 0 or lh == 0) continue;
-
-        const scale = if (logical.get("scale")) |sv| (jsonFloat(sv) orelse 1.0) else 1.0;
-        const name_raw = if (obj.get("name")) |nv| jsonStr(nv) else entry.key_ptr.*;
-        const name = try alloc.dupe(u8, if (name_raw.len > 0) name_raw else entry.key_ptr.*);
-        const make = try alloc.dupe(u8, if (obj.get("make")) |mv| jsonStr(mv) else "");
-        const model = try alloc.dupe(u8, if (obj.get("model")) |mv| jsonStr(mv) else "");
+        const out = entry.value_ptr.*;
+        const logical = out.logical orelse continue;
+        if (logical.width == 0 or logical.height == 0) continue;
+        const name = out.name orelse "";
 
         try list.append(alloc, .{
-            .name = name,
-            .x = jsonI32(logical.get("x")),
-            .y = jsonI32(logical.get("y")),
-            .logical_width = lw,
-            .logical_height = lh,
-            .scale = scale,
-            .buffer_width = computeBufferDim(lw, scale),
-            .buffer_height = computeBufferDim(lh, scale),
-            .make = make,
-            .model = model,
+            .name = try alloc.dupe(u8, if (name.len > 0) name else entry.key_ptr.*),
+            .x = logical.x,
+            .y = logical.y,
+            .logical_width = logical.width,
+            .logical_height = logical.height,
+            .scale = logical.scale,
+            .buffer_width = computeBufferDim(logical.width, logical.scale),
+            .buffer_height = computeBufferDim(logical.height, logical.scale),
+            .make = try alloc.dupe(u8, out.make orelse ""),
+            .model = try alloc.dupe(u8, out.model orelse ""),
         });
     }
 
@@ -118,45 +110,30 @@ pub fn parseNiriOutputs(alloc: std.mem.Allocator, json_text: []const u8) ![]Outp
     return try list.toOwnedSlice(alloc);
 }
 
-/// Parses `swaymsg -t get_outputs`.
-/// Shape: `[ { "name": "eDP-1", "active": true, "scale": 1.0, "rect": { "width": 1920, "height": 1080 }, ... } ]`
+/// Parses `swaymsg -t get_outputs`: an array of outputs.
 pub fn parseSwayOutputs(alloc: std.mem.Allocator, json_text: []const u8) ![]OutputInfo {
-    var parsed = try std.json.parseFromSlice(std.json.Value, alloc, json_text, .{});
+    var parsed = try std.json.parseFromSlice([]const SwayOutput, alloc, json_text, json_options);
     defer parsed.deinit();
-
-    if (parsed.value != .array) return error.InvalidOutputJson;
 
     var list: std.ArrayList(OutputInfo) = .empty;
     errdefer list.deinit(alloc);
 
-    for (parsed.value.array.items) |item| {
-        if (item != .object) continue;
-        const obj = item.object;
-        if (obj.get("active")) |av| {
-            if (av == .bool and !av.bool) continue;
-        }
-        const rect_val = obj.get("rect") orelse continue;
-        if (rect_val != .object) continue;
-        const rect = rect_val.object;
-        const lw = jsonU32(rect.get("width") orelse continue) orelse continue;
-        const lh = jsonU32(rect.get("height") orelse continue) orelse continue;
-        if (lw == 0 or lh == 0) continue;
-
-        const scale = if (obj.get("scale")) |sv| (jsonFloat(sv) orelse 1.0) else 1.0;
-        const name_raw = if (obj.get("name")) |nv| jsonStr(nv) else "";
-        if (name_raw.len == 0) continue;
+    for (parsed.value) |out| {
+        const rect = out.rect orelse continue;
+        if (!out.active or out.name.len == 0 or rect.width == 0 or rect.height == 0) continue;
+        const scale = out.scale orelse 1.0;
 
         try list.append(alloc, .{
-            .name = try alloc.dupe(u8, name_raw),
-            .x = jsonI32(rect.get("x")),
-            .y = jsonI32(rect.get("y")),
-            .logical_width = lw,
-            .logical_height = lh,
+            .name = try alloc.dupe(u8, out.name),
+            .x = rect.x,
+            .y = rect.y,
+            .logical_width = rect.width,
+            .logical_height = rect.height,
             .scale = scale,
-            .buffer_width = computeBufferDim(lw, scale),
-            .buffer_height = computeBufferDim(lh, scale),
-            .make = try alloc.dupe(u8, if (obj.get("make")) |mv| jsonStr(mv) else ""),
-            .model = try alloc.dupe(u8, if (obj.get("model")) |mv| jsonStr(mv) else ""),
+            .buffer_width = computeBufferDim(rect.width, scale),
+            .buffer_height = computeBufferDim(rect.height, scale),
+            .make = try alloc.dupe(u8, out.make orelse ""),
+            .model = try alloc.dupe(u8, out.model orelse ""),
         });
     }
 
@@ -164,68 +141,39 @@ pub fn parseSwayOutputs(alloc: std.mem.Allocator, json_text: []const u8) ![]Outp
     return try list.toOwnedSlice(alloc);
 }
 
-/// Parses `wlr-randr --json`.
-/// Shape: `[ { "name": "eDP-1", "enabled": true, "scale": 1.0, "transform": "normal", "modes": [ { "width": 1920, "height": 1080, "current": true } ] } ]`
+/// Parses `wlr-randr --json`: an array of outputs, sizes given as pixel modes.
 pub fn parseWlrRandrOutputs(alloc: std.mem.Allocator, json_text: []const u8) ![]OutputInfo {
-    var parsed = try std.json.parseFromSlice(std.json.Value, alloc, json_text, .{});
+    var parsed = try std.json.parseFromSlice([]const WlrOutput, alloc, json_text, json_options);
     defer parsed.deinit();
-
-    if (parsed.value != .array) return error.InvalidOutputJson;
 
     var list: std.ArrayList(OutputInfo) = .empty;
     errdefer list.deinit(alloc);
 
-    for (parsed.value.array.items) |item| {
-        if (item != .object) continue;
-        const obj = item.object;
-        if (obj.get("enabled")) |ev| {
-            if (ev == .bool and !ev.bool) continue;
-        }
-        const name_raw = if (obj.get("name")) |nv| jsonStr(nv) else "";
-        if (name_raw.len == 0) continue;
+    for (parsed.value) |out| {
+        if (!out.enabled or out.name.len == 0) continue;
+        const mode = for (out.modes) |m| {
+            if (m.current) break m;
+        } else continue;
+        if (mode.width == 0 or mode.height == 0) continue;
 
-        const modes_val = obj.get("modes") orelse continue;
-        if (modes_val != .array) continue;
+        const rotated = for ([_][]const u8{ "90", "270", "flipped-90", "flipped-270" }) |t| {
+            if (std.mem.eql(u8, out.transform, t)) break true;
+        } else false;
+        const eff_w = if (rotated) mode.height else mode.width;
+        const eff_h = if (rotated) mode.width else mode.height;
+        const divisor = if (out.scale > 0) out.scale else 1.0;
 
-        var mode_w: u32 = 0;
-        var mode_h: u32 = 0;
-        for (modes_val.array.items) |mv| {
-            if (mv != .object) continue;
-            const mobj = mv.object;
-            if (mobj.get("current")) |cv| {
-                if (cv == .bool and cv.bool) {
-                    mode_w = jsonU32(mobj.get("width") orelse continue) orelse continue;
-                    mode_h = jsonU32(mobj.get("height") orelse continue) orelse continue;
-                    break;
-                }
-            }
-        }
-        if (mode_w == 0 or mode_h == 0) continue;
-
-        const transform = if (obj.get("transform")) |tv| jsonStr(tv) else "normal";
-        const rotated = std.mem.eql(u8, transform, "90") or
-            std.mem.eql(u8, transform, "270") or
-            std.mem.eql(u8, transform, "flipped-90") or
-            std.mem.eql(u8, transform, "flipped-270");
-        const eff_w = if (rotated) mode_h else mode_w;
-        const eff_h = if (rotated) mode_w else mode_h;
-
-        const scale = if (obj.get("scale")) |sv| (jsonFloat(sv) orelse 1.0) else 1.0;
-        const lw: u32 = @intFromFloat(@round(@as(f64, @floatFromInt(eff_w)) / (if (scale > 0) scale else 1.0)));
-        const lh: u32 = @intFromFloat(@round(@as(f64, @floatFromInt(eff_h)) / (if (scale > 0) scale else 1.0)));
-
-        const pos = if (obj.get("position")) |pv| (if (pv == .object) pv.object else null) else null;
         try list.append(alloc, .{
-            .name = try alloc.dupe(u8, name_raw),
-            .x = if (pos) |p| jsonI32(p.get("x")) else 0,
-            .y = if (pos) |p| jsonI32(p.get("y")) else 0,
-            .logical_width = lw,
-            .logical_height = lh,
-            .scale = scale,
+            .name = try alloc.dupe(u8, out.name),
+            .x = if (out.position) |p| p.x else 0,
+            .y = if (out.position) |p| p.y else 0,
+            .logical_width = @intFromFloat(@round(@as(f64, @floatFromInt(eff_w)) / divisor)),
+            .logical_height = @intFromFloat(@round(@as(f64, @floatFromInt(eff_h)) / divisor)),
+            .scale = out.scale,
             .buffer_width = eff_w,
             .buffer_height = eff_h,
-            .make = try alloc.dupe(u8, if (obj.get("make")) |mv| jsonStr(mv) else ""),
-            .model = try alloc.dupe(u8, if (obj.get("model")) |mv| jsonStr(mv) else ""),
+            .make = try alloc.dupe(u8, out.make orelse ""),
+            .model = try alloc.dupe(u8, out.model orelse ""),
         });
     }
 
