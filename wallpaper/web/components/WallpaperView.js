@@ -21,6 +21,7 @@ import {
 } from "../backends.js";
 import { formatBytes } from "../imageinfo.js";
 import { screenResolution } from "../screen.js";
+import { decodeBitmap } from "../tiff.js";
 
 const PREFS = "mdw.";
 const PRESETS = [
@@ -128,8 +129,9 @@ function useBitmap(item) {
     let bitmap = null;
     (async () => {
       try {
-        bitmap = await createImageBitmap(await item.getFile(), { imageOrientation: "from-image" });
-        if (live) setDecoded({ item, bitmap, error: null });
+        const image = await decodeBitmap(item);
+        bitmap = image.bitmap;
+        if (live) setDecoded({ item, ...image, error: null });
         else bitmap.close();
       } catch (err) {
         if (live) setDecoded({ item, bitmap: null, error: String(err?.message || err) });
@@ -150,7 +152,7 @@ function useLayoutPreview(ref, active, size, { bitmap, imageW, imageH, backend, 
     const { maxW, maxH, frame, canvas } = size(ref.current);
     fitFrame(frame, canvas, maxW, maxH, out.bufferWidth, out.bufferHeight);
     const pl = placement(backend, mode, imageW, imageH, out, { color, screen: screenBounds(null, out) });
-    renderOps(canvas, bitmap, pl, out.bufferWidth, out.bufferHeight);
+    renderOps(canvas, bitmap, pl, out.bufferWidth, out.bufferHeight, imageW);
   });
 }
 
@@ -232,13 +234,13 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }) {
   const widthInput = useRef(null);
   const heightInput = useRef(null);
   const copyShell = useRef(null);
-  const { bitmap, error: loadError } = useBitmap(active ? item : null);
+  const { bitmap, width, height, error: loadError } = useBitmap(active ? item : null);
 
   const screenRes = screenResolution();
   const res = resKey === "screen" ? screenRes : resKey === "custom" ? custom : parseSize(resKey);
   const out = { name: "", logicalWidth: res.w, logicalHeight: res.h, scale: 1, bufferWidth: res.w, bufferHeight: res.h };
-  const imageW = bitmap?.width ?? item?.dims?.width ?? 0;
-  const imageH = bitmap?.height ?? item?.dims?.height ?? 0;
+  const imageW = width ?? item?.dims?.width ?? 0;
+  const imageH = height ?? item?.dims?.height ?? 0;
   const b = backendById(backend);
   const fixedColor = b.color === "black";
   const modeInfo = MODES.find((m) => m.id === mode) || MODES[0];

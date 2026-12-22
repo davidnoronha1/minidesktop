@@ -4,6 +4,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "../ui/index.js";
 import { computePlacement } from "../swaybg-math.js";
 import { formatBytes, probeImage } from "../imageinfo.js";
+import { decodeBitmap, isTiff, tiffInfo } from "../tiff.js";
 
 const THUMB_CSS_W = 240;
 const ASPECT = 10 / 16; // thumbnail box is 16:10
@@ -37,10 +38,9 @@ async function drawThumb(item, canvas, wanted) {
   const th = Math.round(tw * ASPECT);
   const file = await item.getFile();
   if (!item.size) item.size = file.size;
-  if (!item.dims) item.dims = await probeImage(file);
-  const opts = { imageOrientation: "from-image", resizeQuality: "medium" };
-  if (item.dims && item.dims.width > tw) opts.resizeWidth = tw;
-  const bitmap = await createImageBitmap(file, opts);
+  if (!item.dims) item.dims = isTiff(item.name) ? await tiffInfo(item, "background") : await probeImage(file);
+  // Twice the thumbnail width, for a TIFF, so that tall and wide images stay sharp when cropped.
+  const { bitmap } = await decodeBitmap(item, { maxSide: tw * 2, resizeWidth: item.dims?.width > tw ? tw : undefined });
   if (wanted()) {
     canvas.width = tw;
     canvas.height = th;

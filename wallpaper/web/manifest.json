@@ -16,7 +16,7 @@
     {
       "action": "/",
       "accept": {
-        "image/*": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".svg"]
+        "image/*": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".svg", ".tif", ".tiff"]
       }
     }
   ]

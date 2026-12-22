@@ -3,7 +3,7 @@
 
 import { useEvent, useLayoutEffect, useRef, useState } from "../ui/index.js";
 
-const MIN_ZOOM = 0.02;
+const MIN_ZOOM = 0.002; // very large images need tiny zooms to fit
 const MAX_ZOOM = 32;
 const CENTRE = { x: 0, y: 0 };
 const FIT = { mode: "fit", zoom: 1, pan: CENTRE };
@@ -128,6 +128,8 @@ export function useZoomPan(stageRef, natural) {
           stage.h / 2 + Math.min(selection.from.y, selection.to.y)
         )
       : null,
+    stage,
+    view: { zoom: current.zoom, x: (stage.w - width) / 2 + current.pan.x, y: (stage.h - height) / 2 + current.pan.y },
     percent: Math.round(current.zoom * 100),
     cropping: Boolean(aspect),
     /** The framed part of the image in image pixels, or null outside crop mode. */

@@ -3,7 +3,7 @@
 
 const HEAD_BYTES = 1 << 20; // JPEG size markers can sit behind a large EXIF block
 
-export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg"];
+export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg", "tif", "tiff"];
 
 export function extensionOf(name) {
   const m = /\.([^./\\]+)$/.exec(name || "");

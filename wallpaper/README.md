@@ -18,6 +18,7 @@ With no image named, a start page offers **Select file…** (one image, straight
 - **Library**: thumbnails load lazily, a few at a time, and are freed when scrolled away, so a folder of thousands stays responsive. Each card shows the dimensions and file size.
 - **Viewer**: fit, 100%, zoom (buttons, `+`/`-`, mouse wheel) an exact percentage) and drag to pan. **Shift+drag** zooms into the selected region. **Full screen** (`Shift+F`) shows just the image. `←`/`→` move through the folder, `Esc` goes back.
 - **Crop to screen** (`c`): frames the part of the image to keep, in your screen's aspect ratio; pan and zoom to choose it. **Use as wallpaper…** saves that part as a new PNG at screen resolution (setters cannot crop by themselves; the original is untouched) and shows its layouts and command. Save it in `~/Pictures`, which the command assumes.
+- **TIFF** (`.tif`, `.tiff`): Chromium cannot decode it, so a worker does, with [geotiff.js](web/vendor/geotiff/README.md). It reads the file a block at a time. The viewer fills in a reduced copy band by band; zoomed in, it decodes just the visible region, from the file's overviews if it has them. Without overviews, the first reduced copy means decoding the whole file once, and a file stored as a single compressed strip cannot fill in gradually. Not supported: CCITT fax compression (common in black-and-white scans). The orientation tag and pages after the first are ignored. Your wallpaper setter may not read TIFF; **Crop to screen** saves a PNG.
 - **Wallpaper layouts**: the current image in every layout mode, for a resolution and a setter you pick.
   - **Resolution**: "This screen" (CSS screen size × device pixel ratio). It falls back to 1920×1080 if the browser reports no screen size. Common sizes and "Custom…" are also offered.
   - **Setter**: swaybg by default. Also feh, xwallpaper, GNOME (gsettings), hyprpaper, swww and KDE Plasma. Each one's own option names and placement maths are used. Choices are remembered.
@@ -71,6 +72,7 @@ Build dependencies: Chromium (tests, install), Python 3 (tests and test images o
 - `web/manifest.json`: install metadata, `file_handlers` for images, `launch_handler`.
 - `web/md-wallpaper.js`: views, sources, keys, and the `launchQueue` consumer.
 - `web/library.js`: folder handles, remembered folders (IndexedDB), file-input and dropped folders.
+- `web/tiff.js`, `web/tiff-worker.js`: TIFF decoding.
 - `web/components/`: the Preact views (header, start page, thumbnail grid, viewer, wallpaper panel) and `useZoomPan.js`.
 - [`../ui`](../ui): the shared title bar, buttons, selects and hooks.
 - `web/imageinfo.js`: dimensions from the file header, byte formatting.

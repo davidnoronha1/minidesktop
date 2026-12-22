@@ -346,6 +346,14 @@ input[type="number"] {
   background: rgba(122, 162, 247, 0.2);
 }
 
+.tiff-base,
+.tiff-detail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
 #viewer-img {
   position: absolute;
   left: 0;

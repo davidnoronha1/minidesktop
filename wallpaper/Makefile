@@ -20,7 +20,7 @@ PORT ?= 5190
 PYTHON ?= python3
 FILE ?=
 
-WEB_FILES := index.html md-wallpaper.css md-wallpaper.js library.js screen.js imageinfo.js swaybg-math.js backends.js manifest.json icon.svg
+WEB_FILES := index.html md-wallpaper.css md-wallpaper.js library.js screen.js imageinfo.js tiff.js tiff-worker.js swaybg-math.js backends.js manifest.json icon.svg
 
 .PHONY: all build dist testdata test e2e run install uninstall aerogel-build clean
 
@@ -34,7 +34,7 @@ dist:
 	rm -rf dist
 	mkdir -p dist
 	cp $(addprefix web/,$(WEB_FILES)) dist/
-	cp -Rp web/components ../ui dist/
+	cp -Rp web/components web/vendor ../ui dist/
 	cd dist && \
 	files=$$(find . -type f | LC_ALL=C sort | sed 's|^\./||') && \
 	cache="md-wallpaper-$$(for f in $$files; do printf '%s\n' "$$f"; cat "$$f"; done | sha256sum | cut -c1-16)" && \

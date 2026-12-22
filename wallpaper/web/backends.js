@@ -442,7 +442,7 @@ export function placement(backendId, mode, imageW, imageH, out, opts = {}) {
 }
 
 /** Paints a placement onto a canvas that represents a W x H output buffer. */
-export function renderOps(canvas, bitmap, pl, bufferW, bufferH) {
+export function renderOps(canvas, bitmap, pl, bufferW, bufferH, imageW = bitmap?.width) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const cw = canvas.width;
@@ -464,7 +464,9 @@ export function renderOps(canvas, bitmap, pl, bufferW, bufferH) {
   ctx.imageSmoothingQuality = "high";
   for (const op of pl.ops) {
     if (op.kind === "image") {
-      ctx.drawImage(bitmap, op.sx, op.sy, op.sw, op.sh, op.dx * sx, op.dy * sy, op.dw * sx, op.dh * sy);
+      // The bitmap may be a reduced decode of the image; op.s* are in the image's own pixels.
+      const k = bitmap.width / imageW || 1;
+      ctx.drawImage(bitmap, op.sx * k, op.sy * k, op.sw * k, op.sh * k, op.dx * sx, op.dy * sy, op.dw * sx, op.dh * sy);
       continue;
     }
     const tw = op.tw * sx;

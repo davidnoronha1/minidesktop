@@ -18,6 +18,7 @@ Writes screenshots into docs/. Never opens a window on the user's screen.
 """
 
 import json
+import subprocess
 import sys
 import tempfile
 import shutil
@@ -25,6 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from browser import Chromium, Site  # noqa: E402
+from make_tiff import write_tiff  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTDATA = ROOT / "testdata"
@@ -413,6 +415,59 @@ window.__toEntry = async function toEntry(h) {
 """
 
 
+def run_tiff(folder: Path):
+    """TIFFs, which Chromium cannot decode: thumbnails, progressive zoom and the wallpaper view."""
+    write_tiff(folder / "strips.tif", 3000, 2000)
+    write_tiff(folder / "tiled-pyramid.tif", 4096, 3072, tile=256, deflate=True, levels=4)
+    write_tiff(folder / "deep16.tiff", 640, 480, bits=16, deflate=True)
+    subprocess.run(["tiffcp", "-c", "lzw", str(folder / "strips.tif"), str(folder / "lzw.tif")], check=True)
+    chrome = Chromium(width=1200, height=800, dpr=1)
+    try:
+        chrome.add_init_script("window.__errors = []; window.addEventListener('error', (e) => window.__errors.push(String(e.message)));")
+        site = Site()
+        chrome.navigate(site.url)
+        chrome.wait_for("document.getElementById('view-start').hidden === false", what="start page")
+        doc = chrome.call([("DOM.getDocument", {"depth": 1})])[0]["root"]["nodeId"]
+        node = chrome.call([("DOM.querySelector", {"nodeId": doc, "selector": "#input-folder"})])[0]["nodeId"]
+        chrome.call([("DOM.setFileInputFiles", {"nodeId": node, "files": [str(folder)]})])
+        chrome.wait_for("document.querySelectorAll('.thumb-card canvas:not([hidden])').length === 4", what="TIFF thumbnails")
+        check(True, "strip, LZW, tiled pyramid and 16-bit TIFFs get thumbnails")
+
+        # The colour of the finest layer at a point of the image, in image pixels.
+        sample = """((ix, iy) => { const img = document.querySelector('.tiff-base').getBoundingClientRect();
+          const z = img.width / %d; const sx = img.left + ix * z, sy = img.top + iy * z;
+          const layers = [...document.querySelectorAll('#viewer-tiff canvas')].reverse();
+          for (const c of layers) { const r = c.getBoundingClientRect();
+            if (sx < r.left || sx >= r.right || sy < r.top || sy >= r.bottom) continue;
+            return [...c.getContext('2d').getImageData((sx - r.left) * c.width / r.width, (sy - r.top) * c.height / r.height, 1, 1).data]; } })(%d, %d)"""
+        for name, width, height in (("strips.tif", 3000, 2000), ("lzw.tif", 3000, 2000), ("tiled-pyramid.tif", 4096, 3072), ("deep16.tiff", 640, 480)):
+            chrome.evaluate(f"[...document.querySelectorAll('.thumb-card')].find(c => c.title === '{name}').click()")
+            chrome.wait_for(f"document.getElementById('header-title').textContent === '{name}' && document.getElementById('viewer-tiff')?.dataset.ready === '0'", what=f"{name} reduced copy")
+            px = chrome.evaluate(sample % (width, width * 3 // 4, height // 4))
+            check(abs(px[0] - 191) < 8 and abs(px[1] - 63) < 8, f"{name}: the reduced copy has the picture's colours {px}")
+            if width > 1000:
+                chrome.evaluate("(() => { const z = document.getElementById('zoom-input'); z.value = '100'; z.dispatchEvent(new Event('change')); })()")
+                chrome.wait_for("Number(document.getElementById('viewer-tiff').dataset.ready) > 0", what=f"{name} sharp region")
+                line = width // 2 // 8 * 8
+                on, off = chrome.evaluate(sample % (width, line, height // 2)), chrome.evaluate(sample % (width, line + 3, height // 2))
+                check(on[2] > 230 and off[2] < 70, f"{name}: zoomed to 100% the one-pixel lines are sharp ({on[2]} on, {off[2]} off)")
+                decoded = chrome.evaluate("[...document.querySelectorAll('.tiff-detail')].pop().width")
+                check(decoded < width * 0.75, f"{name}: only the visible region is decoded ({decoded}px of {width})")
+            chrome.evaluate("document.getElementById('btn-to-grid').click()")
+            chrome.wait_for("document.getElementById('view-grid').hidden === false", what="grid")
+
+        chrome.evaluate("[...document.querySelectorAll('.thumb-card')].find(c => c.title === 'strips.tif').click()")
+        chrome.wait_for("document.getElementById('viewer-tiff')?.dataset.ready", what="viewer")
+        press(chrome, "w", "KeyW", 87)
+        chrome.wait_for("document.getElementById('meta-bar').textContent.includes('3000×2000')", what="TIFF wallpaper view")
+        check(True, "the wallpaper view shows the TIFF's full size")
+        errors = chrome.evaluate("window.__errors")
+        check(not errors, f"no page errors with TIFFs: {errors}")
+        site.close()
+    finally:
+        chrome.close()
+
+
 def main() -> int:
     if not (TESTDATA / "landscape-1920x1080.png").exists():
         import subprocess
@@ -425,6 +480,8 @@ def main() -> int:
         run_start_page(site, top)
         run_launch(site, top)
         run_fallbacks(site, top, sub)
+        with tempfile.TemporaryDirectory() as tiffs:
+            run_tiff(Path(tiffs))
     finally:
         site.close()
     print()

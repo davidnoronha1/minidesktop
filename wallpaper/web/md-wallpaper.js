@@ -103,7 +103,7 @@ function App() {
   function useFiles(handles) {
     const images = handles.filter((h) => h.kind === "file" && isImageName(h.name));
     if (images.length === 0) {
-      setMessage("No images there. md-wallpaper opens PNG, JPEG, GIF, WebP, BMP, AVIF and SVG files.");
+      setMessage("No images there. md-wallpaper opens PNG, JPEG, GIF, WebP, BMP, AVIF, SVG and TIFF files.");
       return false;
     }
     const name = images.length === 1 ? images[0].name : `${images.length} images`;
