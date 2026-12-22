@@ -10,7 +10,8 @@ pub const default_app_id = "chrome-localhost__md-bar.html-Default";
 /// what those don't use (GPU, extensions, the spare renderer, separate network and storage
 /// processes). They apply to every app in the daemon. Chromium keeps only the last
 /// --enable-features/--disable-features, so these repeat aerogel's own entries.
-pub const default_browser_args = "--disable-gpu --in-process-gpu" ++
+/// --process-per-site lets pages of one site share a renderer (and so a crash or a hang).
+pub const default_browser_args = "--disable-gpu --in-process-gpu --process-per-site" ++
     " --disable-extensions --disable-component-extensions-with-background-pages" ++
     " --enable-features=WindowControlsOverlay,NetworkServiceInProcess2" ++
     " --disable-features=OutdatedBuildDetector,NetworkServiceOutOfProcess,StorageServiceOutOfProcess,SpareRendererForSitePerProcess";
