@@ -1,0 +1,37 @@
+# Paused agents (2026-12-21, ~20:00)
+
+All agents were stopped mid-work. Code may be half-edited and might not build; each resume prompt says to re-check state first.
+
+Resume with (run each from the directory shown, in the background, appending to its log):
+
+```
+opencode run --auto -m opencode/deepseek-v4.1-flash-free -s <session> \
+  "Resuming after a pause. Re-check the current state of the files first (some edits may be half-done), then continue. The full spec is your first message in this session."
+```
+
+| Task | Directory | opencode session | Brief | Log |
+|---|---|---|---|---|
+| md-archive (7-Zip lib + pure Zig FUSE) | minidesktop/archive | ses_d670e891cffeIPp5xSULjAzJU9 | archive-resume.md | logs/archive-oc.log |
+| md-dialog (core/UI split + web frontend) | minidesktop/dialog | ses_d670e8907ffev9lkFMm5sEzCHc | dialog-resume.md | logs/dialog-oc.log |
+| aerogel daemon fixes (threads, memory, /tmp check) | aerogel-daemon (branch daemon-mode) | ses_d670e8900ffey19r4Yv1fG45ne | daemon-fixes.md | logs/daemon-fixes-oc.log |
+| aerogel file capability + md-pdf range streaming | aerogel (branch file-capability) | ses_d6703b71cffet5Zv1q0J7T36kw | aerogel-files.md | logs/aerogel-files-oc.log |
+
+Queued, not started:
+- md-dialog floating fix, `dialog-floating.md`: run after the md-dialog task finishes (same session).
+- Later: rebase daemon-mode onto file-capability; per-window file grants in the daemon (broker).
+
+Agent order: agy first (quota was out until ~22:00), then opencode (DeepSeek), then Claude's own subagents.
+Nothing is committed (no git identity configured).
+
+## Update 2026-12-22: resumed on agy
+agy's quota was back, so each task was resumed in its ORIGINAL agy conversation (keeping its context), with the prompt files run-*.md (header: "opencode continued after you, re-check state" + the spec):
+
+| Task | Directory | agy conversation | Prompt | Log |
+|---|---|---|---|---|
+| md-archive | minidesktop/archive | ff982b7c-cb41-40cd-90d7-7942c5cee560 | run-archive.md | logs/archive-agy2.log |
+| md-dialog (+ floating fix) | minidesktop/dialog | 3c3d608d-ca96-4fc2-9398-707ed7c7abbe | run-dialog.md | logs/dialog-agy2.log |
+| daemon fixes | aerogel-daemon | b2e5457c-0050-4eca-9211-9299ba3992d1 | run-daemon.md | logs/daemon-fixes-agy.log |
+| file capability + md-pdf | aerogel (file-capability) | c96ff5ce-9449-4418-8561-48d32218ea1f | run-files.md | logs/aerogel-files-agy.log |
+
+Resume an agy one with: `agy -r <conversation> -p "<prompt>" --mode auto --effort high --add-dir ...`
+The opencode sessions above are still there as a fallback.

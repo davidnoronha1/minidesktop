@@ -1,0 +1,65 @@
+# minidesktop: vision
+
+**One browser, a few good native tools, and small glue that makes them act like one desktop.**
+
+Most bigger desktop apps (PDF viewers, archive managers, media and image viewers) duplicate
+work a modern browser already does well enough: rendering, codecs, text, UI. minidesktop
+replaces those apps one at a time with tools that run in Chromium, and it integrates with the
+native tools that are already good (Thunar, foot, niri) instead of trying to replace them.
+
+## Principles
+
+1. **Realistic DRY, not total DRY.** Don't rebuild what already works well. Thunar is the file
+   manager and foot is the terminal. minidesktop plugs into them through standard hooks:
+   mime/"Open with" entries, thunar-archive-plugin `.tap` scripts, custom actions,
+   thumbnailers and FUSE.
+2. **Opt-in, one tool at a time.** There's no platform to install. Each tool is a small,
+   independent binary with its own `.desktop` entry. Installing one tool, or two, or all of
+   them must work the same way, and removing one must leave nothing broken.
+3. **Small launchers, shared heavy lifting.** Each tool's binary only launches: it parses
+   arguments and hands off. Browser-based tools share one warm aerogel host (a daemon with a
+   warm Chromium), so opening a window costs about 100 ms, not a cold browser start. The
+   daemon starts on demand and exits when idle.
+4. **Use aerogel only where a UI is needed.** Some tools need no browser at all. Archive
+   browsing is a FUSE mount that Thunar opens like any other folder.
+5. **Replace only big apps where the browser is good enough.** Tiny utilities stay as they are.
+6. **Native speed only where it's felt.** Opening a file should feel instant. Native code
+   handles file I/O, decoding the browser can't do, and OS integration. The browser handles UI.
+
+## Layout
+
+```
+minidesktop/
+  VISION.md
+  archive/   md-archive: streaming archive library + FUSE mounts + Thunar integration (no aerogel)
+  dialog/    md-dialog: tiny zenity-compatible dialogs (GTK3 or web UI layer)
+  pdf/       md-pdf: PDF viewer/annotator (pdf.js in Chromium via aerogel, native save)
+```
+
+Every tool directory builds, installs and uninstalls on its own (`make`, `make install`,
+`make uninstall`) and never touches another tool's files. No tool changes the user's default
+mime associations on its own. Setting defaults is a documented, explicit step.
+
+## Tools
+
+| Tool | Replaces | How | Status |
+|---|---|---|---|
+| `md-archive` | xarchiver | 7-Zip's library (statically linked, all its formats) with async streaming reads; pure Zig read-only FUSE mount opened in Thunar; `.tap` for thunar-archive-plugin | in progress |
+| `md-dialog` | zenity | zenity-compatible CLI subset; swappable UI layer: GTK3 (loaded at runtime, fast on Linux) or web via aerogel (cross-platform) | in progress |
+| `md-pdf` | evince/atril/xournal | pdf.js annotation editor in a Chromium app window; save writes back to the file | in progress |
+
+Candidates after that: image viewer, media player (with native remux for codecs the browser
+lacks), markdown/document viewer.
+
+## Aerogel's role
+
+aerogel (`../aerogel`) is the runtime for browser-based tools: it launches Chromium, injects the
+bridge and exposes native functions. Today it runs one host process per app. The next step for
+aerogel is a **shared host mode**: one long-lived process that serves many tools' windows and
+loads their native modules lazily. Tool launchers then become thin clients of that host.
+
+## Non-goals
+
+- Replacing the file manager, terminal, compositor, bar or launcher.
+- An all-or-nothing desktop environment.
+- Reimplementing formats a mature tool already handles (7-Zip for archives, pdf.js for PDF).
