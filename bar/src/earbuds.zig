@@ -123,6 +123,14 @@ test "parseReply skips other frames and reads the charging bit" {
     try std.testing.expectEqual(@as(u8, 100), parts.case.?.battery);
 }
 
+test "parseReply reads a CMF Buds answer with both buds" {
+    const reply = [_]u8{ 0x55, 0x60, 0x01, 0x07, 0x40, 0x05, 0x00, 0x01, 0x02, 0x02, 0x64, 0x03, 0x32, 0x9c, 0x82 };
+    const parts = parseReply(&reply).?;
+    try std.testing.expectEqual(@as(u8, 100), parts.left.?.battery);
+    try std.testing.expectEqual(@as(u8, 50), parts.right.?.battery);
+    try std.testing.expect(parts.case == null);
+}
+
 test "request is a framed battery query" {
     const frame = request(1);
     try std.testing.expectEqualSlices(u8, &.{ 0x55, 0x60, 0x01, 0x07, 0xc0, 0x00, 0x00, 0x01 }, frame[0..8]);
