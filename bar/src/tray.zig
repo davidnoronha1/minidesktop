@@ -247,6 +247,7 @@ const Command = union(enum) {
         service: []u8,
         menu_path: []u8,
         menu_id: i32,
+        label_path: []u8,
     },
 
     fn deinit(self: *Command, allocator: Allocator) void {
@@ -255,6 +256,7 @@ const Command = union(enum) {
             .menu_click => |m| {
                 allocator.free(m.service);
                 allocator.free(m.menu_path);
+                allocator.free(m.label_path);
             },
         }
     }
@@ -263,11 +265,52 @@ const Command = union(enum) {
 const MenuEntry = struct {
     menu_id: i32,
     line: []u8,
+    /// Labels from the top of the menu down to this entry; empty if choosing it does nothing.
+    label_path: []u8,
+    separator: bool = false,
 
     fn deinit(self: *MenuEntry, allocator: Allocator) void {
         allocator.free(self.line);
+        allocator.free(self.label_path);
     }
 };
+
+const separator_line = "────────";
+
+fn freeEntries(allocator: Allocator, entries: *std.ArrayList(MenuEntry)) void {
+    for (entries.items) |*e| e.deinit(allocator);
+    entries.deinit(allocator);
+}
+
+/// Hidden entries leave separators at either end or next to each other; drop those, as GTK does.
+fn tidySeparators(allocator: Allocator, entries: *std.ArrayList(MenuEntry)) void {
+    var kept: usize = 0;
+    for (entries.items) |*e| {
+        if (e.separator and (kept == 0 or entries.items[kept - 1].separator)) {
+            e.deinit(allocator);
+            continue;
+        }
+        entries.items[kept] = e.*;
+        kept += 1;
+    }
+    if (kept > 0 and entries.items[kept - 1].separator) {
+        kept -= 1;
+        entries.items[kept].deinit(allocator);
+    }
+    entries.shrinkRetainingCapacity(kept);
+}
+
+/// Applications renumber entries when they rebuild a menu (nm-applet does so while it is
+/// open), so find the chosen entry again in a fresh layout. Null if it is gone.
+fn resolveMenuId(entries: []const MenuEntry, menu_id: i32, label_path: []const u8) ?i32 {
+    var found: ?i32 = null;
+    for (entries) |e| {
+        if (!std.mem.eql(u8, e.label_path, label_path)) continue;
+        if (e.menu_id == menu_id) return menu_id;
+        if (found == null) found = e.menu_id;
+    }
+    return found;
+}
 
 const MenuWorker = struct {
     tray: *Tray,
@@ -535,6 +578,8 @@ fn formatMenuLine(
     label: []const u8,
     toggle_type: []const u8,
     toggle_state: i32,
+    enabled: bool,
+    submenu: bool,
 ) ![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
@@ -543,6 +588,9 @@ fn formatMenuLine(
     while (d < depth) : (d += 1) {
         try out.appendSlice(allocator, "  ");
     }
+
+    // fuzzel cannot grey a line out, so disabled entries get a leading dot.
+    if (!enabled) try out.appendSlice(allocator, "· ");
 
     if (std.mem.eql(u8, toggle_type, "checkmark")) {
         const mark: []const u8 = if (toggle_state == 1) "[x] " else if (toggle_state == 0) "[ ] " else "[-] ";
@@ -553,6 +601,7 @@ fn formatMenuLine(
     }
 
     try out.appendSlice(allocator, label);
+    if (submenu) try out.appendSlice(allocator, " ▸");
     return out.toOwnedSlice(allocator);
 }
 
@@ -1786,11 +1835,51 @@ const LoopState = struct {
         _ = self.d.dbus_connection_send(self.conn, msg, null);
     }
 
-    fn sendMenuClick(self: *LoopState, service: []const u8, menu_path: []const u8, menu_id: i32) void {
+    /// Items with no Activate method (nm-applet and other AppIndicators) open their menu
+    /// on left click instead.
+    fn activate(self: *LoopState, idx: usize) void {
+        const it = &self.items.items[idx];
+        const dest_z = dupeZ(self.allocator, it.service) catch return;
+        defer self.allocator.free(dest_z);
+        const path_z = dupeZ(self.allocator, it.path) catch return;
+        defer self.allocator.free(path_z);
+
+        const msg = self.d.dbus_message_new_method_call(dest_z.ptr, path_z.ptr, sni_iface, "Activate") orelse return;
+        defer self.d.dbus_message_unref(msg);
+        var app: DBusMessageIter = .{};
+        self.d.dbus_message_iter_init_append(msg, &app);
+        _ = iterAppendI32(self.d, &app, 0);
+        _ = iterAppendI32(self.d, &app, 0);
+
+        var err = DBusError{};
+        self.d.dbus_error_init(&err);
+        defer self.d.dbus_error_free(&err);
+        if (self.d.dbus_connection_send_with_reply_and_block(self.conn, msg, 500, &err)) |reply| {
+            self.d.dbus_message_unref(reply);
+        } else if (err.name) |name| {
+            if (std.mem.eql(u8, std.mem.span(name), "org.freedesktop.DBus.Error.UnknownMethod")) self.openMenu(idx);
+        }
+    }
+
+    fn sendMenuClick(
+        self: *LoopState,
+        service: []const u8,
+        menu_path: []const u8,
+        chosen_id: i32,
+        label_path: []const u8,
+    ) void {
         const dest_z = dupeZ(self.allocator, service) catch return;
         defer self.allocator.free(dest_z);
         const path_z = dupeZ(self.allocator, menu_path) catch return;
         defer self.allocator.free(path_z);
+
+        var menu_id = chosen_id;
+        var entries: std.ArrayList(MenuEntry) = .empty;
+        defer freeEntries(self.allocator, &entries);
+        var submenus: std.ArrayList(i32) = .empty;
+        defer submenus.deinit(self.allocator);
+        self.fetchMenu(dest_z.ptr, path_z.ptr, &entries, &submenus);
+        if (entries.items.len > 0) menu_id = resolveMenuId(entries.items, chosen_id, label_path) orelse return;
 
         const msg = self.d.dbus_message_new_method_call(dest_z.ptr, path_z.ptr, menu_iface, "Event") orelse return;
         defer self.d.dbus_message_unref(msg);
@@ -1812,7 +1901,9 @@ const LoopState = struct {
         self: *LoopState,
         node_iter: *DBusMessageIter,
         depth: usize,
+        parent_path: []const u8,
         entries: *std.ArrayList(MenuEntry),
+        submenus: *std.ArrayList(i32),
     ) void {
         if (depth > 16 or entries.items.len >= 512) return;
         if (self.d.dbus_message_iter_get_arg_type(node_iter) != DBUS_TYPE_STRUCT) return;
@@ -1826,6 +1917,7 @@ const LoopState = struct {
         var enabled = true;
         var visible = true;
         var is_separator = false;
+        var is_submenu = false;
         var toggle_type: []const u8 = "";
         var toggle_state: i32 = -1;
 
@@ -1850,6 +1942,15 @@ const LoopState = struct {
                         } else if (std.mem.eql(u8, key, "type")) {
                             const tp = iterReadString(self.d, &v) orelse "";
                             if (std.mem.eql(u8, tp, "separator")) is_separator = true;
+                        } else if (std.mem.eql(u8, key, "icon-name")) {
+                            // blueman marks the active audio profile with an icon, not a toggle.
+                            if (std.mem.eql(u8, iterReadString(self.d, &v) orelse "", "dialog-ok")) {
+                                toggle_type = "radio";
+                                toggle_state = 1;
+                            }
+                        } else if (std.mem.eql(u8, key, "children-display")) {
+                            const cd = iterReadString(self.d, &v) orelse "";
+                            is_submenu = std.mem.eql(u8, cd, "submenu");
                         } else if (std.mem.eql(u8, key, "toggle-type")) {
                             toggle_type = iterReadString(self.d, &v) orelse toggle_type;
                         } else if (std.mem.eql(u8, key, "toggle-state")) {
@@ -1861,20 +1962,24 @@ const LoopState = struct {
             }
         }
 
-        const is_root = (depth == 0);
-        if (!is_root) {
-            if (!visible or !enabled) return;
-            if (!is_separator) {
-                const cleaned = cleanMenuLabel(self.allocator, label_raw) catch return;
-                defer self.allocator.free(cleaned);
-                if (cleaned.len > 0) {
-                    const line = formatMenuLine(self.allocator, depth - 1, cleaned, toggle_type, toggle_state) catch return;
-                    entries.append(self.allocator, .{ .menu_id = menu_id, .line = line }) catch {
-                        self.allocator.free(line);
-                        return;
-                    };
-                }
+        var label_path: []u8 = &.{};
+        defer self.allocator.free(label_path);
+        if (depth > 0) {
+            if (!visible) return;
+            if (is_separator) {
+                self.appendEntry(entries, menu_id, separator_line, "", true);
+                return;
             }
+            const cleaned = cleanMenuLabel(self.allocator, label_raw) catch return;
+            defer self.allocator.free(cleaned);
+            if (cleaned.len == 0) return;
+            label_path = std.fmt.allocPrint(self.allocator, "{s}\x1f{s}", .{ parent_path, cleaned }) catch return;
+            const line = formatMenuLine(self.allocator, depth - 1, cleaned, toggle_type, toggle_state, enabled, is_submenu) catch return;
+            defer self.allocator.free(line);
+            const clickable = enabled and !is_submenu;
+            self.appendEntry(entries, menu_id, line, if (clickable) label_path else "", false);
+            if (!enabled) return;
+            if (is_submenu) submenus.append(self.allocator, menu_id) catch {};
         }
 
         if (self.d.dbus_message_iter_next(&st) == 0) return;
@@ -1885,33 +1990,47 @@ const LoopState = struct {
         while (self.d.dbus_message_iter_get_arg_type(&children) == DBUS_TYPE_VARIANT) {
             var cv: DBusMessageIter = .{};
             self.d.dbus_message_iter_recurse(&children, &cv);
-            self.parseMenuNode(&cv, depth + 1, entries);
+            self.parseMenuNode(&cv, depth + 1, label_path, entries, submenus);
             if (self.d.dbus_message_iter_next(&children) == 0) break;
         }
     }
 
-    fn openMenu(self: *LoopState, item_idx: usize) void {
-        const it = &self.items.items[item_idx];
-        if (it.menu_path.len == 0) return;
+    fn appendEntry(
+        self: *LoopState,
+        entries: *std.ArrayList(MenuEntry),
+        menu_id: i32,
+        line: []const u8,
+        label_path: []const u8,
+        separator: bool,
+    ) void {
+        const line_copy = self.allocator.dupe(u8, line) catch return;
+        const path_copy = self.allocator.dupe(u8, label_path) catch {
+            self.allocator.free(line_copy);
+            return;
+        };
+        var entry = MenuEntry{ .menu_id = menu_id, .line = line_copy, .label_path = path_copy, .separator = separator };
+        entries.append(self.allocator, entry) catch entry.deinit(self.allocator);
+    }
 
-        const dest_z = dupeZ(self.allocator, it.service) catch return;
-        defer self.allocator.free(dest_z);
-        const path_z = dupeZ(self.allocator, it.menu_path) catch return;
-        defer self.allocator.free(path_z);
+    /// Tell the application a (sub)menu is about to open; some only fill it in then.
+    fn aboutToShow(self: *LoopState, dest: [*:0]const u8, path: [*:0]const u8, menu_id: i32) void {
+        const msg = self.d.dbus_message_new_method_call(dest, path, menu_iface, "AboutToShow") orelse return;
+        defer self.d.dbus_message_unref(msg);
+        var app: DBusMessageIter = .{};
+        self.d.dbus_message_iter_init_append(msg, &app);
+        _ = iterAppendI32(self.d, &app, menu_id);
+        if (self.callBlocking(msg, 300)) |reply| self.d.dbus_message_unref(reply);
+    }
 
-        // Notify the item that its menu is about to be shown.
-        if (self.d.dbus_message_new_method_call(dest_z.ptr, path_z.ptr, menu_iface, "AboutToShow")) |msg| {
-            defer self.d.dbus_message_unref(msg);
-            var app: DBusMessageIter = .{};
-            self.d.dbus_message_iter_init_append(msg, &app);
-            _ = iterAppendI32(self.d, &app, 0);
-            if (self.callBlocking(msg, 300)) |reply| {
-                self.d.dbus_message_unref(reply);
-            }
-        }
-
-        // Fetch full layout recursively.
-        const msg = self.d.dbus_message_new_method_call(dest_z.ptr, path_z.ptr, menu_iface, "GetLayout") orelse return;
+    /// Append the whole menu, flattened, and the ids of its submenus.
+    fn fetchMenu(
+        self: *LoopState,
+        dest: [*:0]const u8,
+        path: [*:0]const u8,
+        entries: *std.ArrayList(MenuEntry),
+        submenus: *std.ArrayList(i32),
+    ) void {
+        const msg = self.d.dbus_message_new_method_call(dest, path, menu_iface, "GetLayout") orelse return;
         defer self.d.dbus_message_unref(msg);
         var app: DBusMessageIter = .{};
         self.d.dbus_message_iter_init_append(msg, &app);
@@ -1928,17 +2047,34 @@ const LoopState = struct {
         if (self.d.dbus_message_iter_init(reply, &iter) == 0) return;
         // Skip revision (u).
         if (self.d.dbus_message_iter_next(&iter) == 0) return;
+        self.parseMenuNode(&iter, 0, "", entries, submenus);
+        tidySeparators(self.allocator, entries);
+    }
+
+    fn openMenu(self: *LoopState, item_idx: usize) void {
+        const it = &self.items.items[item_idx];
+        if (it.menu_path.len == 0) return;
+
+        const dest_z = dupeZ(self.allocator, it.service) catch return;
+        defer self.allocator.free(dest_z);
+        const path_z = dupeZ(self.allocator, it.menu_path) catch return;
+        defer self.allocator.free(path_z);
+
+        self.aboutToShow(dest_z.ptr, path_z.ptr, 0);
 
         var entries: std.ArrayList(MenuEntry) = .empty;
-        errdefer {
-            for (entries.items) |*e| e.deinit(self.allocator);
-            entries.deinit(self.allocator);
+        defer freeEntries(self.allocator, &entries);
+        var submenus: std.ArrayList(i32) = .empty;
+        defer submenus.deinit(self.allocator);
+        self.fetchMenu(dest_z.ptr, path_z.ptr, &entries, &submenus);
+        if (submenus.items.len > 0) {
+            for (submenus.items) |id| self.aboutToShow(dest_z.ptr, path_z.ptr, id);
+            freeEntries(self.allocator, &entries);
+            entries = .empty;
+            submenus.clearRetainingCapacity();
+            self.fetchMenu(dest_z.ptr, path_z.ptr, &entries, &submenus);
         }
-        self.parseMenuNode(&iter, 0, &entries);
-        if (entries.items.len == 0) {
-            entries.deinit(self.allocator);
-            return;
-        }
+        if (entries.items.len == 0) return;
 
         const owned_entries = entries.toOwnedSlice(self.allocator) catch return;
         const service_copy = self.allocator.dupe(u8, it.service) catch {
@@ -2029,7 +2165,7 @@ const LoopState = struct {
                         if (it.menu_only) {
                             self.openMenu(idx);
                         } else {
-                            self.sendSniSimpleAction(it.service, it.path, "Activate", null);
+                            self.activate(idx);
                         }
                     },
                     .secondary => self.sendSniSimpleAction(it.service, it.path, "SecondaryActivate", null),
@@ -2038,7 +2174,7 @@ const LoopState = struct {
                 }
             },
             .menu_click => |m| {
-                self.sendMenuClick(m.service, m.menu_path, m.menu_id);
+                self.sendMenuClick(m.service, m.menu_path, m.menu_id, m.label_path);
             },
         }
     }
@@ -2089,6 +2225,7 @@ fn menuWorkerMain(worker: *MenuWorker) void {
             "--only-match",
             "--no-run-if-empty",
             "--minimal-lines",
+            "--lines=30",
             "--prompt",
             prompt_z.ptr,
         };
@@ -2138,24 +2275,31 @@ fn menuWorkerMain(worker: *MenuWorker) void {
     const sel_idx = std.fmt.parseInt(usize, trimmed, 10) catch return;
     if (sel_idx >= worker.entries.len) return;
 
+    const entry = worker.entries[sel_idx];
+    if (entry.label_path.len == 0) return;
+
     const svc_copy = alloc.dupe(u8, worker.service) catch return;
     const mp_copy = alloc.dupe(u8, worker.menu_path) catch {
         alloc.free(svc_copy);
         return;
     };
-    tray.cmd_mutex.lock(tray.io) catch {
-        alloc.free(svc_copy);
-        alloc.free(mp_copy);
-        return;
-    };
-    tray.cmds.append(alloc, .{ .menu_click = .{
+    var cmd = Command{ .menu_click = .{
         .service = svc_copy,
         .menu_path = mp_copy,
-        .menu_id = worker.entries[sel_idx].menu_id,
-    } }) catch {
+        .menu_id = entry.menu_id,
+        .label_path = alloc.dupe(u8, entry.label_path) catch {
+            alloc.free(svc_copy);
+            alloc.free(mp_copy);
+            return;
+        },
+    } };
+    tray.cmd_mutex.lock(tray.io) catch {
+        cmd.deinit(alloc);
+        return;
+    };
+    tray.cmds.append(alloc, cmd) catch {
         tray.cmd_mutex.unlock(tray.io);
-        alloc.free(svc_copy);
-        alloc.free(mp_copy);
+        cmd.deinit(alloc);
         return;
     };
     tray.cmd_mutex.unlock(tray.io);
@@ -2354,21 +2498,67 @@ test "cleanMenuLabel strips mnemonics and normalizes whitespace" {
 
 test "formatMenuLine indents submenus and marks toggles" {
     const alloc = std.testing.allocator;
-    const plain = try formatMenuLine(alloc, 0, "Quit", "", -1);
+    const plain = try formatMenuLine(alloc, 0, "Quit", "", -1, true, false);
     defer alloc.free(plain);
     try std.testing.expectEqualStrings("Quit", plain);
 
-    const chk_on = try formatMenuLine(alloc, 1, "Enable Wi-Fi", "checkmark", 1);
+    const chk_on = try formatMenuLine(alloc, 1, "Enable Wi-Fi", "checkmark", 1, true, false);
     defer alloc.free(chk_on);
     try std.testing.expectEqualStrings("  [x] Enable Wi-Fi", chk_on);
 
-    const chk_off = try formatMenuLine(alloc, 1, "Auto", "checkmark", 0);
+    const chk_off = try formatMenuLine(alloc, 1, "Auto", "checkmark", 0, true, false);
     defer alloc.free(chk_off);
     try std.testing.expectEqualStrings("  [ ] Auto", chk_off);
 
-    const rad_on = try formatMenuLine(alloc, 2, "High", "radio", 1);
+    const rad_on = try formatMenuLine(alloc, 2, "High", "radio", 1, true, false);
     defer alloc.free(rad_on);
     try std.testing.expectEqualStrings("    (*) High", rad_on);
+}
+
+test "formatMenuLine marks disabled entries and submenus" {
+    const alloc = std.testing.allocator;
+    const header = try formatMenuLine(alloc, 0, "Wi-Fi Network", "", -1, false, false);
+    defer alloc.free(header);
+    try std.testing.expectEqualStrings("· Wi-Fi Network", header);
+
+    const sub = try formatMenuLine(alloc, 0, "VPN Connections", "", -1, true, true);
+    defer alloc.free(sub);
+    try std.testing.expectEqualStrings("VPN Connections ▸", sub);
+}
+
+fn testEntry(menu_id: i32, label_path: []const u8, separator: bool) !MenuEntry {
+    const alloc = std.testing.allocator;
+    return .{
+        .menu_id = menu_id,
+        .line = try alloc.dupe(u8, ""),
+        .label_path = try alloc.dupe(u8, label_path),
+        .separator = separator,
+    };
+}
+
+test "tidySeparators drops leading, repeated and trailing separators" {
+    const alloc = std.testing.allocator;
+    var entries: std.ArrayList(MenuEntry) = .empty;
+    defer freeEntries(alloc, &entries);
+    for ([_]bool{ true, false, true, true, false, true }, 0..) |separator, i| {
+        try entries.append(alloc, try testEntry(@intCast(i), "", separator));
+    }
+    tidySeparators(alloc, &entries);
+    try std.testing.expectEqual(3, entries.items.len);
+    try std.testing.expectEqual(1, entries.items[0].menu_id);
+    try std.testing.expectEqual(2, entries.items[1].menu_id);
+    try std.testing.expectEqual(4, entries.items[2].menu_id);
+}
+
+test "resolveMenuId follows an entry to its new id" {
+    const alloc = std.testing.allocator;
+    var entries: std.ArrayList(MenuEntry) = .empty;
+    defer freeEntries(alloc, &entries);
+    try entries.append(alloc, try testEntry(7, "\x1fDisconnect", false));
+    try entries.append(alloc, try testEntry(8, "\x1fDisconnect", false));
+    try std.testing.expectEqual(8, resolveMenuId(entries.items, 8, "\x1fDisconnect"));
+    try std.testing.expectEqual(7, resolveMenuId(entries.items, 3, "\x1fDisconnect"));
+    try std.testing.expectEqual(null, resolveMenuId(entries.items, 7, "\x1fConnect"));
 }
 
 test "pickBestPixmap picks valid size closest to 36px" {

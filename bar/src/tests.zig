@@ -12,4 +12,5 @@ test {
     _ = @import("power.zig");
     _ = @import("monitor.zig");
     _ = @import("groups.zig");
+    _ = @import("tray.zig");
 }
