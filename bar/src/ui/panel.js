@@ -1,9 +1,10 @@
 // The contents of the popout panels, rendered inside the bar's page (see popout.js).
 
-import { html, useRef, useState } from "./ui/index.js";
+import { html, useLayoutEffect, useRef, useState } from "./ui/index.js";
 import { batteryIcon, batteryLevel, deviceIcon, earbudParts, sendAction, state, volumeIcon } from "./common.js";
 import {
-  closePanel, panelEvents, leaving, shown, sizeOf, submenuKey, trayItem, unfolded, visibleEntries,
+  closePanel, contentHeight, leaving, panelEvents, placed, shown, submenuKey, trayItem, unfolded,
+  visibleEntries, widthOf,
 } from "./popout.js";
 import { Stats } from "./stats.js";
 
@@ -230,17 +231,43 @@ const panels = { bluetooth: Bluetooth, audio: Audio, brightness: Brightness, bat
 // These open while the pointer rests on their readout in the bar.
 for (const kind of ["cpu", "memory", "vram"]) panels[kind] = () => html`<${Stats} kind=${kind} />`;
 
+/** The panel's content at its natural height, which the panel around it moves to. */
+function Body({ width, children }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const measure = () => (contentHeight.value = ref.current.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, []);
+  // Its own width, not the panel's, so nothing reflows while that changes.
+  return html`<div ref=${ref} class="body" style=${`width: ${width - 2}px`}>${children}</div>`;
+}
+
 export function Popout() {
+  const drawn = useRef(null);
   const open = shown.value;
-  if (!open) return null;
-  const size = sizeOf(open.name);
-  if (!size) return null;
-  const [width, height] = size;
-  const item = trayItem(open.name);
-  const Shown = panels[open.name];
-  // The key makes switching panels start afresh.
+  // Until a tray menu arrives, the panel before it stays.
+  if (!open) drawn.current = null;
+  else if (!open.name.startsWith("tray:") || trayItem(open.name)?.menu) drawn.current = open;
+  const view = drawn.current;
+  const item = view && trayItem(view.name);
+  const ready = view && (!view.name.startsWith("tray:") || item?.menu);
+  const width = ready ? widthOf(view.name) : 0;
+  useLayoutEffect(() => {
+    if (ready && (placed.peek()?.x !== view.x || placed.peek()?.w !== width)) placed.value = { x: view.x, w: width };
+  });
+  if (!ready) return null;
+  const Shown = panels[view.name];
+
   const motion = leaving.value ? "leaving" : open.slide ? "entering" : "";
-  return html`<div key=${open.name} class=${`panel ${motion}`} style=${`left: ${open.x}px; width: ${width}px; height: ${height}px`} ...${panelEvents}>
-    ${item ? html`<${TrayMenu} item=${item.id} menu=${item.menu} />` : html`<${Shown} />`}
+  const height = contentHeight.value;
+  // The panel stays and its content is replaced, keyed so that each starts afresh.
+  return html`<div class=${`panel ${motion}`} ...${panelEvents}
+    style=${`left: ${view.x}px; width: ${width}px; ${height ? `height: ${height + 2}px` : ""}`}>
+    <${Body} key=${view.name} width=${width}>
+      ${item ? html`<${TrayMenu} item=${item.id} menu=${item.menu} />` : html`<${Shown} />`}
+    <//>
   </div>`;
 }

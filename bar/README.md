@@ -31,6 +31,9 @@ so opening one costs no new window.
 | Brightness | on hover | slider |
 | Battery | on hover | health, capacity, power draw, time left, Bluetooth device batteries |
 
+A panel is as tall as its content (scrolling past 520px) and eases to its new size and place as
+you move between readouts.
+
 Every panel opens on hover, under its readout, and closes 400 ms after the pointer leaves both
 (not while a slider is being dragged), or at once on Esc, ✕ or a click elsewhere.
 

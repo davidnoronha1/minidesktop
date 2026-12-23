@@ -7,27 +7,18 @@ import { rpc, sendAction, state } from "./common.js";
 
 const BAR = 34;
 const GAP = 6;
-export const sizes = {
-  bluetooth: [360, 440],
-  audio: [360, 420],
-  brightness: [300, 84],
-  battery: [340, 420],
-  cpu: [340, 200],
-  memory: [340, 200],
-  vram: [340, 200],
-};
+/** Panel widths. Heights follow the content, up to MAX_HEIGHT, past which it scrolls. */
+const widths = { bluetooth: 360, audio: 360, brightness: 300, battery: 340, cpu: 340, memory: 340, vram: 340 };
+/** The same as in panel.css. */
+const MAX_HEIGHT = 520;
+/** A tray menu's panel is named "tray:" and the item's id. */
+export const widthOf = (name) => (name.startsWith("tray:") ? 300 : widths[name]);
 /** How long the pointer rests on a readout before its panel opens: enough to ignore one passing by. */
 const OPEN_MS = 30;
 /** How long after the pointer leaves both readout and panel it closes. */
 const CLOSE_MS = 400;
 /** How long the panel takes to slide back up; the same as in panel.css. */
 const LEAVE_MS = 110;
-/** The tallest a tray menu gets before it scrolls. */
-const MENU_MAX = 520;
-/** Heights of a menu's rows; the same as in panel.css. */
-const ROW = 28;
-const RULE = 9;
-
 /** Submenus that are unfolded, by their label and depth. */
 export const unfolded = signal(new Set());
 export const submenuKey = (entry) => `${entry.depth} ${entry.label}`;
@@ -42,25 +33,16 @@ export function visibleEntries(menu) {
   });
 }
 
-/** A tray menu's panel is named "tray:" and the item's id. */
 export const trayItem = (name) => name.startsWith("tray:") ? state.tray.value?.find((item) => `tray:${item.id}` === name) : null;
-
-/** [width, height], or null while a tray menu hasn't arrived. */
-export function sizeOf(name) {
-  if (!name.startsWith("tray:")) return sizes[name];
-  const menu = trayItem(name)?.menu;
-  if (!menu) return null;
-  // 6 px of padding and a 1 px border, top and bottom.
-  const rows = visibleEntries(menu).reduce((sum, entry) => sum + (entry.separator ? RULE : ROW), 14);
-  return [300, Math.min(rows, MENU_MAX)];
-}
-
-/** The surface grows to this as the pointer arrives, so opening doesn't wait for a resize. */
-const TALLEST = Math.max(MENU_MAX, ...Object.values(sizes).map(([, height]) => height));
 
 /** {name, x, slide} or null. `slide` is set for a panel that comes out of the bar rather than
     replacing another. */
 export const shown = signal(null);
+
+/** {x, w} of the panel as drawn, which trails `shown` while a tray menu is on its way. */
+export const placed = signal(null);
+/** The height of the drawn panel's content. */
+export const contentHeight = signal(0);
 
 /** The pointer is on a readout. */
 const armed = signal(false);
@@ -85,6 +67,8 @@ function show(next) {
     leaveTimer = setTimeout(() => {
       leaving.value = false;
       shown.value = null;
+      placed.value = null;
+      contentHeight.value = 0;
     }, LEAVE_MS);
     return;
   }
@@ -106,7 +90,7 @@ function closeSoon() {
 /** Where a panel sits: centred under its readout, so the pointer can go straight down into it. */
 function place(name, element) {
   const box = element.getBoundingClientRect();
-  const width = name.startsWith("tray:") ? 300 : sizes[name][0];
+  const width = widthOf(name);
   const x = Math.round(box.left + box.width / 2 - width / 2);
   return { name, x: Math.max(GAP, Math.min(x, window.innerWidth - GAP - width)) };
 }
@@ -185,11 +169,12 @@ export function watchPanels() {
     // niri gives the keyboard only to a surface that already accepts it when clicked; with
     // it, Esc and a click elsewhere close the panel.
     const wanted = armed.value || open !== null;
-    let surface = { height: wanted ? BAR + GAP + TALLEST : BAR, keyboard: wanted ? 1 : 0 };
-    const size = open && sizeOf(open.name);
-    if (size) {
-      const [w, h] = size;
-      surface = { ...surface, x: open.x, y: BAR, w, h: GAP + h };
+    // Always the tallest, so a panel changing height needs no resize of the surface.
+    let surface = { height: wanted ? BAR + GAP + MAX_HEIGHT : BAR, keyboard: wanted ? 1 : 0 };
+    const at = placed.value;
+    if (open && at && contentHeight.value) {
+      // 1 px of border above and below the content.
+      surface = { ...surface, x: at.x, y: BAR, w: at.w, h: GAP + contentHeight.value + 2 };
     }
     const body = JSON.stringify(surface);
     if (body === last) return;

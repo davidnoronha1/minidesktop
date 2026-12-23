@@ -1,10 +1,12 @@
 /* The popout panel under the bar. Everything is scoped to it: the bar's own rules differ. */
-.panel { position: fixed; top: 40px; display: flex; flex-direction: column; overflow: hidden; white-space: normal; background: var(--surface); border: 1px solid #45475a; border-radius: 10px;
+.panel { position: fixed; top: 40px; overflow: hidden; transition: left 140ms ease-out, width 140ms ease-out, height 140ms ease-out; white-space: normal; background: var(--surface); border: 1px solid #45475a; border-radius: 10px;
 
+  /* MAX_HEIGHT in popout.js, less the border. */
+  .body { display: flex; flex-direction: column; max-height: 518px; }
   header { display: flex; align-items: center; gap: 8px; padding: 8px 8px 4px 14px; }
   h1, h2, strong { font-size: 14px; font-weight: normal; }
   h1 { flex: 1; }
-  main { flex: 1; overflow-y: auto; padding: 4px 10px 10px; scrollbar-width: thin; scrollbar-color: #45475a transparent; }
+  main { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 4px 10px 10px; scrollbar-width: thin; scrollbar-color: #45475a transparent; }
   h2 { display: flex; align-items: center; justify-content: space-between; min-height: 26px; margin: 8px 4px 2px; color: #9399b2; text-transform: uppercase; }
   ul { list-style: none; }
   li { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 6px; border-radius: 8px; }
@@ -67,8 +69,8 @@
     background: linear-gradient(to right, color-mix(in srgb, var(--series) 18%, transparent) var(--share), transparent var(--share)); }
   .stats i { color: #9399b2; font-style: normal; }
 
-  /* A tray application's menu. Row heights are in popout.js too. */
-  .menu { flex: 1; overflow-y: auto; padding: 6px; scrollbar-width: thin; scrollbar-color: #45475a transparent; }
+  /* A tray application's menu. */
+  .menu { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 6px; scrollbar-width: thin; scrollbar-color: #45475a transparent; }
   .menu button { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; background: none; text-align: left; white-space: nowrap; }
   .menu button:hover:not(:disabled) { background: #313244; }
   .menu button:disabled { opacity: 1; color: #9399b2; }
@@ -97,4 +99,4 @@
 }
 .panel.entering { animation: slide-out 120ms cubic-bezier(0.2, 0.8, 0.3, 1); }
 .panel.leaving { animation: slide-back 110ms ease-in forwards; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .panel.entering, .panel.leaving { animation-duration: 1ms; } }
+@media (prefers-reduced-motion: reduce) { .panel { transition: none; } .panel.entering, .panel.leaving { animation-duration: 1ms; } }
