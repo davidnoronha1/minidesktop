@@ -12,55 +12,103 @@ import threading
 import time
 
 OUT_DIR = os.path.dirname(os.path.abspath(__file__))
-HOST_WAYLAND_DEFAULT = os.environ.get("MD_HOST_WAYLAND", "/run/user/1000/wayland-1")
+HOST_WAYLAND = os.environ.get("MD_HOST_WAYLAND", "/run/user/1000/wayland-1")
+DEFAULT_PROXY = os.path.join(OUT_DIR, "..", "zig-out", "bin", "md-layer-proxy")
+MARGIN = 20  # the widget's top and right margin
 
 
-class TestHTTP:
-    def __init__(self, html_bytes):
-        manifest = json.dumps({
-            "name": "LayerProbe",
-            "id": "/",
-            "start_url": "/",
-            "display": "standalone",
-            "icons": [{"src": "/i.svg", "sizes": "any", "type": "image/svg+xml"}],
-        }).encode()
-        icon = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect width="9" height="9"/></svg>'
+def parse_size(text):
+    """'WxH' -> (w, h)."""
+    w, h = (int(x) for x in text.lower().split("x"))
+    return w, h
 
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
 
-            def do_GET(self):
-                if "manifest" in self.path:
-                    ct, body = "application/manifest+json", manifest
-                elif "svg" in self.path:
-                    ct, body = "image/svg+xml", icon
-                else:
-                    ct, body = "text/html; charset=utf-8", html_bytes
-                self.send_response(200)
-                self.send_header("content-type", ct)
-                self.send_header("content-length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+def widget_config(width, height, keyboard="on_demand"):
+    return {
+        "app_id": "chrome-*",
+        "size": {"width": width, "height": height},
+        "margin": {"top": MARGIN, "right": MARGIN},
+        "keyboard": keyboard,
+    }
 
-        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.srv.server_port}/"
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
-    def close(self):
-        self.srv.shutdown()
+def oneline(text):
+    return text.strip().replace("\n", " | ")
+
+
+class Checks:
+    """PASS/FAIL lines of one scenario."""
+
+    def __init__(self, tag):
+        self.tag = tag
+        self.failed = 0
+
+    def __call__(self, name, ok, detail=""):
+        print(f"[{self.tag}] {'PASS' if ok else 'FAIL'}: {name}" + (f" ({detail})" if detail else ""))
+        if not ok:
+            self.failed += 1
+
+    def finish(self):
+        """Print the verdict and return the exit status."""
+        if self.failed:
+            print(f"[{self.tag}] FAILED ({self.failed} checks)")
+            return 1
+        print(f"[{self.tag}] ALL CHECKS PASSED")
+        return 0
+
+
+def stop_process(proc):
+    """Terminate, then kill, a child still running. Returns its exit status."""
+    if proc.poll() is None:
+        proc.terminate()
+    try:
+        return proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        return proc.wait()
+
+
+def serve_http(html_bytes):
+    """Serve the page as an installable app on a local port, from a thread."""
+    manifest = json.dumps({
+        "name": "LayerProbe",
+        "id": "/",
+        "start_url": "/",
+        "display": "standalone",
+        "icons": [{"src": "/i.svg", "sizes": "any", "type": "image/svg+xml"}],
+    }).encode()
+    icon = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><rect width="9" height="9"/></svg>'
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if "manifest" in self.path:
+                ct, body = "application/manifest+json", manifest
+            elif "svg" in self.path:
+                ct, body = "image/svg+xml", icon
+            else:
+                ct, body = "text/html; charset=utf-8", html_bytes
+            self.send_response(200)
+            self.send_header("content-type", ct)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
 
 
 class Session:
-    def __init__(self, proxy, tag, widget, html_bytes, host_wayland=None):
+    def __init__(self, proxy, tag, widget, html_bytes):
         self.proxy = proxy
-        self.tag = tag
         self.tmp = tempfile.mkdtemp(prefix=f"mdlp-{tag}-")
         self.rt = os.path.join(self.tmp, "rt")
         os.mkdir(self.rt, 0o700)
-        self.http = TestHTTP(html_bytes)
-        self.url = self.http.url
-        self.host_wayland = host_wayland or HOST_WAYLAND_DEFAULT
+        self.http = serve_http(html_bytes)
+        self.url = f"http://127.0.0.1:{self.http.server_port}/"
         self.niri = None
         self.proc = None
         self.wl = None
@@ -73,14 +121,15 @@ class Session:
         self.widget = widget
 
         # If WAYLAND_DISPLAY is a relative name, resolve against current XDG_RUNTIME_DIR.
-        if not self.host_wayland.startswith("/") and os.environ.get("XDG_RUNTIME_DIR"):
-            self.host_wayland = os.path.join(os.environ["XDG_RUNTIME_DIR"], self.host_wayland)
+        host_wayland = HOST_WAYLAND
+        if not host_wayland.startswith("/") and os.environ.get("XDG_RUNTIME_DIR"):
+            host_wayland = os.path.join(os.environ["XDG_RUNTIME_DIR"], host_wayland)
 
         self.env = {
             "PATH": os.environ["PATH"],
             "HOME": self.tmp,
             "XDG_RUNTIME_DIR": self.rt,
-            "WAYLAND_DISPLAY": self.host_wayland,
+            "WAYLAND_DISPLAY": host_wayland,
             "RUST_LOG": "warn",
             "DBUS_SESSION_BUS_ADDRESS": "disabled:",
             # Any value stops the "Google API keys are missing" bar, which would shrink the page.
@@ -204,6 +253,10 @@ class Session:
         res = self.call("Runtime.evaluate", sid, expression=expr, returnByValue=True)
         return res.get("result", {}).get("value")
 
+    def cdp_click(self, sid, x, y):
+        for ty in ("mousePressed", "mouseReleased"):
+            self.call("Input.dispatchMouseEvent", sid, type=ty, x=x, y=y, button="left", clickCount=1)
+
     def niri_msg(self, *args):
         return subprocess.run(
             ["niri", "msg", *args],
@@ -216,7 +269,6 @@ class Session:
     def screenshot(self, filename):
         path = os.path.join(OUT_DIR, filename)
         self.niri_msg("action", "screenshot-screen", "--path", path, "--show-pointer", "false")
-        return path
 
     def proxy_log_lines(self):
         try:
@@ -227,16 +279,10 @@ class Session:
 
     def close_browser(self):
         self.call("Browser.close", timeout=5.0)
-        rc = None
         try:
             rc = self.proc.wait(timeout=8)
         except subprocess.TimeoutExpired:
-            self.proc.terminate()
-            try:
-                rc = self.proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                rc = self.proc.wait()
+            rc = stop_process(self.proc)
         # Wait briefly for proxy socket cleanup.
         sock_path = os.path.join(self.rt, "wayland-md-0")
         for _ in range(30):
@@ -246,31 +292,15 @@ class Session:
         return rc, not os.path.exists(sock_path)
 
     def cleanup(self):
-        if self.w3 is not None:
-            try:
-                os.close(self.w3)
-            except OSError:
-                pass
-            self.w3 = None
-        if self.r4 is not None:
-            try:
-                os.close(self.r4)
-            except OSError:
-                pass
-            self.r4 = None
-        if self.proc is not None and self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait()
-        if self.niri is not None and self.niri.poll() is None:
-            self.niri.terminate()
-            try:
-                self.niri.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self.niri.kill()
-                self.niri.wait()
-        self.http.close()
+        for fd in (self.w3, self.r4):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        self.w3 = self.r4 = None
+        for proc in (self.proc, self.niri):
+            if proc is not None and proc.poll() is None:
+                stop_process(proc)
+        self.http.shutdown()
         shutil.rmtree(self.tmp, ignore_errors=True)

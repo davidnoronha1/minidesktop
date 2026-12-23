@@ -10,7 +10,7 @@ const wire = @import("wire.zig");
 const config_mod = @import("config.zig");
 const Keyer = @import("keyer.zig").Keyer;
 
-pub const hold_timeout_ms: u64 = 100;
+const hold_timeout_ms: u64 = 100;
 const max_synth_serials: usize = 64;
 const synth_serial_base: u32 = 0xF000_0001;
 /// Larger than any output; the compositor clips input regions to the surface.
@@ -42,9 +42,9 @@ const Request = struct {
     }
 };
 
-pub const LogFn = *const fn (ctx: ?*anyopaque, msg: []const u8) void;
+const LogFn = *const fn (ctx: ?*anyopaque, msg: []const u8) void;
 
-pub const Global = struct {
+const Global = struct {
     name: u32,
     version: u32,
 };
@@ -67,31 +67,20 @@ const WidgetState = struct {
     configured: bool = false,
     last_w: u32 = 0,
     last_h: u32 = 0,
-    synth_serials: [max_synth_serials]u32 = @splat(0),
-    synth_count: usize = 0,
+    synth_buf: [max_synth_serials]u32 = undefined,
+    /// Unanswered synthetic configure serials, oldest first; backed by `synth_buf`.
+    synth_serials: std.ArrayList(u32) = .empty,
 
     fn addSynthSerial(self: *WidgetState, serial: u32) void {
-        if (self.synth_count < max_synth_serials) {
-            self.synth_serials[self.synth_count] = serial;
-            self.synth_count += 1;
-        } else {
-            // Drop oldest entry when full.
-            std.mem.copyForwards(u32, self.synth_serials[0 .. max_synth_serials - 1], self.synth_serials[1..]);
-            self.synth_serials[max_synth_serials - 1] = serial;
-        }
+        // Drop the oldest entry when full.
+        if (self.synth_serials.items.len == max_synth_serials) _ = self.synth_serials.orderedRemove(0);
+        self.synth_serials.appendAssumeCapacity(serial);
     }
 
     fn takeSynthSerial(self: *WidgetState, serial: u32) bool {
-        for (self.synth_serials[0..self.synth_count], 0..) |s, i| {
-            if (s == serial) {
-                if (i + 1 < self.synth_count) {
-                    std.mem.copyForwards(u32, self.synth_serials[i .. self.synth_count - 1], self.synth_serials[i + 1 .. self.synth_count]);
-                }
-                self.synth_count -= 1;
-                return true;
-            }
-        }
-        return false;
+        const i = std.mem.findScalar(u32, self.synth_serials.items, serial) orelse return false;
+        _ = self.synth_serials.orderedRemove(i);
+        return true;
     }
 };
 
@@ -107,7 +96,7 @@ const ObjectInfo = union(enum) {
     wl_keyboard,
     wl_pointer,
     xdg_wm_base,
-    xdg_surface: u32, // backing wl_surface id
+    xdg_surface,
     xdg_toplevel,
     xdg_popup,
     decoration_manager,
@@ -131,10 +120,7 @@ const HoldState = struct {
     xdg_surface_id: u32,
     wl_surface_id: u32,
     toplevel_id: ?u32 = null,
-    get_xdg_surface_offset: usize = 0,
-    get_xdg_surface_len: usize = 0,
     get_toplevel_offset: usize = 0,
-    get_toplevel_len: usize = 0,
 };
 
 pub const Error = wire.Error || error{OutOfMemory};
@@ -199,9 +185,7 @@ pub const Translator = struct {
 
     fn releaseWidgetRef(self: *Translator, info: ObjectInfo) void {
         const ws = switch (info) {
-            .layer_shell => |w| w,
-            .layer_surface => |w| w,
-            .wl_surface => |w| w,
+            .layer_shell, .layer_surface, .wl_surface => |w| w,
             else => return,
         };
         ws.ref_count -= 1;
@@ -262,14 +246,6 @@ pub const Translator = struct {
         return 0;
     }
 
-    pub fn isHolding(self: *const Translator) bool {
-        return self.hold != null;
-    }
-
-    pub fn holdBytes(self: *const Translator) usize {
-        return self.hold_buf.items.len;
-    }
-
     /// Returns milliseconds remaining until the active hold times out, or null
     /// if not holding. Returns 0 when already expired.
     pub fn holdRemainingMs(self: *const Translator, now_ms: u64) ?u64 {
@@ -302,8 +278,6 @@ pub const Translator = struct {
         c2s_out: *std.ArrayList(u8),
         s2c_out: *std.ArrayList(u8),
     ) Error!void {
-        if (data.len == 0) return;
-
         // If a hold timed out before new bytes arrived, flush it first.
         if (self.hold) |h| {
             if (now_ms >= h.start_ms and now_ms - h.start_ms >= hold_timeout_ms) {
@@ -311,37 +285,7 @@ pub const Translator = struct {
             }
         }
 
-        // Fast path: nothing buffered, process directly from `data`.
-        var src: []const u8 = undefined;
-        var owned_partial = false;
-        if (self.c2s_partial.items.len > 0) {
-            try self.c2s_partial.appendSlice(self.alloc, data);
-            src = self.c2s_partial.items;
-            owned_partial = true;
-        } else {
-            src = data;
-        }
-
-        var off: usize = 0;
-        while (src.len - off >= wire.header_size) {
-            const hdr = try wire.parseHeader(src[off..]);
-            if (src.len - off < hdr.size) break;
-            const msg = src[off .. off + hdr.size];
-            try self.ingestClientMsg(msg, hdr, now_ms, c2s_out, s2c_out);
-            off += hdr.size;
-        }
-
-        const tail = src[off..];
-        if (owned_partial) {
-            if (off > 0) {
-                if (tail.len > 0) {
-                    std.mem.copyForwards(u8, self.c2s_partial.items[0..tail.len], tail);
-                }
-                self.c2s_partial.shrinkRetainingCapacity(tail.len);
-            }
-        } else if (tail.len > 0) {
-            try self.c2s_partial.appendSlice(self.alloc, tail);
-        }
+        try self.forEachMessage(&self.c2s_partial, data, ingestClientMsg, .{ now_ms, c2s_out, s2c_out });
     }
 
     /// Feed raw bytes from server -> client. Translated events are appended to
@@ -351,37 +295,35 @@ pub const Translator = struct {
         data: []const u8,
         s2c_out: *std.ArrayList(u8),
     ) Error!void {
-        if (data.len == 0) return;
+        try self.forEachMessage(&self.s2c_partial, data, processServerMsg, .{s2c_out});
+    }
 
-        var src: []const u8 = undefined;
-        var owned_partial = false;
-        if (self.s2c_partial.items.len > 0) {
-            try self.s2c_partial.appendSlice(self.alloc, data);
-            src = self.s2c_partial.items;
-            owned_partial = true;
-        } else {
-            src = data;
-        }
+    /// Call `handle(self, msg, header, args...)` for each whole message of the stream,
+    /// keeping a trailing partial one in `partial` for the next call.
+    fn forEachMessage(
+        self: *Translator,
+        partial: *std.ArrayList(u8),
+        data: []const u8,
+        comptime handle: anytype,
+        args: anytype,
+    ) Error!void {
+        // Fast path: nothing buffered, process directly from `data`.
+        const buffered = partial.items.len > 0;
+        if (buffered) try partial.appendSlice(self.alloc, data);
+        const src: []const u8 = if (buffered) partial.items else data;
 
         var off: usize = 0;
         while (src.len - off >= wire.header_size) {
             const hdr = try wire.parseHeader(src[off..]);
             if (src.len - off < hdr.size) break;
-            const msg = src[off .. off + hdr.size];
-            try self.processServerMsg(msg, hdr, s2c_out);
+            try @call(.auto, handle, .{ self, src[off .. off + hdr.size], hdr } ++ args);
             off += hdr.size;
         }
 
-        const tail = src[off..];
-        if (owned_partial) {
-            if (off > 0) {
-                if (tail.len > 0) {
-                    std.mem.copyForwards(u8, self.s2c_partial.items[0..tail.len], tail);
-                }
-                self.s2c_partial.shrinkRetainingCapacity(tail.len);
-            }
-        } else if (tail.len > 0) {
-            try self.s2c_partial.appendSlice(self.alloc, tail);
+        if (buffered) {
+            partial.replaceRangeAssumeCapacity(0, off, &.{});
+        } else {
+            try partial.appendSlice(self.alloc, src[off..]);
         }
     }
 
@@ -422,14 +364,12 @@ pub const Translator = struct {
         const xdg_surface_id = try r.readU32();
         const wl_surface_id = try r.readU32();
 
-        const off = self.hold_buf.items.len;
+        // hold_buf is empty here, so get_xdg_surface is at offset 0.
         try self.hold_buf.appendSlice(self.alloc, msg);
         self.hold = .{
             .start_ms = now_ms,
             .xdg_surface_id = xdg_surface_id,
             .wl_surface_id = wl_surface_id,
-            .get_xdg_surface_offset = off,
-            .get_xdg_surface_len = msg.len,
         };
         self.log("hold xdg_surface#{d} (wl_surface#{d})", .{ xdg_surface_id, wl_surface_id });
         return true;
@@ -444,7 +384,6 @@ pub const Translator = struct {
                 var r = try wire.Reader.init(msg);
                 h.toplevel_id = try r.readU32();
                 h.get_toplevel_offset = msg_off;
-                h.get_toplevel_len = msg.len;
                 return null;
             }
             if (hdr.opcode == wire.xdg_surface.req_get_popup) {
@@ -500,10 +439,6 @@ pub const Translator = struct {
         self.hold_buf = .empty;
         defer saved.deinit(self.alloc);
 
-        var skip_a_off: usize = std.math.maxInt(usize);
-        var skip_b_off: usize = std.math.maxInt(usize);
-        var decided_normal_a: ?u32 = null;
-
         switch (decision) {
             .widget => |rule| {
                 const tid = h.toplevel_id orelse return error.MalformedMessage;
@@ -520,6 +455,7 @@ pub const Translator = struct {
                     .rule = rule,
                     .ref_count = 0,
                 };
+                ws.synth_serials = .initBuffer(&ws.synth_buf);
                 var owns_ws = true;
                 errdefer if (owns_ws) self.alloc.destroy(ws);
                 try self.putObject(h.xdg_surface_id, .{ .layer_shell = ws });
@@ -527,13 +463,10 @@ pub const Translator = struct {
                 owns_ws = false;
                 try self.putObject(tid, .{ .layer_surface = ws });
                 ws.ref_count = 2;
-                if (rule.control != null or rule.key_count > 0) {
+                if (rule.control != null or rule.keys.len > 0) {
                     try self.putObject(h.wl_surface_id, .{ .wl_surface = ws });
                     ws.ref_count = 3;
                 }
-
-                skip_a_off = h.get_xdg_surface_offset;
-                skip_b_off = h.get_toplevel_offset;
 
                 // wl_registry.bind(layer_shell_name, "zwlr_layer_shell_v1", ls_ver, A)
                 {
@@ -551,82 +484,46 @@ pub const Translator = struct {
                     try wire.writeU32(c2s_out, self.alloc, tid);
                     try wire.writeU32(c2s_out, self.alloc, h.wl_surface_id);
                     try wire.writeU32(c2s_out, self.alloc, out_id);
-                    try wire.writeU32(c2s_out, self.alloc, @intFromEnum(rule.layer));
+                    try wire.writeU32(c2s_out, self.alloc, @backingInt(rule.layer));
                     try wire.writeString(c2s_out, self.alloc, "md-widget");
                     wire.endMessage(c2s_out, s);
                 }
-                // B.set_size(width, height)
-                {
-                    const s = try wire.beginMessage(c2s_out, self.alloc, tid, wire.zwlr_layer_surface_v1.req_set_size);
-                    try wire.writeU32(c2s_out, self.alloc, rule.width);
-                    try wire.writeU32(c2s_out, self.alloc, rule.height);
-                    wire.endMessage(c2s_out, s);
-                }
-                // B.set_anchor(anchor)
-                {
-                    const s = try wire.beginMessage(c2s_out, self.alloc, tid, wire.zwlr_layer_surface_v1.req_set_anchor);
-                    try wire.writeU32(c2s_out, self.alloc, rule.anchor);
-                    wire.endMessage(c2s_out, s);
-                }
-                // B.set_margin(top, right, bottom, left)
-                {
-                    const s = try wire.beginMessage(c2s_out, self.alloc, tid, wire.zwlr_layer_surface_v1.req_set_margin);
-                    try wire.writeI32(c2s_out, self.alloc, rule.margin_top);
-                    try wire.writeI32(c2s_out, self.alloc, rule.margin_right);
-                    try wire.writeI32(c2s_out, self.alloc, rule.margin_bottom);
-                    try wire.writeI32(c2s_out, self.alloc, rule.margin_left);
-                    wire.endMessage(c2s_out, s);
-                }
-                // B.set_exclusive_zone(zone)
-                {
-                    const s = try wire.beginMessage(c2s_out, self.alloc, tid, wire.zwlr_layer_surface_v1.req_set_exclusive_zone);
-                    try wire.writeI32(c2s_out, self.alloc, rule.exclusive);
-                    wire.endMessage(c2s_out, s);
-                }
-                // B.set_keyboard_interactivity(kb)
-                {
-                    var kb: u32 = @intFromEnum(rule.keyboard);
-                    if (rule.keyboard == .on_demand and ls_ver < 4) {
-                        kb = wire.zwlr_layer_surface_v1.kb_none;
-                    }
-                    const s = try wire.beginMessage(c2s_out, self.alloc, tid, wire.zwlr_layer_surface_v1.req_set_keyboard_interactivity);
-                    try wire.writeU32(c2s_out, self.alloc, kb);
-                    wire.endMessage(c2s_out, s);
-                }
+                const ls_surface = wire.zwlr_layer_surface_v1;
+                try wire.writeMessage(c2s_out, self.alloc, tid, ls_surface.req_set_size, &.{ rule.width, rule.height });
+                try wire.writeMessage(c2s_out, self.alloc, tid, ls_surface.req_set_anchor, &.{rule.anchor});
+                try wire.writeMessage(c2s_out, self.alloc, tid, ls_surface.req_set_margin, &.{
+                    @bitCast(rule.margin_top),
+                    @bitCast(rule.margin_right),
+                    @bitCast(rule.margin_bottom),
+                    @bitCast(rule.margin_left),
+                });
+                try wire.writeMessage(c2s_out, self.alloc, tid, ls_surface.req_set_exclusive_zone, &.{@bitCast(rule.exclusive)});
+                const keyboard: u32 = if (rule.keyboard == .on_demand and ls_ver < 4)
+                    ls_surface.kb_none
+                else
+                    @backingInt(rule.keyboard);
+                try wire.writeMessage(c2s_out, self.alloc, tid, ls_surface.req_set_keyboard_interactivity, &.{keyboard});
             },
-            .normal => {
-                decided_normal_a = h.xdg_surface_id;
-            },
+            .normal => {},
         }
 
-        // Replay saved messages.
+        // Replay saved messages. The first is the held get_xdg_surface: a widget's was replaced
+        // above, as was its get_toplevel; a normal window's is emitted without re-holding.
         var off: usize = 0;
         while (off < saved.items.len) {
             const hdr = try wire.parseHeader(saved.items[off..]);
             const msg = saved.items[off .. off + hdr.size];
-            if (off == skip_a_off or off == skip_b_off) {
-                off += hdr.size;
-                continue;
-            }
-            if (decided_normal_a != null and off == h.get_xdg_surface_offset) {
-                // Emit the already-decided normal get_xdg_surface without re-holding.
-                try self.processClientMsg(msg, hdr, c2s_out, s2c_out);
-                decided_normal_a = null;
-            } else {
+            if (off == 0) {
+                if (decision == .normal) try self.processClientMsg(msg, hdr, c2s_out, s2c_out);
+            } else if (decision != .widget or off != h.get_toplevel_offset) {
                 try self.ingestClientMsg(msg, hdr, now_ms, c2s_out, s2c_out);
             }
             off += hdr.size;
         }
     }
 
-    fn writeRequest(self: *Translator, out: *std.ArrayList(u8), object: u32, opcode: u16, args: []const u32) Error!void {
-        const s = try wire.beginMessage(out, self.alloc, object, opcode);
-        for (args) |a| try wire.writeU32(out, self.alloc, a);
-        wire.endMessage(out, s);
-    }
-
     fn writeRect(self: *Translator, out: *std.ArrayList(u8), region: u32, opcode: u16, rect: Rect) Error!void {
-        try self.writeRequest(out, region, opcode, &.{ @bitCast(rect.x), @bitCast(rect.y), @bitCast(rect.w), @bitCast(rect.h) });
+        try wire.writeMessage(out, self.alloc, region, opcode, &.{ @bitCast(rect.x), @bitCast(rect.y), @bitCast(rect.w), @bitCast(rect.h) });
     }
 
     /// Fill the widget's input region: the rule's strip at the top, plus `area`. The rest of a
@@ -654,23 +551,23 @@ pub const Translator = struct {
         const keyboard: u32 = if (req.keyboard and ws.ls_version >= 4)
             wire.zwlr_layer_surface_v1.kb_on_demand
         else
-            @intFromEnum(ws.rule.keyboard);
-        try self.writeRequest(c2s_out, ws.surface_id, wire.zwlr_layer_surface_v1.req_set_size, &.{ ws.rule.width, height });
-        try self.writeRequest(c2s_out, ws.surface_id, wire.zwlr_layer_surface_v1.req_set_keyboard_interactivity, &.{keyboard});
+            @backingInt(ws.rule.keyboard);
+        try wire.writeMessage(c2s_out, self.alloc, ws.surface_id, wire.zwlr_layer_surface_v1.req_set_size, &.{ ws.rule.width, height });
+        try wire.writeMessage(c2s_out, self.alloc, ws.surface_id, wire.zwlr_layer_surface_v1.req_set_keyboard_interactivity, &.{keyboard});
         try self.writeInputRegion(ws, if (height > ws.rule.height) req.area else null, c2s_out);
         if (ws.region_id) |region| {
-            try self.writeRequest(c2s_out, ws.wl_surface_id, wire.wl_surface.req_set_input_region, &.{region});
+            try wire.writeMessage(c2s_out, self.alloc, ws.wl_surface_id, wire.wl_surface.req_set_input_region, &.{region});
             ws.input_region_set = true;
         }
         // The client may not repaint, so commit now; unless that would apply a half-sent frame.
         if (ws.mapped and ws.pending_buffer == null) {
-            try self.writeRequest(c2s_out, ws.wl_surface_id, wire.wl_surface.req_commit, &.{});
+            try wire.writeMessage(c2s_out, self.alloc, ws.wl_surface_id, wire.wl_surface.req_commit, &.{});
         }
         self.log("widget B={d} asked for height {d}, keyboard {d}", .{ ws.surface_id, height, keyboard });
     }
 
     fn processSurfaceMsg(self: *Translator, ws: *WidgetState, msg: []const u8, hdr: wire.Header, c2s_out: *std.ArrayList(u8)) Error!void {
-        const keyed = ws.rule.key_count > 0;
+        const keyed = ws.rule.keys.len > 0;
         switch (hdr.opcode) {
             wire.wl_surface.req_attach => {
                 var r = try wire.Reader.init(msg);
@@ -680,7 +577,7 @@ pub const Translator = struct {
             wire.wl_surface.req_set_opaque_region => if (keyed) return,
             wire.wl_surface.req_set_input_region => if (ws.rule.control != null) {
                 if (ws.region_id) |region| {
-                    try self.writeRequest(c2s_out, hdr.object_id, hdr.opcode, &.{region});
+                    try wire.writeMessage(c2s_out, self.alloc, hdr.object_id, hdr.opcode, &.{region});
                     ws.input_region_set = true;
                     return;
                 }
@@ -690,17 +587,17 @@ pub const Translator = struct {
                     if (buffer != 0) {
                         if (keyed) {
                             // Until the page has painted, the window is Chromium's blank white.
-                            if (self.keyer.apply(buffer, ws.rule.keys())) {
+                            if (self.keyer.apply(buffer, ws.rule.keys)) {
                                 ws.painted = true;
                             } else if (!ws.painted) {
                                 self.keyer.clear(buffer);
                             }
                             // Also undoes an opaque region set before this was known to be a widget.
-                            if (!ws.mapped) try self.writeRequest(c2s_out, hdr.object_id, wire.wl_surface.req_set_opaque_region, &.{0});
+                            if (!ws.mapped) try wire.writeMessage(c2s_out, self.alloc, hdr.object_id, wire.wl_surface.req_set_opaque_region, &.{0});
                         }
                         if (ws.rule.control != null and !ws.input_region_set) {
                             if (ws.region_id) |region| {
-                                try self.writeRequest(c2s_out, hdr.object_id, wire.wl_surface.req_set_input_region, &.{region});
+                                try wire.writeMessage(c2s_out, self.alloc, hdr.object_id, wire.wl_surface.req_set_input_region, &.{region});
                                 ws.input_region_set = true;
                             }
                         }
@@ -767,16 +664,12 @@ pub const Translator = struct {
         };
         {
             const s = try wire.beginMessage(s2c_out, self.alloc, ws.surface_id, wire.xdg_toplevel.ev_configure);
-            try wire.writeI32(s2c_out, self.alloc, @intCast(w));
-            try wire.writeI32(s2c_out, self.alloc, @intCast(h));
+            try wire.writeU32(s2c_out, self.alloc, w);
+            try wire.writeU32(s2c_out, self.alloc, h);
             try wire.writeArrayU32(s2c_out, self.alloc, &states);
             wire.endMessage(s2c_out, s);
         }
-        {
-            const s = try wire.beginMessage(s2c_out, self.alloc, ws.shell_id, wire.xdg_surface.ev_configure);
-            try wire.writeU32(s2c_out, self.alloc, serial);
-            wire.endMessage(s2c_out, s);
-        }
+        try wire.writeMessage(s2c_out, self.alloc, ws.shell_id, wire.xdg_surface.ev_configure, &.{serial});
     }
 
     fn processClientMsg(
@@ -873,12 +766,12 @@ pub const Translator = struct {
                 if (hdr.opcode == wire.xdg_wm_base.req_get_xdg_surface) {
                     var r = try wire.Reader.init(msg);
                     const id = try r.readU32();
-                    const surf = try r.readU32();
-                    try self.putObject(id, .{ .xdg_surface = surf });
+                    _ = try r.readU32(); // wl_surface
+                    try self.putObject(id, .xdg_surface);
                 }
                 try c2s_out.appendSlice(self.alloc, msg);
             },
-            .xdg_surface => |wl_surf| {
+            .xdg_surface => {
                 if (hdr.opcode == wire.xdg_surface.req_get_toplevel) {
                     var r = try wire.Reader.init(msg);
                     const id = try r.readU32();
@@ -895,15 +788,8 @@ pub const Translator = struct {
                             if (pobj == .layer_shell) {
                                 const ws = pobj.layer_shell;
                                 // Rewrite parent to null, then attach popup to layer_surface B.
-                                const s1 = try wire.beginMessage(c2s_out, self.alloc, hdr.object_id, wire.xdg_surface.req_get_popup);
-                                try wire.writeU32(c2s_out, self.alloc, popup_id);
-                                try wire.writeU32(c2s_out, self.alloc, 0);
-                                try wire.writeU32(c2s_out, self.alloc, positioner_id);
-                                wire.endMessage(c2s_out, s1);
-
-                                const s2 = try wire.beginMessage(c2s_out, self.alloc, ws.surface_id, wire.zwlr_layer_surface_v1.req_get_popup);
-                                try wire.writeU32(c2s_out, self.alloc, popup_id);
-                                wire.endMessage(c2s_out, s2);
+                                try wire.writeMessage(c2s_out, self.alloc, hdr.object_id, wire.xdg_surface.req_get_popup, &.{ popup_id, 0, positioner_id });
+                                try wire.writeMessage(c2s_out, self.alloc, ws.surface_id, wire.zwlr_layer_surface_v1.req_get_popup, &.{popup_id});
                                 self.log("xdg_surface#{d}.get_popup(popup#{d}, parent=A#{d}, pos={d}) -> parent=0, B#{d}.get_popup({d})", .{ hdr.object_id, popup_id, parent_id, positioner_id, ws.surface_id, popup_id });
                                 return;
                             }
@@ -912,7 +798,6 @@ pub const Translator = struct {
                     self.log("xdg_surface#{d}.get_popup(popup#{d}, parent={d}, pos={d})", .{ hdr.object_id, popup_id, parent_id, positioner_id });
                     try c2s_out.appendSlice(self.alloc, msg);
                 } else {
-                    _ = wl_surf;
                     try c2s_out.appendSlice(self.alloc, msg);
                 }
             },
@@ -923,9 +808,7 @@ pub const Translator = struct {
                     if (parent_id != 0) {
                         if (self.objects.get(parent_id)) |pobj| {
                             if (pobj == .layer_surface) {
-                                const s = try wire.beginMessage(c2s_out, self.alloc, hdr.object_id, wire.xdg_toplevel.req_set_parent);
-                                try wire.writeU32(c2s_out, self.alloc, 0);
-                                wire.endMessage(c2s_out, s);
+                                try wire.writeMessage(c2s_out, self.alloc, hdr.object_id, wire.xdg_toplevel.req_set_parent, &.{0});
                                 self.log("toplevel#{d} set_parent(widget {d}) -> null", .{ hdr.object_id, parent_id });
                                 return;
                             }
@@ -945,17 +828,14 @@ pub const Translator = struct {
                             const ws = tobj.layer_surface;
                             try self.putObject(dec_id, .fake_decoration);
                             // Create a harmless wl_region with ID D to keep ID numbering intact.
-                            const s1 = try wire.beginMessage(c2s_out, self.alloc, comp_id, wire.wl_compositor.req_create_region);
-                            try wire.writeU32(c2s_out, self.alloc, dec_id);
-                            wire.endMessage(c2s_out, s1);
+                            try wire.writeMessage(c2s_out, self.alloc, comp_id, wire.wl_compositor.req_create_region, &.{dec_id});
                             if (ws.rule.control != null) {
                                 ws.region_id = dec_id;
                                 try self.writeInputRegion(ws, null, c2s_out);
                             }
                             // Reply with server-side decorations.
-                            const s2 = try wire.beginMessage(s2c_out, self.alloc, dec_id, wire.zxdg_toplevel_decoration_v1.ev_configure);
-                            try wire.writeU32(s2c_out, self.alloc, wire.zxdg_toplevel_decoration_v1.mode_server_side);
-                            wire.endMessage(s2c_out, s2);
+                            const decoration = wire.zxdg_toplevel_decoration_v1;
+                            try wire.writeMessage(s2c_out, self.alloc, dec_id, decoration.ev_configure, &.{decoration.mode_server_side});
                             self.log("decoration#{d} for widget B={d} -> wl_region + SSD", .{ dec_id, toplevel_id });
                             return;
                         }
@@ -967,15 +847,8 @@ pub const Translator = struct {
                 switch (hdr.opcode) {
                     wire.xdg_surface.req_destroy => {
                         if (ws.ls_version >= 3) {
-                            const s = try wire.beginMessage(c2s_out, self.alloc, hdr.object_id, wire.zwlr_layer_shell_v1.req_destroy);
-                            wire.endMessage(c2s_out, s);
+                            try wire.writeMessage(c2s_out, self.alloc, hdr.object_id, wire.zwlr_layer_shell_v1.req_destroy, &.{});
                         }
-                    },
-                    wire.xdg_surface.req_get_toplevel => {
-                        // Already consumed during widget creation.
-                    },
-                    wire.xdg_surface.req_get_popup => {
-                        // Invalid on an xdg_surface that already has toplevel role; drop.
                     },
                     wire.xdg_surface.req_set_window_geometry => {
                         // Configured size is authoritative; forwarding set_window_geometry
@@ -996,20 +869,17 @@ pub const Translator = struct {
                             self.log("swallowed synth ack_configure serial={d}", .{serial});
                             return;
                         }
-                        const s = try wire.beginMessage(c2s_out, self.alloc, ws.surface_id, wire.zwlr_layer_surface_v1.req_ack_configure);
-                        try wire.writeU32(c2s_out, self.alloc, serial);
-                        wire.endMessage(c2s_out, s);
+                        try wire.writeMessage(c2s_out, self.alloc, ws.surface_id, wire.zwlr_layer_surface_v1.req_ack_configure, &.{serial});
                     },
-                    else => {
-                        // Unknown future xdg_surface request; drop to avoid protocol error.
-                    },
+                    // get_toplevel was consumed during widget creation, get_popup is invalid on a
+                    // toplevel, and unknown future requests would be a protocol error: drop.
+                    else => {},
                 }
             },
             .layer_surface => |ws| {
                 switch (hdr.opcode) {
                     wire.xdg_toplevel.req_destroy => {
-                        const s = try wire.beginMessage(c2s_out, self.alloc, hdr.object_id, wire.zwlr_layer_surface_v1.req_destroy);
-                        wire.endMessage(c2s_out, s);
+                        try wire.writeMessage(c2s_out, self.alloc, hdr.object_id, wire.zwlr_layer_surface_v1.req_destroy, &.{});
                     },
                     wire.xdg_toplevel.req_set_maximized,
                     wire.xdg_toplevel.req_unset_maximized,
@@ -1022,48 +892,35 @@ pub const Translator = struct {
                                 wire.xdg_toplevel.req_unset_maximized => "unset_maximized",
                                 wire.xdg_toplevel.req_set_fullscreen => "set_fullscreen",
                                 wire.xdg_toplevel.req_unset_fullscreen => "unset_fullscreen",
-                                else => "state",
+                                else => unreachable,
                             };
                             self.log("widget B={d} {s} -> synth configure", .{ ws.surface_id, req_name });
                         }
                         try self.emitSynthConfigure(ws, s2c_out);
                     },
-                    wire.xdg_toplevel.req_set_parent,
-                    wire.xdg_toplevel.req_set_title,
-                    wire.xdg_toplevel.req_set_app_id,
-                    wire.xdg_toplevel.req_show_window_menu,
-                    wire.xdg_toplevel.req_move,
-                    wire.xdg_toplevel.req_resize,
-                    wire.xdg_toplevel.req_set_max_size,
-                    wire.xdg_toplevel.req_set_min_size,
-                    wire.xdg_toplevel.req_set_minimized,
-                    => {
-                        // Dropped for layer surfaces.
-                    },
+                    // Everything else (title, app_id, move, sizes...) is dropped for layer surfaces.
                     else => {},
                 }
             },
-            .fake_decoration => {
-                switch (hdr.opcode) {
-                    wire.zxdg_toplevel_decoration_v1.req_destroy => {
-                        const s = try wire.beginMessage(c2s_out, self.alloc, hdr.object_id, wire.wl_region.req_destroy);
-                        wire.endMessage(c2s_out, s);
-                        var it = self.objects.valueIterator();
-                        while (it.next()) |info| {
-                            if (info.* == .layer_surface and info.layer_surface.region_id == hdr.object_id) {
-                                info.layer_surface.region_id = null;
-                            }
-                        }
-                    },
-                    wire.zxdg_toplevel_decoration_v1.req_set_mode,
-                    wire.zxdg_toplevel_decoration_v1.req_unset_mode,
-                    => {
-                        // Dropped.
-                    },
-                    else => {},
+            // Everything but destroy (set_mode, unset_mode) is dropped.
+            .fake_decoration => if (hdr.opcode == wire.zxdg_toplevel_decoration_v1.req_destroy) {
+                try wire.writeMessage(c2s_out, self.alloc, hdr.object_id, wire.wl_region.req_destroy, &.{});
+                var it = self.objects.valueIterator();
+                while (it.next()) |info| {
+                    if (info.* == .layer_surface and info.layer_surface.region_id == hdr.object_id) {
+                        info.layer_surface.region_id = null;
+                    }
                 }
             },
         }
+    }
+
+    /// Log an enter or leave event: both start with (serial, wl_surface).
+    fn logFocus(self: *const Translator, event: []const u8, msg: []const u8) Error!void {
+        var r = try wire.Reader.init(msg);
+        const serial = try r.readU32();
+        const surf = try r.readU32();
+        self.log("{s}(serial={d}, wl_surface#{d})", .{ event, serial, surf });
     }
 
     fn processServerMsg(
@@ -1139,8 +996,7 @@ pub const Translator = struct {
                         try self.emitToplevelAndSurfaceConfigure(ws, serial, w, h, s2c_out);
                     },
                     wire.zwlr_layer_surface_v1.ev_closed => {
-                        const s = try wire.beginMessage(s2c_out, self.alloc, ws.surface_id, wire.xdg_toplevel.ev_close);
-                        wire.endMessage(s2c_out, s);
+                        try wire.writeMessage(s2c_out, self.alloc, ws.surface_id, wire.xdg_toplevel.ev_close, &.{});
                         self.log("layer_surface#{d} closed -> xdg_toplevel.close", .{hdr.object_id});
                     },
                     else => {},
@@ -1173,18 +1029,8 @@ pub const Translator = struct {
             .wl_keyboard => {
                 if (self.log_fn != null) {
                     switch (hdr.opcode) {
-                        wire.wl_keyboard.ev_enter => {
-                            var r = try wire.Reader.init(msg);
-                            const serial = try r.readU32();
-                            const surf = try r.readU32();
-                            self.log("wl_keyboard.enter(serial={d}, wl_surface#{d})", .{ serial, surf });
-                        },
-                        wire.wl_keyboard.ev_leave => {
-                            var r = try wire.Reader.init(msg);
-                            const serial = try r.readU32();
-                            const surf = try r.readU32();
-                            self.log("wl_keyboard.leave(serial={d}, wl_surface#{d})", .{ serial, surf });
-                        },
+                        wire.wl_keyboard.ev_enter => try self.logFocus("wl_keyboard.enter", msg),
+                        wire.wl_keyboard.ev_leave => try self.logFocus("wl_keyboard.leave", msg),
                         else => {},
                     }
                 }
@@ -1193,18 +1039,8 @@ pub const Translator = struct {
             .wl_pointer => {
                 if (self.log_fn != null) {
                     switch (hdr.opcode) {
-                        wire.wl_pointer.ev_enter => {
-                            var r = try wire.Reader.init(msg);
-                            const serial = try r.readU32();
-                            const surf = try r.readU32();
-                            self.log("wl_pointer.enter(serial={d}, wl_surface#{d})", .{ serial, surf });
-                        },
-                        wire.wl_pointer.ev_leave => {
-                            var r = try wire.Reader.init(msg);
-                            const serial = try r.readU32();
-                            const surf = try r.readU32();
-                            self.log("wl_pointer.leave(serial={d}, wl_surface#{d})", .{ serial, surf });
-                        },
+                        wire.wl_pointer.ev_enter => try self.logFocus("wl_pointer.enter", msg),
+                        wire.wl_pointer.ev_leave => try self.logFocus("wl_pointer.leave", msg),
                         wire.wl_pointer.ev_button => {
                             var r = try wire.Reader.init(msg);
                             const serial = try r.readU32();

@@ -15,6 +15,12 @@ const config_mod = @import("config.zig");
 const max_pending_fds = 32;
 const argb8888: u32 = 0;
 
+fn statFd(fd: linux.fd_t, mask: linux.STATX) ?linux.Statx {
+    var stx: linux.Statx = undefined;
+    const rc = linux.statx(fd, "", linux.AT.EMPTY_PATH, mask, &stx);
+    return if (linux.errno(rc) == .SUCCESS) stx else null;
+}
+
 const Pool = struct {
     fd: linux.fd_t,
     map: []align(std.heap.page_size_min) u8 = &.{},
@@ -26,9 +32,8 @@ const Pool = struct {
         self.map = &.{};
         if (size == 0) return;
         // Touching a page past the end of the file would kill the proxy.
-        var stx: linux.Statx = undefined;
-        const rc = linux.statx(self.fd, "", linux.AT.EMPTY_PATH, .{ .SIZE = true }, &stx);
-        if (linux.errno(rc) != .SUCCESS or stx.size < size) return;
+        const stx = statFd(self.fd, .{ .SIZE = true }) orelse return;
+        if (stx.size < size) return;
         self.map = std.posix.mmap(null, size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED }, self.fd, 0) catch &.{};
     }
 };
@@ -62,14 +67,12 @@ pub const Keyer = struct {
         while (pools.next()) |p| self.release(p.*);
         self.pools.deinit(self.alloc);
         for (self.pending[0..self.pending_len]) |fd| _ = linux.close(fd);
-        self.pending_len = 0;
     }
 
     /// Look at a descriptor from the client; keeps its own copy if it can be a pool's.
     pub fn offerFd(self: *Keyer, fd: linux.fd_t) void {
-        var stx: linux.Statx = undefined;
-        const rc = linux.statx(fd, "", linux.AT.EMPTY_PATH, .{ .TYPE = true }, &stx);
-        if (linux.errno(rc) != .SUCCESS or !linux.S.ISREG(stx.mode)) return;
+        const stx = statFd(fd, .{ .TYPE = true }) orelse return;
+        if (!linux.S.ISREG(stx.mode)) return;
         const dup = linux.fcntl(fd, linux.F.DUPFD_CLOEXEC, 3);
         if (linux.errno(dup) != .SUCCESS) return;
         if (self.pending_len == max_pending_fds) _ = linux.close(self.takeFd().?);
@@ -81,7 +84,7 @@ pub const Keyer = struct {
         if (self.pending_len == 0) return null;
         const fd = self.pending[0];
         self.pending_len -= 1;
-        std.mem.copyForwards(linux.fd_t, self.pending[0..self.pending_len], self.pending[1..][0..self.pending_len]);
+        @memmove(self.pending[0..self.pending_len], self.pending[1..][0..self.pending_len]);
         return fd;
     }
 

@@ -6,11 +6,13 @@ import subprocess
 import sys
 import tempfile
 
+from _harness import DEFAULT_PROXY
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def main():
-    proxy = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "zig-out", "bin", "md-layer-proxy")
+    proxy = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PROXY
     size = sys.argv[2] if len(sys.argv) > 2 else "360x260"
     jobs = [
         ("live", [sys.executable, os.path.join(HERE, "live.py"), proxy, "main", size]),

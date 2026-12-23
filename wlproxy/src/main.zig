@@ -23,73 +23,41 @@ const usage =
     \\
 ;
 
-fn getEnv(envp: [*:null]const ?[*:0]const u8, key: []const u8) ?[]const u8 {
-    var i: usize = 0;
-    while (envp[i]) |entry_z| : (i += 1) {
-        const entry = std.mem.span(entry_z);
-        if (entry.len > key.len and std.mem.startsWith(u8, entry, key) and entry[key.len] == '=') {
-            return entry[key.len + 1 ..];
-        }
-    }
-    return null;
-}
-
 fn readWholeFile(alloc: std.mem.Allocator, path: []const u8) ![]u8 {
-    const path_z = try alloc.dupeSentinel(u8, path, 0);
-    defer alloc.free(path_z);
-
-    const open_rc = linux.open(path_z.ptr, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-    if (linux.errno(open_rc) != .SUCCESS) return error.OpenFailed;
-    const fd: linux.fd_t = @intCast(open_rc);
+    const fd = try std.posix.openat(std.posix.AT.FDCWD, path, .{ .CLOEXEC = true }, 0);
     defer _ = linux.close(fd);
 
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(alloc);
     var buf: [4096]u8 = undefined;
     while (true) {
-        const rc = linux.read(fd, &buf, buf.len);
-        switch (linux.errno(rc)) {
-            .INTR => continue,
-            .SUCCESS => {
-                if (rc == 0) break;
-                try out.appendSlice(alloc, buf[0..rc]);
-                if (out.items.len > 4 * 1024 * 1024) return error.ConfigTooLarge;
-            },
-            else => return error.ReadFailed,
-        }
+        const n = try std.posix.read(fd, &buf);
+        if (n == 0) break;
+        try out.appendSlice(alloc, buf[0..n]);
+        if (out.items.len > 4 * 1024 * 1024) return error.ConfigTooLarge;
     }
     return out.toOwnedSlice(alloc);
 }
 
+/// A copy of the environment with WAYLAND_DISPLAY, which must be set, replaced.
 fn buildEnvWithDisplay(
     alloc: std.mem.Allocator,
-    envp: [*:null]const ?[*:0]const u8,
+    environ: std.process.Environ,
     display_name: []const u8,
 ) ![*:null]const ?[*:0]const u8 {
     const new_entry = try std.fmt.allocPrintSentinel(alloc, "WAYLAND_DISPLAY={s}", .{display_name}, 0);
-    var list: std.ArrayList(?[*:0]const u8) = .empty;
-    var replaced = false;
-    var i: usize = 0;
-    while (envp[i]) |entry_z| : (i += 1) {
-        const entry = std.mem.span(entry_z);
-        if (std.mem.startsWith(u8, entry, "WAYLAND_DISPLAY=")) {
-            try list.append(alloc, new_entry.ptr);
-            replaced = true;
-        } else {
-            try list.append(alloc, entry_z);
-        }
+    const list = try alloc.dupeSentinel(?[*:0]const u8, environ.block.slice, null);
+    for (list) |*entry| {
+        if (std.mem.startsWith(u8, std.mem.span(entry.*.?), "WAYLAND_DISPLAY=")) entry.* = new_entry.ptr;
     }
-    if (!replaced) {
-        try list.append(alloc, new_entry.ptr);
-    }
-    const slice = try list.toOwnedSliceSentinel(alloc, null);
-    return slice.ptr;
+    return list.ptr;
 }
 
 fn execCommandInPath(
     alloc: std.mem.Allocator,
     cmd_argv: [*:null]const ?[*:0]const u8,
     envp: [*:null]const ?[*:0]const u8,
+    path_env: []const u8,
 ) noreturn {
     const cmd_z = cmd_argv[0].?;
     const cmd = std.mem.span(cmd_z);
@@ -100,7 +68,6 @@ fn execCommandInPath(
         linux.exit(if (e == .ACCES) 126 else 127);
     }
 
-    const path_env = getEnv(envp, "PATH") orelse "/bin:/usr/bin";
     var saw_eacces = false;
     var it = std.mem.splitScalar(u8, path_env, ':');
     while (it.next()) |dir_raw| {
@@ -132,21 +99,13 @@ fn redirectFdToDevNull(target_fd: linux.fd_t) void {
     }
 }
 
-/// Close every open file descriptor >= 3 except those listed in `keep`.
-fn closeUnownedFds(keep_in: []const linux.fd_t) void {
-    var keep: [8]linux.fd_t = undefined;
-    var n: usize = 0;
-    for (keep_in) |fd| {
-        if (fd >= 3 and n < keep.len) {
-            keep[n] = fd;
-            n += 1;
-        }
-    }
-    std.mem.sort(linux.fd_t, keep[0..n], {}, std.sort.asc(linux.fd_t));
+/// Close every open file descriptor >= 3 except those listed in `keep` (-1 entries are ignored).
+fn closeUnownedFds(keep: *[3]linux.fd_t) void {
+    std.mem.sort(linux.fd_t, keep, {}, std.sort.asc(linux.fd_t));
 
     const max_fd: linux.fd_t = std.math.maxInt(i32);
     var first: linux.fd_t = 3;
-    for (keep[0..n]) |fd| {
+    for (keep) |fd| {
         if (fd > first) {
             _ = linux.close_range(first, fd - 1, .{ .UNSHARE = false, .CLOEXEC = false });
         }
@@ -159,16 +118,10 @@ fn closeUnownedFds(keep_in: []const linux.fd_t) void {
     }
 }
 
-fn ensureCloexec(fd: linux.fd_t) void {
-    if (fd < 0) return;
-    _ = linux.fcntl(fd, linux.F.SETFD, linux.FD_CLOEXEC);
-}
-
 pub fn main(init: std.process.Init.Minimal) void {
     const alloc = std.heap.page_allocator;
 
     const argv_vec = init.args.vector;
-    const envp = init.environ.block.slice.ptr;
 
     var config_path: ?[]const u8 = null;
     var log_enabled = false;
@@ -217,11 +170,11 @@ pub fn main(init: std.process.Init.Minimal) void {
         linux.exit(2);
     }
 
-    const runtime_dir = getEnv(envp, "XDG_RUNTIME_DIR") orelse {
+    const runtime_dir = init.environ.getPosix("XDG_RUNTIME_DIR") orelse {
         io.logStderr("XDG_RUNTIME_DIR is not set");
         linux.exit(1);
     };
-    const orig_display = getEnv(envp, "WAYLAND_DISPLAY") orelse {
+    const orig_display = init.environ.getPosix("WAYLAND_DISPLAY") orelse {
         io.logStderr("WAYLAND_DISPLAY is not set");
         linux.exit(1);
     };
@@ -242,7 +195,7 @@ pub fn main(init: std.process.Init.Minimal) void {
         };
         defer alloc.free(text);
         var err_buf: config_mod.Config.ErrBuf = .{};
-        break :blk config_mod.Config.parseWithError(alloc, text, &err_buf) catch |err| {
+        break :blk config_mod.Config.parse(alloc, text, &err_buf) catch |err| {
             if (err_buf.len > 0) {
                 io.logStderrFmt("failed to parse config '{s}': {s}", .{ cp, err_buf.slice() });
             } else {
@@ -253,9 +206,6 @@ pub fn main(init: std.process.Init.Minimal) void {
     } else config_mod.Config.empty(alloc);
     defer cfg.deinit();
 
-    // Verify upstream is reachable before creating the proxy socket? No, keep
-    // startup fast; upstream connects happen per client and are logged.
-
     const listen = io.createListenSocket(runtime_dir) catch |err| {
         io.logStderrFmt("failed to create listening socket in '{s}': {s}", .{ runtime_dir, @errorName(err) });
         linux.exit(1);
@@ -265,8 +215,7 @@ pub fn main(init: std.process.Init.Minimal) void {
     var pidfd: linux.fd_t = -1;
     const pidfd_rc = linux.pidfd_open(cmd_pid, 0);
     if (linux.errno(pidfd_rc) == .SUCCESS) {
-        pidfd = @intCast(pidfd_rc);
-        ensureCloexec(pidfd);
+        pidfd = @intCast(pidfd_rc); // always close-on-exec
     }
 
     const fork_rc = linux.fork();
@@ -286,7 +235,7 @@ pub fn main(init: std.process.Init.Minimal) void {
         // Do not hold stdin/stdout (or any extra inherited FDs like 3 & 4) open.
         redirectFdToDevNull(0);
         redirectFdToDevNull(1);
-        const keep = [_]linux.fd_t{ listen.listen_fd, listen.lock_fd, pidfd };
+        var keep = [_]linux.fd_t{ listen.listen_fd, listen.lock_fd, pidfd };
         closeUnownedFds(&keep);
 
         io.runProxy(alloc, .{
@@ -305,10 +254,10 @@ pub fn main(init: std.process.Init.Minimal) void {
     listen.close();
     if (pidfd >= 0) _ = linux.close(pidfd);
 
-    const new_envp = buildEnvWithDisplay(alloc, envp, listen.displayName()) catch {
+    const new_envp = buildEnvWithDisplay(alloc, init.environ, listen.displayName()) catch {
         io.logStderr("out of memory building environment");
         linux.exit(1);
     };
     const cmd_argv: [*:null]const ?[*:0]const u8 = @ptrCast(argv_vec[start_idx..].ptr);
-    execCommandInPath(alloc, cmd_argv, new_envp);
+    execCommandInPath(alloc, cmd_argv, new_envp, init.environ.getPosix("PATH") orelse "/bin:/usr/bin");
 }

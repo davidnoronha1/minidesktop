@@ -3,12 +3,10 @@
 keyboard=none never receives keyboard focus even when clicked.
 """
 
-import os
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _harness import Session
+from _harness import DEFAULT_PROXY, MARGIN, Checks, Session, oneline, parse_size, widget_config
 import vpointer
 
 HTML = b"""<!doctype html><meta charset=utf-8><title>FocusTest</title><link rel=manifest href=/m.manifest>
@@ -21,28 +19,17 @@ input{position:absolute;left:20px;top:60px;width:240px;height:32px;font-size:16p
 
 def run_mode(proxy, kb_mode, size):
     tag = f"focus-{kb_mode}"
-    want_w, want_h = (int(x) for x in size.lower().split("x"))
-    margin_top, margin_right = 20, 20
-    conf = {
-        "app_id": "chrome-*",
-        "size": {"width": want_w, "height": want_h},
-        "margin": {"top": margin_top, "right": margin_right},
-        "keyboard": kb_mode.replace("-", "_"),
-    }
+    want_w, want_h = parse_size(size)
+    conf = widget_config(want_w, want_h, kb_mode.replace("-", "_"))
     sess = Session(proxy, tag, conf, HTML)
-    failures = []
-
-    def check(name, ok, detail=""):
-        print(f"[{tag}] {'PASS' if ok else 'FAIL'}: {name}" + (f" ({detail})" if detail else ""))
-        if not ok:
-            failures.append(f"{name}: {detail}")
+    check = Checks(tag)
 
     try:
         sess.start(launch_wait=3.0)
         sid = sess.attach_widget()
 
         layers = sess.niri_msg("layers")
-        check(f"niri msg layers shows keyboard={kb_mode}", f"Keyboard interactivity: {kb_mode}" in layers, layers.strip().replace("\n", " | "))
+        check(f"niri msg layers shows keyboard={kb_mode}", f"Keyboard interactivity: {kb_mode}" in layers, oneline(layers))
 
         has_vp, out_size = vpointer.probe(sess.rt, sess.wl)
         if not has_vp or not out_size:
@@ -51,8 +38,8 @@ def run_mode(proxy, kb_mode, size):
 
         ow, _oh = out_size
         # Input field center is (140, 76) inside widget anchored top,right margin=(20,20).
-        sx = ow - margin_right - want_w + 140
-        sy = margin_top + 76
+        sx = ow - MARGIN - want_w + 140
+        sy = MARGIN + 76
         info = vpointer.click(sess.rt, sess.wl, sx, sy)
         print(f"[{tag}] INFO: real click at {info}")
         time.sleep(0.5)
@@ -85,15 +72,11 @@ def run_mode(proxy, kb_mode, size):
     finally:
         sess.cleanup()
 
-    if failures:
-        print(f"[{tag}] FAILED ({len(failures)} checks)")
-        return 1
-    print(f"[{tag}] ALL CHECKS PASSED")
-    return 0
+    return check.finish()
 
 
 def main():
-    proxy = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "zig-out", "bin", "md-layer-proxy")
+    proxy = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PROXY
     size = sys.argv[3] if len(sys.argv) > 3 else "360x260"
     modes = (sys.argv[4],) if len(sys.argv) > 4 else ("on-demand", "none")
     rc = 0

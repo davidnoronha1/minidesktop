@@ -8,8 +8,7 @@ import os
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _harness import Session
+from _harness import DEFAULT_PROXY, MARGIN, Checks, Session, parse_size, widget_config
 import vpointer
 
 HTML = b"""<!doctype html><meta charset=utf-8><title>PopupTest</title><link rel=manifest href=/m.manifest>
@@ -24,24 +23,13 @@ SHOT_OFFSETS = (0.2, 0.8, 1.5, 3.0)
 
 def run_case(proxy, mode, size):
     tag = f"popup-{mode}"
-    want_w, want_h = (int(x) for x in size.lower().split("x"))
-    margin_top, margin_right = 20, 20
+    want_w, want_h = parse_size(size)
     # Let the window settle before clicking (seconds).
     wait_s = float(os.environ.get("W", "4.5"))
 
-    conf = {
-        "app_id": "chrome-*",
-        "size": {"width": want_w, "height": want_h},
-        "margin": {"top": margin_top, "right": margin_right},
-        "keyboard": "on_demand",
-    }
+    conf = widget_config(want_w, want_h)
     sess = Session(proxy, tag, conf, HTML)
-    failures = []
-
-    def check(name, ok, detail=""):
-        print(f"[{tag}] {'PASS' if ok else 'FAIL'}: {name}" + (f" ({detail})" if detail else ""))
-        if not ok:
-            failures.append(f"{name}: {detail}")
+    check = Checks(tag)
 
     try:
         sess.start(launch_wait=3.0)
@@ -66,14 +54,13 @@ def run_case(proxy, mode, size):
                 return 0
             ow, _oh = out_size
             # Widget is anchored top,right with margin=(20,20); select center is (100, 75) inside widget.
-            sx = ow - margin_right - want_w + 100
-            sy = margin_top + 75
+            sx = ow - MARGIN - want_w + 100
+            sy = MARGIN + 75
             info = vpointer.click(sess.rt, sess.wl, sx, sy)
             print(f"[{tag}] INFO: real click at {info} at {time.strftime('%H:%M:%S')}")
         else:
             print(f"[{tag}] INFO: CDP click at (100, 75) at {time.strftime('%H:%M:%S')}")
-            for ty in ("mousePressed", "mouseReleased"):
-                sess.call("Input.dispatchMouseEvent", sid, type=ty, x=100, y=75, button="left", clickCount=1)
+            sess.cdp_click(sid, 100, 75)
 
         prev = 0.0
         for off in SHOT_OFFSETS:
@@ -103,15 +90,11 @@ def run_case(proxy, mode, size):
     finally:
         sess.cleanup()
 
-    if failures:
-        print(f"[{tag}] FAILED ({len(failures)} checks)")
-        return 1
-    print(f"[{tag}] ALL CHECKS PASSED")
-    return 0
+    return check.finish()
 
 
 def main():
-    proxy = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "zig-out", "bin", "md-layer-proxy")
+    proxy = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PROXY
     size = sys.argv[3] if len(sys.argv) > 3 else "360x260"
     modes = (sys.argv[4],) if len(sys.argv) > 4 else ("real", "cdp")
     rc = 0

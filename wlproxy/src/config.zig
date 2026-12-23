@@ -5,20 +5,13 @@ const std = @import("std");
 const wire = @import("wire.zig");
 const schema = @import("schema.zig");
 
-pub const Layer = enum(u32) {
-    background = wire.zwlr_layer_shell_v1.layer_background,
-    bottom = wire.zwlr_layer_shell_v1.layer_bottom,
-    top = wire.zwlr_layer_shell_v1.layer_top,
-    overlay = wire.zwlr_layer_shell_v1.layer_overlay,
-};
+pub const Layer = schema.Layer;
 
 pub const Keyboard = enum(u32) {
     none = wire.zwlr_layer_surface_v1.kb_none,
     exclusive = wire.zwlr_layer_surface_v1.kb_exclusive,
     on_demand = wire.zwlr_layer_surface_v1.kb_on_demand,
 };
-
-pub const max_keys = schema.max_keys;
 
 /// One key colour, as little-endian ARGB8888 words; `to` has premultiplied alpha.
 pub const Key = struct { from: u32, to: u32 };
@@ -53,14 +46,9 @@ pub const Rule = struct {
     output: ?[]const u8,
     /// Path of the datagram socket that resizes this widget (see translator.Request).
     control: ?[]const u8,
-    key_buf: [max_keys]Key = undefined,
-    key_count: usize = 0,
+    keys: []const Key,
 
-    pub fn keys(self: *const Rule) []const Key {
-        return self.key_buf[0..self.key_count];
-    }
-
-    pub fn matches(self: *const Rule, app_id: []const u8) bool {
+    fn matches(self: *const Rule, app_id: []const u8) bool {
         if (self.is_prefix) {
             return std.mem.startsWith(u8, app_id, self.pattern);
         }
@@ -95,7 +83,7 @@ pub const Config = struct {
 
     pub fn hasKeys(self: *const Config) bool {
         for (self.rules) |r| {
-            if (r.key_count > 0) return true;
+            if (r.keys.len > 0) return true;
         }
         return false;
     }
@@ -115,10 +103,6 @@ pub const Config = struct {
         return null;
     }
 
-    pub fn parse(alloc: std.mem.Allocator, text: []const u8) !Config {
-        return parseWithError(alloc, text, null);
-    }
-
     pub const ErrBuf = struct {
         buf: [256]u8 = @splat(0),
         len: usize = 0,
@@ -133,7 +117,7 @@ pub const Config = struct {
         }
     };
 
-    pub fn parseWithError(alloc: std.mem.Allocator, text: []const u8, err_out: ?*ErrBuf) !Config {
+    pub fn parse(alloc: std.mem.Allocator, text: []const u8, err_out: ?*ErrBuf) !Config {
         var arena = std.heap.ArenaAllocator.init(alloc);
         errdefer arena.deinit();
         const aa = arena.allocator();
@@ -150,7 +134,7 @@ pub const Config = struct {
 
         const rules = try aa.alloc(Rule, file.widgets.len);
         for (rules, file.widgets, 0..) |*rule, widget, i| {
-            rule.* = try compile(widget, i, err_out);
+            rule.* = try compile(aa, widget, i, err_out);
         }
         return .{ .rules = rules, .arena = arena };
     }
@@ -175,7 +159,7 @@ pub const Config = struct {
     }
 
     /// Check what the types can't, and convert to protocol values.
-    fn compile(w: schema.Widget, index: usize, err_out: ?*ErrBuf) !Rule {
+    fn compile(arena: std.mem.Allocator, w: schema.Widget, index: usize, err_out: ?*ErrBuf) !Rule {
         const fail = struct {
             fn fail(eb: ?*ErrBuf, i: usize, comptime message: []const u8, err: anyerror) anyerror {
                 if (eb) |e| e.set("widgets[{d}]: " ++ message, .{i});
@@ -191,7 +175,7 @@ pub const Config = struct {
         if (w.control) |c| {
             if (c.len == 0) return fail(err_out, index, "control cannot be empty", error.InvalidConfig);
         }
-        if (w.keys.len > max_keys) return fail(err_out, index, "too many keys", error.InvalidConfig);
+        if (w.keys.len > schema.max_keys) return fail(err_out, index, "too many keys", error.InvalidConfig);
 
         const is_prefix = std.mem.endsWith(u8, w.app_id, "*");
         const ls = wire.zwlr_layer_surface_v1;
@@ -205,15 +189,16 @@ pub const Config = struct {
             };
         }
 
-        var rule: Rule = .{
+        const keys = try arena.alloc(Key, w.keys.len);
+        for (keys, w.keys) |*out, key| {
+            out.* = parseKey(key) catch
+                return fail(err_out, index, "invalid key colour (from is RRGGBB, to is RRGGBBAA)", error.InvalidConfig);
+        }
+
+        const rule: Rule = .{
             .pattern = if (is_prefix) w.app_id[0 .. w.app_id.len - 1] else w.app_id,
             .is_prefix = is_prefix,
-            .layer = switch (w.layer) {
-                .background => .background,
-                .bottom => .bottom,
-                .top => .top,
-                .overlay => .overlay,
-            },
+            .layer = w.layer,
             .anchor = anchor,
             .width = w.size.width,
             .height = w.size.height,
@@ -229,12 +214,8 @@ pub const Config = struct {
             },
             .output = w.output,
             .control = w.control,
+            .keys = keys,
         };
-        for (w.keys) |key| {
-            rule.key_buf[rule.key_count] = parseKey(key) catch
-                return fail(err_out, index, "invalid key colour (from is RRGGBB, to is RRGGBBAA)", error.InvalidConfig);
-            rule.key_count += 1;
-        }
 
         if (rule.width == 0 and !rule.stretchedX()) {
             return fail(err_out, index, "size width cannot be 0 unless anchor includes both left and right", error.UnstretchedZeroWidth);

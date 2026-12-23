@@ -4,7 +4,8 @@
 /// Key colours a widget can have.
 pub const max_keys = 4;
 
-pub const Layer = enum { background, bottom, top, overlay };
+/// In the order of zwlr_layer_shell_v1.layer, whose values these are on the wire.
+pub const Layer = enum(u32) { background, bottom, top, overlay };
 
 pub const Keyboard = enum { none, on_demand, exclusive };
 

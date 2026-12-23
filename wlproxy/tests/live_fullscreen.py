@@ -3,40 +3,24 @@
 proxy and Chromium settle without looping.
 """
 
-import os
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _harness import Session
+from _harness import DEFAULT_PROXY, Checks, Session, oneline, parse_size, widget_config
 
 HTML = b"""<!doctype html><meta charset=utf-8><title>FullscreenTest</title><link rel=manifest href=/m.manifest>
 <style>html,body{margin:0;height:100%;background:#1e293b;color:#fff;font:16px sans-serif}
-body{box-sizing:border-box;border:4px solid #0ff}</style>
-<button id="fs">fs</button>
-<script>
-document.addEventListener('keydown', e => { window.__lastKey = e.key; });
-</script>"""
+body{box-sizing:border-box;border:4px solid #0ff}</style>"""
 
 
 def main():
-    proxy = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "zig-out", "bin", "md-layer-proxy")
+    proxy = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PROXY
     tag = sys.argv[2] if len(sys.argv) > 2 else "fs"
-    want_w, want_h = (int(x) for x in (sys.argv[3] if len(sys.argv) > 3 else "360x260").lower().split("x"))
+    want_w, want_h = parse_size(sys.argv[3] if len(sys.argv) > 3 else "360x260")
 
-    conf = {
-        "app_id": "chrome-*",
-        "size": {"width": want_w, "height": want_h},
-        "margin": {"top": 20, "right": 20},
-        "keyboard": "on_demand",
-    }
+    conf = widget_config(want_w, want_h)
     sess = Session(proxy, tag, conf, HTML)
-    failures = []
-
-    def check(name, ok, detail=""):
-        print(f"[{tag}] {'PASS' if ok else 'FAIL'}: {name}" + (f" ({detail})" if detail else ""))
-        if not ok:
-            failures.append(f"{name}: {detail}")
+    check = Checks(tag)
 
     try:
         sess.start(launch_wait=3.0)
@@ -61,8 +45,8 @@ def main():
 
         layers = sess.niri_msg("layers")
         wins = sess.niri_msg("windows")
-        check("still listed in niri msg layers", "md-widget" in layers, layers.strip().replace("\n", " | "))
-        check("still absent from niri msg windows", "FullscreenTest" not in wins, wins.strip().replace("\n", " | "))
+        check("still listed in niri msg layers", "md-widget" in layers, oneline(layers))
+        check("still absent from niri msg windows", "FullscreenTest" not in wins, oneline(wins))
         check("proxy still alive", sess.proc.poll() is None)
 
         rc, sock_gone = sess.close_browser()
@@ -86,10 +70,7 @@ def main():
     finally:
         sess.cleanup()
 
-    if failures:
-        print(f"[{tag}] FAILED ({len(failures)} checks)")
-        sys.exit(1)
-    print(f"[{tag}] ALL CHECKS PASSED")
+    sys.exit(check.finish())
 
 
 if __name__ == "__main__":

@@ -60,22 +60,14 @@ pub const Reader = struct {
     /// Reads a Wayland string (excluding the trailing NUL).
     /// A wire length of 0 represents a null string.
     pub fn readString(self: *Reader) Error!?[]const u8 {
-        const len_u32 = try self.readU32();
-        if (len_u32 == 0) return null;
-        const len: usize = len_u32;
-        const rem = self.buf.len - self.pos;
-        if (len > rem) return error.MalformedMessage;
-        const padded = std.mem.alignForward(usize, len, 4);
-        if (padded > rem) return error.MalformedMessage;
-        const raw = self.buf[self.pos .. self.pos + len];
-        if (raw[len - 1] != 0) return error.MalformedMessage;
-        self.pos += padded;
-        return raw[0 .. len - 1];
+        const raw = try self.readArray();
+        if (raw.len == 0) return null;
+        if (raw[raw.len - 1] != 0) return error.MalformedMessage;
+        return raw[0 .. raw.len - 1];
     }
 
     pub fn readArray(self: *Reader) Error![]const u8 {
-        const len_u32 = try self.readU32();
-        const len: usize = len_u32;
+        const len: usize = try self.readU32();
         const rem = self.buf.len - self.pos;
         if (len > rem) return error.MalformedMessage;
         const padded = std.mem.alignForward(usize, len, 4);
@@ -87,6 +79,13 @@ pub const Reader = struct {
 };
 
 // Message encoding helpers.
+
+/// A whole message whose arguments are all 32-bit words (signed ones bit-cast).
+pub fn writeMessage(out: *std.ArrayList(u8), alloc: std.mem.Allocator, object_id: u32, opcode: u16, args: []const u32) !void {
+    const start = try beginMessage(out, alloc, object_id, opcode);
+    for (args) |a| try writeU32(out, alloc, a);
+    endMessage(out, start);
+}
 
 pub fn beginMessage(out: *std.ArrayList(u8), alloc: std.mem.Allocator, object_id: u32, opcode: u16) !usize {
     const start = out.items.len;
@@ -108,10 +107,6 @@ pub fn writeU32(out: *std.ArrayList(u8), alloc: std.mem.Allocator, v: u32) !void
     const start = out.items.len;
     try out.resize(alloc, start + 4);
     std.mem.writeInt(u32, out.items[start..][0..4], v, .little);
-}
-
-pub fn writeI32(out: *std.ArrayList(u8), alloc: std.mem.Allocator, v: i32) !void {
-    try writeU32(out, alloc, @bitCast(v));
 }
 
 pub fn writeString(out: *std.ArrayList(u8), alloc: std.mem.Allocator, s: []const u8) !void {
@@ -143,7 +138,6 @@ pub const wl_display = struct {
     pub const req_sync: u16 = 0; // (callback: new_id<wl_callback>)
     pub const req_get_registry: u16 = 1; // (registry: new_id<wl_registry>)
     // events
-    pub const ev_error: u16 = 0; // (object_id: object, code: uint, message: string)
     pub const ev_delete_id: u16 = 1; // (id: uint)
 };
 
@@ -157,13 +151,11 @@ pub const wl_registry = struct {
 
 pub const wl_compositor = struct {
     // requests
-    pub const req_create_surface: u16 = 0; // (id: new_id<wl_surface>)
     pub const req_create_region: u16 = 1; // (id: new_id<wl_region>)
 };
 
 pub const wl_surface = struct {
     // requests
-    pub const req_destroy: u16 = 0;
     pub const req_attach: u16 = 1; // (buffer: object<wl_buffer>?, x: int, y: int)
     pub const req_set_opaque_region: u16 = 4; // (region: object<wl_region>?)
     pub const req_set_input_region: u16 = 5; // (region: object<wl_region>?)
@@ -221,10 +213,7 @@ pub const wl_keyboard = struct {
 /// xdg-shell.xml (wayland-protocols 1.49, v7)
 pub const xdg_wm_base = struct {
     // requests
-    pub const req_destroy: u16 = 0;
-    pub const req_create_positioner: u16 = 1; // (id: new_id<xdg_positioner>)
     pub const req_get_xdg_surface: u16 = 2; // (id: new_id<xdg_surface>, surface: object<wl_surface>)
-    pub const req_pong: u16 = 3; // (serial: uint)
 };
 
 pub const xdg_surface = struct {
@@ -244,23 +233,16 @@ pub const xdg_toplevel = struct {
     pub const req_set_parent: u16 = 1; // (parent: object<xdg_toplevel>?)
     pub const req_set_title: u16 = 2; // (title: string)
     pub const req_set_app_id: u16 = 3; // (app_id: string)
-    pub const req_show_window_menu: u16 = 4; // (seat, serial, x, y)
-    pub const req_move: u16 = 5; // (seat, serial)
-    pub const req_resize: u16 = 6; // (seat, serial, edges)
     pub const req_set_max_size: u16 = 7; // (width: int, height: int)
     pub const req_set_min_size: u16 = 8; // (width: int, height: int)
     pub const req_set_maximized: u16 = 9;
     pub const req_unset_maximized: u16 = 10;
     pub const req_set_fullscreen: u16 = 11; // (output: object<wl_output>?)
     pub const req_unset_fullscreen: u16 = 12;
-    pub const req_set_minimized: u16 = 13;
     // events
     pub const ev_configure: u16 = 0; // (width: int, height: int, states: array)
     pub const ev_close: u16 = 1;
     // enum state
-    pub const state_maximized: u32 = 1;
-    pub const state_fullscreen: u32 = 2;
-    pub const state_resizing: u32 = 3;
     pub const state_activated: u32 = 4;
     pub const state_tiled_left: u32 = 5;
     pub const state_tiled_right: u32 = 6;
@@ -282,7 +264,6 @@ pub const xdg_popup = struct {
 /// xdg-decoration-unstable-v1.xml (wayland-protocols 1.49, v2)
 pub const zxdg_decoration_manager_v1 = struct {
     // requests
-    pub const req_destroy: u16 = 0;
     pub const req_get_toplevel_decoration: u16 = 1; // (id: new_id, toplevel: object<xdg_toplevel>)
 };
 
@@ -290,11 +271,9 @@ pub const zxdg_toplevel_decoration_v1 = struct {
     // requests
     pub const req_destroy: u16 = 0;
     pub const req_set_mode: u16 = 1; // (mode: uint)
-    pub const req_unset_mode: u16 = 2;
     // events
     pub const ev_configure: u16 = 0; // (mode: uint)
     // enum mode
-    pub const mode_client_side: u32 = 1;
     pub const mode_server_side: u32 = 2;
 };
 
@@ -305,11 +284,6 @@ pub const zwlr_layer_shell_v1 = struct {
     // requests
     pub const req_get_layer_surface: u16 = 0; // (id: new_id, surface: wl_surface, output: wl_output?, layer: uint, namespace: string)
     pub const req_destroy: u16 = 1; // (since v3)
-    // enum layer
-    pub const layer_background: u32 = 0;
-    pub const layer_bottom: u32 = 1;
-    pub const layer_top: u32 = 2;
-    pub const layer_overlay: u32 = 3;
 };
 
 pub const zwlr_layer_surface_v1 = struct {
@@ -322,8 +296,6 @@ pub const zwlr_layer_surface_v1 = struct {
     pub const req_get_popup: u16 = 5; // (popup: object<xdg_popup>)
     pub const req_ack_configure: u16 = 6; // (serial: uint)
     pub const req_destroy: u16 = 7;
-    pub const req_set_layer: u16 = 8; // (since v2) (layer: uint)
-    pub const req_set_exclusive_edge: u16 = 9; // (since v5) (edge: uint)
     // events
     pub const ev_configure: u16 = 0; // (serial: uint, width: uint, height: uint)
     pub const ev_closed: u16 = 1;

@@ -29,12 +29,6 @@ fn parseAll(alloc: std.mem.Allocator, data: []const u8) ![]Msg {
     return list.toOwnedSlice(alloc);
 }
 
-fn appendGetRegistry(out: *std.ArrayList(u8), alloc: std.mem.Allocator, reg_id: u32) !void {
-    const s = try wire.beginMessage(out, alloc, wire.wl_display_id, wire.wl_display.req_get_registry);
-    try wire.writeU32(out, alloc, reg_id);
-    wire.endMessage(out, s);
-}
-
 fn appendGlobal(out: *std.ArrayList(u8), alloc: std.mem.Allocator, reg_id: u32, name: u32, iface: []const u8, ver: u32) !void {
     const s = try wire.beginMessage(out, alloc, reg_id, wire.wl_registry.ev_global);
     try wire.writeU32(out, alloc, name);
@@ -53,23 +47,15 @@ fn appendBind(out: *std.ArrayList(u8), alloc: std.mem.Allocator, reg_id: u32, na
 }
 
 fn appendGetXdgSurface(out: *std.ArrayList(u8), alloc: std.mem.Allocator, wm: u32, id: u32, wl_surf: u32) !void {
-    const s = try wire.beginMessage(out, alloc, wm, wire.xdg_wm_base.req_get_xdg_surface);
-    try wire.writeU32(out, alloc, id);
-    try wire.writeU32(out, alloc, wl_surf);
-    wire.endMessage(out, s);
+    try wire.writeMessage(out, alloc, wm, wire.xdg_wm_base.req_get_xdg_surface, &.{ id, wl_surf });
 }
 
 fn appendGetToplevel(out: *std.ArrayList(u8), alloc: std.mem.Allocator, xdg_surf: u32, id: u32) !void {
-    const s = try wire.beginMessage(out, alloc, xdg_surf, wire.xdg_surface.req_get_toplevel);
-    try wire.writeU32(out, alloc, id);
-    wire.endMessage(out, s);
+    try wire.writeMessage(out, alloc, xdg_surf, wire.xdg_surface.req_get_toplevel, &.{id});
 }
 
 fn appendGetToplevelDecoration(out: *std.ArrayList(u8), alloc: std.mem.Allocator, mgr: u32, id: u32, toplevel: u32) !void {
-    const s = try wire.beginMessage(out, alloc, mgr, wire.zxdg_decoration_manager_v1.req_get_toplevel_decoration);
-    try wire.writeU32(out, alloc, id);
-    try wire.writeU32(out, alloc, toplevel);
-    wire.endMessage(out, s);
+    try wire.writeMessage(out, alloc, mgr, wire.zxdg_decoration_manager_v1.req_get_toplevel_decoration, &.{ id, toplevel });
 }
 
 fn appendSetAppId(out: *std.ArrayList(u8), alloc: std.mem.Allocator, toplevel: u32, app_id: []const u8) !void {
@@ -84,41 +70,6 @@ fn appendSetTitle(out: *std.ArrayList(u8), alloc: std.mem.Allocator, toplevel: u
     wire.endMessage(out, s);
 }
 
-fn appendSetMinMax(out: *std.ArrayList(u8), alloc: std.mem.Allocator, toplevel: u32, op: u16, w: i32, h: i32) !void {
-    const s = try wire.beginMessage(out, alloc, toplevel, op);
-    try wire.writeI32(out, alloc, w);
-    try wire.writeI32(out, alloc, h);
-    wire.endMessage(out, s);
-}
-
-fn appendSetMode(out: *std.ArrayList(u8), alloc: std.mem.Allocator, dec: u32, mode: u32) !void {
-    const s = try wire.beginMessage(out, alloc, dec, wire.zxdg_toplevel_decoration_v1.req_set_mode);
-    try wire.writeU32(out, alloc, mode);
-    wire.endMessage(out, s);
-}
-
-fn appendCommit(out: *std.ArrayList(u8), alloc: std.mem.Allocator, surf: u32) !void {
-    const s = try wire.beginMessage(out, alloc, surf, wire.wl_surface.req_commit);
-    wire.endMessage(out, s);
-}
-
-fn appendSync(out: *std.ArrayList(u8), alloc: std.mem.Allocator, cb: u32) !void {
-    const s = try wire.beginMessage(out, alloc, wire.wl_display_id, wire.wl_display.req_sync);
-    try wire.writeU32(out, alloc, cb);
-    wire.endMessage(out, s);
-}
-
-fn appendNoArg(out: *std.ArrayList(u8), alloc: std.mem.Allocator, obj: u32, op: u16) !void {
-    const s = try wire.beginMessage(out, alloc, obj, op);
-    wire.endMessage(out, s);
-}
-
-fn appendU32Msg(out: *std.ArrayList(u8), alloc: std.mem.Allocator, obj: u32, op: u16, v: u32) !void {
-    const s = try wire.beginMessage(out, alloc, obj, op);
-    try wire.writeU32(out, alloc, v);
-    wire.endMessage(out, s);
-}
-
 fn setupGlobals(t: *translator_mod.Translator, alloc: std.mem.Allocator, with_layer_shell: bool) !void {
     var c2s: std.ArrayList(u8) = .empty;
     defer c2s.deinit(alloc);
@@ -127,7 +78,7 @@ fn setupGlobals(t: *translator_mod.Translator, alloc: std.mem.Allocator, with_la
 
     var init_c2s: std.ArrayList(u8) = .empty;
     defer init_c2s.deinit(alloc);
-    try appendGetRegistry(&init_c2s, alloc, 2);
+    try wire.writeMessage(&init_c2s, alloc, wire.wl_display_id, wire.wl_display.req_get_registry, &.{2});
     try appendBind(&init_c2s, alloc, 2, 1, "wl_compositor", 6, 4);
     try appendBind(&init_c2s, alloc, 2, 2, "xdg_wm_base", 7, 6);
     try appendBind(&init_c2s, alloc, 2, 3, "zxdg_decoration_manager_v1", 1, 7);
@@ -158,7 +109,7 @@ test "config parse and wildcard matching" {
         \\  {"app_id": "chrome-pref*", "layer": "bottom", "anchor": ["left", "right", "bottom"], "size": {"width": 0, "height": 48}}
         \\]}
     ;
-    var cfg = try config_mod.Config.parse(alloc, text);
+    var cfg = try config_mod.Config.parse(alloc, text, null);
     defer cfg.deinit();
 
     try std.testing.expectEqual(@as(usize, 2), cfg.rules.len);
@@ -185,7 +136,7 @@ test "config parse and wildcard matching" {
 
 test "normal window passes through byte-identical" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-widget-Default\",\"size\":{\"width\":300,\"height\":200}}]}");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-widget-Default\",\"size\":{\"width\":300,\"height\":200}}]}", null);
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -199,8 +150,8 @@ test "normal window passes through byte-identical" {
     try appendGetToplevelDecoration(&req, alloc, 7, 46, 45);
     try appendSetAppId(&req, alloc, 45, "chromium");
     try appendSetTitle(&req, alloc, 45, "Normal");
-    try appendSetMode(&req, alloc, 46, 1);
-    try appendCommit(&req, alloc, 39);
+    try wire.writeMessage(&req, alloc, 46, wire.zxdg_toplevel_decoration_v1.req_set_mode, &.{1});
+    try wire.writeMessage(&req, alloc, 39, wire.wl_surface.req_commit, &.{});
 
     var c2s_out: std.ArrayList(u8) = .empty;
     defer c2s_out.deinit(alloc);
@@ -214,7 +165,7 @@ test "normal window passes through byte-identical" {
 
 test "widget stays normal window without layer-shell global" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-widget-Default\",\"size\":{\"width\":300,\"height\":200}}]}");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-widget-Default\",\"size\":{\"width\":300,\"height\":200}}]}", null);
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -226,7 +177,7 @@ test "widget stays normal window without layer-shell global" {
     try appendGetXdgSurface(&req, alloc, 6, 44, 39);
     try appendGetToplevel(&req, alloc, 44, 45);
     try appendSetAppId(&req, alloc, 45, "chrome-widget-Default");
-    try appendCommit(&req, alloc, 39);
+    try wire.writeMessage(&req, alloc, 39, wire.wl_surface.req_commit, &.{});
 
     var c2s_out: std.ArrayList(u8) = .empty;
     defer c2s_out.deinit(alloc);
@@ -239,10 +190,7 @@ test "widget stays normal window without layer-shell global" {
 
 test "widget conversion message-by-message, decoration, synthetic configure, close" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(
-        alloc,
-        "{\"widgets\":[{\"app_id\":\"chrome-fbbkopgjaekcadfebacnkpddbfoglabg-Default\",\"anchor\":[\"top\",\"right\"],\"size\":{\"width\":320,\"height\":240},\"margin\":{\"top\":10,\"right\":12},\"keyboard\":\"on_demand\"}]}",
-    );
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-fbbkopgjaekcadfebacnkpddbfoglabg-Default\",\"anchor\":[\"top\",\"right\"],\"size\":{\"width\":320,\"height\":240},\"margin\":{\"top\":10,\"right\":12},\"keyboard\":\"on_demand\"}]}", null);
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -256,10 +204,10 @@ test "widget conversion message-by-message, decoration, synthetic configure, clo
     try appendGetToplevelDecoration(&req, alloc, 7, 46, 45);
     try appendSetAppId(&req, alloc, 45, "chrome-fbbkopgjaekcadfebacnkpddbfoglabg-Default");
     try appendSetTitle(&req, alloc, 45, "LayerProbe");
-    try appendSetMinMax(&req, alloc, 45, wire.xdg_toplevel.req_set_min_size, 500, 53);
-    try appendSetMinMax(&req, alloc, 45, wire.xdg_toplevel.req_set_max_size, 0, 0);
-    try appendSetMode(&req, alloc, 46, 1);
-    try appendCommit(&req, alloc, 39);
+    try wire.writeMessage(&req, alloc, 45, wire.xdg_toplevel.req_set_min_size, &.{ 500, 53 });
+    try wire.writeMessage(&req, alloc, 45, wire.xdg_toplevel.req_set_max_size, &.{ 0, 0 });
+    try wire.writeMessage(&req, alloc, 46, wire.zxdg_toplevel_decoration_v1.req_set_mode, &.{1});
+    try wire.writeMessage(&req, alloc, 39, wire.wl_surface.req_commit, &.{});
 
     var c2s_out: std.ArrayList(u8) = .empty;
     defer c2s_out.deinit(alloc);
@@ -351,13 +299,7 @@ test "widget conversion message-by-message, decoration, synthetic configure, clo
     s2c_out.clearRetainingCapacity();
     var srv: std.ArrayList(u8) = .empty;
     defer srv.deinit(alloc);
-    {
-        const s = try wire.beginMessage(&srv, alloc, 45, wire.zwlr_layer_surface_v1.ev_configure);
-        try wire.writeU32(&srv, alloc, 77);
-        try wire.writeU32(&srv, alloc, 320);
-        try wire.writeU32(&srv, alloc, 240);
-        wire.endMessage(&srv, s);
-    }
+    try wire.writeMessage(&srv, alloc, 45, wire.zwlr_layer_surface_v1.ev_configure, &.{ 77, 320, 240 });
     try t.feedServer(srv.items, &s2c_out);
     const cfg_msgs = try parseAll(alloc, s2c_out.items);
     defer alloc.free(cfg_msgs);
@@ -387,7 +329,7 @@ test "widget conversion message-by-message, decoration, synthetic configure, clo
     s2c_out.clearRetainingCapacity();
     var max_req: std.ArrayList(u8) = .empty;
     defer max_req.deinit(alloc);
-    try appendNoArg(&max_req, alloc, 45, wire.xdg_toplevel.req_set_maximized);
+    try wire.writeMessage(&max_req, alloc, 45, wire.xdg_toplevel.req_set_maximized, &.{});
     try t.feedClient(max_req.items, 110, &c2s_out, &s2c_out);
     try std.testing.expectEqual(@as(usize, 0), c2s_out.items.len);
 
@@ -399,8 +341,8 @@ test "widget conversion message-by-message, decoration, synthetic configure, clo
 
     var ack_req: std.ArrayList(u8) = .empty;
     defer ack_req.deinit(alloc);
-    try appendU32Msg(&ack_req, alloc, 44, wire.xdg_surface.req_ack_configure, synth_serial);
-    try appendU32Msg(&ack_req, alloc, 44, wire.xdg_surface.req_ack_configure, 77);
+    try wire.writeMessage(&ack_req, alloc, 44, wire.xdg_surface.req_ack_configure, &.{synth_serial});
+    try wire.writeMessage(&ack_req, alloc, 44, wire.xdg_surface.req_ack_configure, &.{77});
     try t.feedClient(ack_req.items, 111, &c2s_out, &s2c_out);
 
     const ack_msgs = try parseAll(alloc, c2s_out.items);
@@ -415,9 +357,9 @@ test "widget conversion message-by-message, decoration, synthetic configure, clo
     c2s_out.clearRetainingCapacity();
     var dest: std.ArrayList(u8) = .empty;
     defer dest.deinit(alloc);
-    try appendNoArg(&dest, alloc, 46, wire.zxdg_toplevel_decoration_v1.req_destroy);
-    try appendNoArg(&dest, alloc, 45, wire.xdg_toplevel.req_destroy);
-    try appendNoArg(&dest, alloc, 44, wire.xdg_surface.req_destroy);
+    try wire.writeMessage(&dest, alloc, 46, wire.zxdg_toplevel_decoration_v1.req_destroy, &.{});
+    try wire.writeMessage(&dest, alloc, 45, wire.xdg_toplevel.req_destroy, &.{});
+    try wire.writeMessage(&dest, alloc, 44, wire.xdg_surface.req_destroy, &.{});
     try t.feedClient(dest.items, 120, &c2s_out, &s2c_out);
 
     const d_msgs = try parseAll(alloc, c2s_out.items);
@@ -433,7 +375,7 @@ test "widget conversion message-by-message, decoration, synthetic configure, clo
 
 test "popup with widget parent rewrites parent to null and calls layer_surface.get_popup" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":300,\"height\":200}}]}");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":300,\"height\":200}}]}", null);
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -458,13 +400,7 @@ test "popup with widget parent rewrites parent to null and calls layer_surface.g
     var preq: std.ArrayList(u8) = .empty;
     defer preq.deinit(alloc);
     try appendGetXdgSurface(&preq, alloc, 6, 50, 49);
-    {
-        const s = try wire.beginMessage(&preq, alloc, 50, wire.xdg_surface.req_get_popup);
-        try wire.writeU32(&preq, alloc, 51);
-        try wire.writeU32(&preq, alloc, 44);
-        try wire.writeU32(&preq, alloc, 9);
-        wire.endMessage(&preq, s);
-    }
+    try wire.writeMessage(&preq, alloc, 50, wire.xdg_surface.req_get_popup, &.{ 51, 44, 9 });
     try t.feedClient(preq.items, 20, &c2s_out, &s2c_out);
 
     const msgs = try parseAll(alloc, c2s_out.items);
@@ -488,7 +424,7 @@ test "popup with widget parent rewrites parent to null and calls layer_surface.g
 
 test "hold released by sync and by timeout" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":300,\"height\":200}}]}");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":300,\"height\":200}}]}", null);
     defer cfg.deinit();
 
     // Release by sync
@@ -508,14 +444,14 @@ test "hold released by sync and by timeout" {
         defer s2c_out.deinit(alloc);
 
         try t.feedClient(req.items, 1000, &c2s_out, &s2c_out);
-        try std.testing.expect(t.isHolding());
+        try std.testing.expect(t.hold != null);
         try std.testing.expectEqual(@as(usize, 0), c2s_out.items.len);
 
         var sync_req: std.ArrayList(u8) = .empty;
         defer sync_req.deinit(alloc);
-        try appendSync(&sync_req, alloc, 99);
+        try wire.writeMessage(&sync_req, alloc, wire.wl_display_id, wire.wl_display.req_sync, &.{99});
         try t.feedClient(sync_req.items, 1010, &c2s_out, &s2c_out);
-        try std.testing.expect(!t.isHolding());
+        try std.testing.expect(t.hold == null);
         try std.testing.expectEqual(req.items.len + sync_req.items.len, c2s_out.items.len);
     }
 
@@ -536,19 +472,19 @@ test "hold released by sync and by timeout" {
         defer s2c_out.deinit(alloc);
 
         try t.feedClient(req.items, 2000, &c2s_out, &s2c_out);
-        try std.testing.expect(t.isHolding());
+        try std.testing.expect(t.hold != null);
         try std.testing.expectEqual(@as(?u64, 50), t.holdRemainingMs(2050));
         try std.testing.expectEqual(@as(?u64, 0), t.holdRemainingMs(2100));
 
         try t.expireHold(2100, &c2s_out, &s2c_out);
-        try std.testing.expect(!t.isHolding());
+        try std.testing.expect(t.hold == null);
         try std.testing.expectEqualSlices(u8, req.items, c2s_out.items);
     }
 }
 
 test "ID reuse after delete_id" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":300,\"height\":200}}]}");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":300,\"height\":200}}]}", null);
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -572,9 +508,9 @@ test "ID reuse after delete_id" {
     // Server sends delete_id(44), delete_id(45), delete_id(46).
     var del: std.ArrayList(u8) = .empty;
     defer del.deinit(alloc);
-    try appendU32Msg(&del, alloc, wire.wl_display_id, wire.wl_display.ev_delete_id, 46);
-    try appendU32Msg(&del, alloc, wire.wl_display_id, wire.wl_display.ev_delete_id, 45);
-    try appendU32Msg(&del, alloc, wire.wl_display_id, wire.wl_display.ev_delete_id, 44);
+    try wire.writeMessage(&del, alloc, wire.wl_display_id, wire.wl_display.ev_delete_id, &.{46});
+    try wire.writeMessage(&del, alloc, wire.wl_display_id, wire.wl_display.ev_delete_id, &.{45});
+    try wire.writeMessage(&del, alloc, wire.wl_display_id, wire.wl_display.ev_delete_id, &.{44});
     try t.feedServer(del.items, &s2c_out);
 
     // Reuse IDs 44, 45, 46 for a normal window — must pass through unchanged.
@@ -585,7 +521,7 @@ test "ID reuse after delete_id" {
     try appendGetToplevel(&req2, alloc, 44, 45);
     try appendGetToplevelDecoration(&req2, alloc, 7, 46, 45);
     try appendSetAppId(&req2, alloc, 45, "normal-app");
-    try appendCommit(&req2, alloc, 40);
+    try wire.writeMessage(&req2, alloc, 40, wire.wl_surface.req_commit, &.{});
     try t.feedClient(req2.items, 20, &c2s_out, &s2c_out);
 
     try std.testing.expectEqualSlices(u8, req2.items, c2s_out.items);
@@ -593,12 +529,12 @@ test "ID reuse after delete_id" {
 
 test "split at every byte offset produces identical output" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-fbbkopgjaekcadfebacnkpddbfoglabg-Default\",\"size\":{\"width\":400,\"height\":300}}]}");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-fbbkopgjaekcadfebacnkpddbfoglabg-Default\",\"size\":{\"width\":400,\"height\":300}}]}", null);
     defer cfg.deinit();
 
     var stream: std.ArrayList(u8) = .empty;
     defer stream.deinit(alloc);
-    try appendGetRegistry(&stream, alloc, 2);
+    try wire.writeMessage(&stream, alloc, wire.wl_display_id, wire.wl_display.req_get_registry, &.{2});
     try appendBind(&stream, alloc, 2, 1, "wl_compositor", 6, 4);
     try appendBind(&stream, alloc, 2, 2, "xdg_wm_base", 7, 6);
     try appendBind(&stream, alloc, 2, 3, "zxdg_decoration_manager_v1", 1, 7);
@@ -610,9 +546,9 @@ test "split at every byte offset produces identical output" {
     try appendGetToplevelDecoration(&req, alloc, 7, 46, 45);
     try appendSetAppId(&req, alloc, 45, "chrome-fbbkopgjaekcadfebacnkpddbfoglabg-Default");
     try appendSetTitle(&req, alloc, 45, "LayerProbe");
-    try appendSetMinMax(&req, alloc, 45, wire.xdg_toplevel.req_set_min_size, 500, 53);
-    try appendSetMode(&req, alloc, 46, 1);
-    try appendCommit(&req, alloc, 39);
+    try wire.writeMessage(&req, alloc, 45, wire.xdg_toplevel.req_set_min_size, &.{ 500, 53 });
+    try wire.writeMessage(&req, alloc, 46, wire.zxdg_toplevel_decoration_v1.req_set_mode, &.{1});
+    try wire.writeMessage(&req, alloc, 39, wire.wl_surface.req_commit, &.{});
 
     // Reference output (whole buffer at once).
     var ref_c2s: std.ArrayList(u8) = .empty;
@@ -659,9 +595,9 @@ fn opcodesFor(msgs: []const Msg, object: u32, out: []u16) []u16 {
 
 test "a control datagram resizes a widget, sets its input region and keyboard" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"bar\",\"anchor\":[\"top\",\"left\",\"right\"],\"size\":{\"width\":0,\"height\":34},\"exclusive\":34,\"control\":\"/run/bar.sock\",\"keys\":[{\"from\":\"010302\",\"to\":\"00000000\"},{\"from\":\"1d1e2f\",\"to\":\"ff000080\"}]}]}");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"bar\",\"anchor\":[\"top\",\"left\",\"right\"],\"size\":{\"width\":0,\"height\":34},\"exclusive\":34,\"control\":\"/run/bar.sock\",\"keys\":[{\"from\":\"010302\",\"to\":\"00000000\"},{\"from\":\"1d1e2f\",\"to\":\"ff000080\"}]}]}", null);
     defer cfg.deinit();
-    try std.testing.expectEqualSlices(config_mod.Key, &.{ .{ .from = 0xff010302, .to = 0 }, .{ .from = 0xff1d1e2f, .to = 0x80800000 } }, cfg.rules[0].keys());
+    try std.testing.expectEqualSlices(config_mod.Key, &.{ .{ .from = 0xff010302, .to = 0 }, .{ .from = 0xff1d1e2f, .to = 0x80800000 } }, cfg.rules[0].keys);
 
     var t = translator_mod.Translator.init(alloc, &cfg);
     defer t.deinit();
@@ -677,9 +613,9 @@ test "a control datagram resizes a widget, sets its input region and keyboard" {
     try appendGetToplevel(&req, alloc, 44, 45);
     try appendGetToplevelDecoration(&req, alloc, 7, 46, 45);
     try appendSetAppId(&req, alloc, 45, "bar");
-    try appendU32Msg(&req, alloc, 39, wire.wl_surface.req_set_opaque_region, 50); // dropped
-    try appendU32Msg(&req, alloc, 39, wire.wl_surface.req_attach, 51);
-    try appendCommit(&req, alloc, 39);
+    try wire.writeMessage(&req, alloc, 39, wire.wl_surface.req_set_opaque_region, &.{50}); // dropped
+    try wire.writeMessage(&req, alloc, 39, wire.wl_surface.req_attach, &.{51});
+    try wire.writeMessage(&req, alloc, 39, wire.wl_surface.req_commit, &.{});
     try t.feedClient(req.items, 0, &out, &events);
     var buf: [16]u16 = undefined;
     {
@@ -718,7 +654,7 @@ test "a control datagram resizes a widget, sets its input region and keyboard" {
     // Between an attach and its commit, the proxy must not commit for the client.
     req.clearRetainingCapacity();
     out.clearRetainingCapacity();
-    try appendU32Msg(&req, alloc, 39, wire.wl_surface.req_attach, 51);
+    try wire.writeMessage(&req, alloc, 39, wire.wl_surface.req_attach, &.{51});
     try t.feedClient(req.items, 0, &out, &events);
     try t.control("34 0", &out);
     try t.control("nonsense", &out);
@@ -732,44 +668,35 @@ test "a control datagram resizes a widget, sets its input region and keyboard" {
     }
 }
 
-fn appendSetWindowGeometry(out: *std.ArrayList(u8), alloc: std.mem.Allocator, xdg_surf: u32, x: i32, y: i32, w: i32, h: i32) !void {
-    const s = try wire.beginMessage(out, alloc, xdg_surf, wire.xdg_surface.req_set_window_geometry);
-    try wire.writeI32(out, alloc, x);
-    try wire.writeI32(out, alloc, y);
-    try wire.writeI32(out, alloc, w);
-    try wire.writeI32(out, alloc, h);
-    wire.endMessage(out, s);
-}
-
 test "config rejects zero size on unstretched axes" {
     const alloc = std.testing.allocator;
     var eb: config_mod.Config.ErrBuf = .{};
 
     try std.testing.expectError(
         error.UnstretchedZeroWidth,
-        config_mod.Config.parseWithError(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w\",\"size\":{\"width\":0,\"height\":260}}]}", &eb),
+        config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w\",\"size\":{\"width\":0,\"height\":260}}]}", &eb),
     );
     try std.testing.expect(std.mem.indexOf(u8, eb.slice(), "width") != null);
 
     eb = .{};
     try std.testing.expectError(
         error.UnstretchedZeroHeight,
-        config_mod.Config.parseWithError(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w\",\"size\":{\"width\":360,\"height\":0}}]}", &eb),
+        config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w\",\"size\":{\"width\":360,\"height\":0}}]}", &eb),
     );
     try std.testing.expect(std.mem.indexOf(u8, eb.slice(), "height") != null);
 
     eb = .{};
     try std.testing.expectError(
         error.UnstretchedZeroWidth,
-        config_mod.Config.parseWithError(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w\",\"anchor\":[\"left\"],\"size\":{\"width\":0,\"height\":0}}]}", &eb),
+        config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w\",\"anchor\":[\"left\"],\"size\":{\"width\":0,\"height\":0}}]}", &eb),
     );
 
     // Valid stretched configurations must pass.
-    var c1 = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-a\",\"anchor\":[\"left\",\"right\",\"bottom\"],\"size\":{\"width\":0,\"height\":48}}]}");
+    var c1 = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-a\",\"anchor\":[\"left\",\"right\",\"bottom\"],\"size\":{\"width\":0,\"height\":48}}]}", null);
     defer c1.deinit();
-    var c2 = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-b\",\"anchor\":[\"top\",\"bottom\",\"right\"],\"size\":{\"width\":320,\"height\":0}}]}");
+    var c2 = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-b\",\"anchor\":[\"top\",\"bottom\",\"right\"],\"size\":{\"width\":320,\"height\":0}}]}", null);
     defer c2.deinit();
-    var c3 = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-c\",\"anchor\":[\"top\",\"bottom\",\"left\",\"right\"],\"size\":{\"width\":0,\"height\":0}}]}");
+    var c3 = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-c\",\"anchor\":[\"top\",\"bottom\",\"left\",\"right\"],\"size\":{\"width\":0,\"height\":0}}]}", null);
     defer c3.deinit();
 }
 
@@ -786,7 +713,7 @@ test "config errors name the problem" {
     };
     for (cases) |case| {
         var eb: config_mod.Config.ErrBuf = .{};
-        try std.testing.expectError(case.err, config_mod.Config.parseWithError(alloc, case.text, &eb));
+        try std.testing.expectError(case.err, config_mod.Config.parse(alloc, case.text, &eb));
         try std.testing.expect(std.mem.indexOf(u8, eb.slice(), case.says) != null);
     }
 }
@@ -801,7 +728,7 @@ test "no set_window_geometry sequence can ever cause a set_size" {
     };
 
     for (cases) |cfg_text| {
-        var cfg = try config_mod.Config.parse(alloc, cfg_text);
+        var cfg = try config_mod.Config.parse(alloc, cfg_text, null);
         defer cfg.deinit();
 
         var t = translator_mod.Translator.init(alloc, &cfg);
@@ -819,8 +746,8 @@ test "no set_window_geometry sequence can ever cause a set_size" {
         try appendGetXdgSurface(&req, alloc, 6, 44, 39);
         try appendGetToplevel(&req, alloc, 44, 45);
         try appendSetAppId(&req, alloc, 45, "chrome-widget");
-        try appendSetWindowGeometry(&req, alloc, 44, 16, 10, 884, 645);
-        try appendCommit(&req, alloc, 39);
+        try wire.writeMessage(&req, alloc, 44, wire.xdg_surface.req_set_window_geometry, &.{ 16, 10, 884, 645 });
+        try wire.writeMessage(&req, alloc, 39, wire.wl_surface.req_commit, &.{});
         try t.feedClient(req.items, 10, &c2s_out, &s2c_out);
 
         // Drop creation burst output before testing subsequent geometry requests.
@@ -829,13 +756,7 @@ test "no set_window_geometry sequence can ever cause a set_size" {
         // Deliver a compositor configure first.
         var srv: std.ArrayList(u8) = .empty;
         defer srv.deinit(alloc);
-        {
-            const s = try wire.beginMessage(&srv, alloc, 45, wire.zwlr_layer_surface_v1.ev_configure);
-            try wire.writeU32(&srv, alloc, 12);
-            try wire.writeU32(&srv, alloc, 360);
-            try wire.writeU32(&srv, alloc, 260);
-            wire.endMessage(&srv, s);
-        }
+        try wire.writeMessage(&srv, alloc, 45, wire.zwlr_layer_surface_v1.ev_configure, &.{ 12, 360, 260 });
         try t.feedServer(srv.items, &s2c_out);
 
         // Throw a barrage of set_window_geometry requests at the widget.
@@ -852,7 +773,7 @@ test "no set_window_geometry sequence can ever cause a set_size" {
             .{ 0, 0, 800, 600 },
         };
         for (samples) |g| {
-            try appendSetWindowGeometry(&geom, alloc, 44, g[0], g[1], g[2], g[3]);
+            try wire.writeMessage(&geom, alloc, 44, wire.xdg_surface.req_set_window_geometry, &.{ @bitCast(g[0]), @bitCast(g[1]), @bitCast(g[2]), @bitCast(g[3]) });
         }
         try t.feedClient(geom.items, 20, &c2s_out, &s2c_out);
 
@@ -863,7 +784,7 @@ test "no set_window_geometry sequence can ever cause a set_size" {
 
 test "fullscreen requests are answered with a tiled configure and the ack is swallowed" {
     const alloc = std.testing.allocator;
-    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":360,\"height\":260}}]}");
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-w*\",\"size\":{\"width\":360,\"height\":260}}]}", null);
     defer cfg.deinit();
 
     var t = translator_mod.Translator.init(alloc, &cfg);
@@ -885,13 +806,7 @@ test "fullscreen requests are answered with a tiled configure and the ack is swa
     // Server sends initial configure(50, 360, 260).
     var srv: std.ArrayList(u8) = .empty;
     defer srv.deinit(alloc);
-    {
-        const s = try wire.beginMessage(&srv, alloc, 45, wire.zwlr_layer_surface_v1.ev_configure);
-        try wire.writeU32(&srv, alloc, 50);
-        try wire.writeU32(&srv, alloc, 360);
-        try wire.writeU32(&srv, alloc, 260);
-        wire.endMessage(&srv, s);
-    }
+    try wire.writeMessage(&srv, alloc, 45, wire.zwlr_layer_surface_v1.ev_configure, &.{ 50, 360, 260 });
     try t.feedServer(srv.items, &s2c_out);
 
     const ops = [_]u16{
@@ -907,9 +822,9 @@ test "fullscreen requests are answered with a tiled configure and the ack is swa
         var state_req: std.ArrayList(u8) = .empty;
         defer state_req.deinit(alloc);
         if (op == wire.xdg_toplevel.req_set_fullscreen) {
-            try appendU32Msg(&state_req, alloc, 45, op, 0);
+            try wire.writeMessage(&state_req, alloc, 45, op, &.{0});
         } else {
-            try appendNoArg(&state_req, alloc, 45, op);
+            try wire.writeMessage(&state_req, alloc, 45, op, &.{});
         }
         try t.feedClient(state_req.items, 20, &c2s_out, &s2c_out);
         try std.testing.expectEqual(@as(usize, 0), c2s_out.items.len);
@@ -935,7 +850,7 @@ test "fullscreen requests are answered with a tiled configure and the ack is swa
 
         var ack: std.ArrayList(u8) = .empty;
         defer ack.deinit(alloc);
-        try appendU32Msg(&ack, alloc, 44, wire.xdg_surface.req_ack_configure, synth_serial);
+        try wire.writeMessage(&ack, alloc, 44, wire.xdg_surface.req_ack_configure, &.{synth_serial});
         try t.feedClient(ack.items, 21, &c2s_out, &s2c_out);
         try std.testing.expectEqual(@as(usize, 0), c2s_out.items.len);
     }
@@ -944,7 +859,7 @@ test "fullscreen requests are answered with a tiled configure and the ack is swa
     c2s_out.clearRetainingCapacity();
     var real_ack: std.ArrayList(u8) = .empty;
     defer real_ack.deinit(alloc);
-    try appendU32Msg(&real_ack, alloc, 44, wire.xdg_surface.req_ack_configure, 50);
+    try wire.writeMessage(&real_ack, alloc, 44, wire.xdg_surface.req_ack_configure, &.{50});
     try t.feedClient(real_ack.items, 22, &c2s_out, &s2c_out);
     const forwarded = try parseAll(alloc, c2s_out.items);
     defer alloc.free(forwarded);
@@ -1071,10 +986,7 @@ test "recorded Chromium fixture replay split at every byte offset" {
     const raw_c2s = @embedFile("fixture_c2s");
     const raw_s2c = @embedFile("fixture_s2c");
 
-    var cfg = try config_mod.Config.parse(
-        alloc,
-        "{\"widgets\":[{\"app_id\":\"chrome-*\",\"size\":{\"width\":360,\"height\":260},\"margin\":{\"top\":12,\"right\":12},\"keyboard\":\"on_demand\"}]}",
-    );
+    var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-*\",\"size\":{\"width\":360,\"height\":260},\"margin\":{\"top\":12,\"right\":12},\"keyboard\":\"on_demand\"}]}", null);
     defer cfg.deinit();
 
     // Split after wl_display.get_registry so wl_registry#2 is tracked before

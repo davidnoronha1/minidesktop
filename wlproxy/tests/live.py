@@ -10,8 +10,7 @@ import re
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _harness import Session
+from _harness import Checks, Session, oneline, parse_size, widget_config
 
 HTML = b"""<!doctype html><meta charset=utf-8><title>LayerProbe</title><link rel=manifest href=/m.manifest>
 <style>html,body{margin:0;height:100%;background:#1e293b;color:#fff;font:16px sans-serif}
@@ -26,23 +25,12 @@ def main():
         print(f"Usage: {sys.argv[0]} PROXY TAG WxH", file=sys.stderr)
         sys.exit(2)
     proxy, tag, size = sys.argv[1:4]
-    want_w, want_h = (int(x) for x in size.lower().split("x"))
+    want_w, want_h = parse_size(size)
     wait_before_click = float(os.environ.get("W", "0"))
 
-    conf = {
-        "app_id": "chrome-*",
-        "size": {"width": want_w, "height": want_h},
-        "margin": {"top": 20, "right": 20},
-        "keyboard": "on_demand",
-    }
+    conf = widget_config(want_w, want_h)
     sess = Session(proxy, tag, conf, HTML)
-    failures = []
-
-    def check(name, ok, detail=""):
-        status = "PASS" if ok else "FAIL"
-        print(f"[{tag}] {status}: {name}" + (f" ({detail})" if detail else ""))
-        if not ok:
-            failures.append(f"{name}: {detail}")
+    check = Checks(tag)
 
     try:
         launch_res = sess.start(launch_wait=3.0)
@@ -58,14 +46,14 @@ def main():
 
         layers1 = sess.niri_msg("layers")
         wins1 = sess.niri_msg("windows")
-        check("widget listed in niri msg layers (ws1)", "md-widget" in layers1 and "on-demand" in layers1, layers1.strip().replace("\n", " | "))
-        check("widget absent from niri msg windows (ws1)", "LayerProbe" not in wins1, wins1.strip().replace("\n", " | "))
+        check("widget listed in niri msg layers (ws1)", "md-widget" in layers1 and "on-demand" in layers1, oneline(layers1))
+        check("widget absent from niri msg windows (ws1)", "LayerProbe" not in wins1, oneline(wins1))
 
         # Switch to workspace 2 and verify widget stays visible.
         sess.niri_msg("action", "focus-workspace", "2")
         time.sleep(0.5)
         layers2 = sess.niri_msg("layers")
-        check("widget survives workspace switch (ws2)", "md-widget" in layers2, layers2.strip().replace("\n", " | "))
+        check("widget survives workspace switch (ws2)", "md-widget" in layers2, oneline(layers2))
 
         # Ordinary window in the same browser must still work.
         ord_res = sess.call("Target.createTarget", url="about:blank", newWindow=True)
@@ -80,8 +68,7 @@ def main():
         time.sleep(wait_before_click)
 
         print(f"[{tag}] INFO: CDP click <select> at {time.strftime('%H:%M:%S')}")
-        for ty in ("mousePressed", "mouseReleased"):
-            sess.call("Input.dispatchMouseEvent", sid, type=ty, x=100, y=75, button="left", clickCount=1)
+        sess.cdp_click(sid, 100, 75)
         time.sleep(0.3)
         sess.screenshot(f"shot-{tag}-b.png")
         time.sleep(0.9)
@@ -114,10 +101,7 @@ def main():
     finally:
         sess.cleanup()
 
-    if failures:
-        print(f"[{tag}] FAILED ({len(failures)} checks)")
-        sys.exit(1)
-    print(f"[{tag}] ALL CHECKS PASSED")
+    sys.exit(check.finish())
 
 
 if __name__ == "__main__":

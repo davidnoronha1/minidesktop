@@ -6,26 +6,28 @@ const linux = std.os.linux;
 const config_mod = @import("config.zig");
 const translator_mod = @import("translator.zig");
 
-pub const max_queue_bytes: usize = 1024 * 1024;
-pub const max_queue_fds: usize = 256;
-pub const max_recv_fds: usize = 64;
-pub const max_send_fds: usize = 128; // well below Linux SCM_MAX_FD (253)
+const max_queue_bytes: usize = 1024 * 1024;
+const max_queue_fds: usize = 256;
+const max_recv_fds: usize = 64;
+const max_send_fds: usize = 128; // well below Linux SCM_MAX_FD (253)
 const recv_buf_size: usize = 64 * 1024;
-const max_un_path: usize = 108;
+const max_un_path: usize = @typeInfo(@FieldType(linux.sockaddr.un, "path")).array.len;
 
 fn cmsgAlign(n: usize) usize {
-    return std.mem.alignForward(usize, n, @sizeOf(usize));
+    return std.mem.alignForward(usize, n, linux.cmsg_align);
 }
 
-pub fn cmsgSpace(data_len: usize) usize {
-    return cmsgAlign(@sizeOf(linux.cmsghdr)) + cmsgAlign(data_len);
+const cmsg_data_off = std.mem.alignForward(usize, @sizeOf(linux.cmsghdr), linux.cmsg_align);
+
+fn cmsgSpace(data_len: usize) usize {
+    return cmsg_data_off + cmsgAlign(data_len);
 }
 
-pub fn cmsgLen(data_len: usize) usize {
-    return cmsgAlign(@sizeOf(linux.cmsghdr)) + data_len;
+fn closeFds(fds: []const linux.fd_t) void {
+    for (fds) |fd| _ = linux.close(fd);
 }
 
-pub fn monotonicMs() u64 {
+fn monotonicMs() u64 {
     var ts: linux.timespec = undefined;
     _ = linux.clock_gettime(.MONOTONIC, &ts);
     const sec: u64 = if (ts.sec > 0) @intCast(ts.sec) else 0;
@@ -89,25 +91,15 @@ pub const ListenSocket = struct {
     name_buf: [64]u8,
     name_len: usize,
     sock_path_buf: [max_un_path]u8,
-    sock_path_len: usize,
     lock_path_buf: [max_un_path]u8,
-    lock_path_len: usize,
 
     pub fn displayName(self: *const ListenSocket) []const u8 {
         return self.name_buf[0..self.name_len];
     }
 
-    pub fn sockPathZ(self: *const ListenSocket) [*:0]const u8 {
-        return @ptrCast(&self.sock_path_buf);
-    }
-
-    pub fn lockPathZ(self: *const ListenSocket) [*:0]const u8 {
-        return @ptrCast(&self.lock_path_buf);
-    }
-
     pub fn cleanupFiles(self: *const ListenSocket) void {
-        _ = linux.unlink(self.sockPathZ());
-        _ = linux.unlink(self.lockPathZ());
+        _ = linux.unlink(@ptrCast(&self.sock_path_buf));
+        _ = linux.unlink(@ptrCast(&self.lock_path_buf));
     }
 
     pub fn close(self: *const ListenSocket) void {
@@ -127,19 +119,15 @@ pub fn createListenSocket(runtime_dir: []const u8) !ListenSocket {
             .name_buf = @splat(0),
             .name_len = 0,
             .sock_path_buf = @splat(0),
-            .sock_path_len = 0,
             .lock_path_buf = @splat(0),
-            .lock_path_len = 0,
         };
 
         const name = std.fmt.bufPrint(&res.name_buf, "wayland-md-{d}", .{n}) catch return error.NameTooLong;
         res.name_len = name.len;
 
         const sock_path = std.fmt.bufPrintSentinel(&res.sock_path_buf, "{s}/{s}", .{ runtime_dir, name }, 0) catch return error.PathTooLong;
-        res.sock_path_len = sock_path.len;
 
         const lock_path = std.fmt.bufPrintSentinel(&res.lock_path_buf, "{s}/{s}.lock", .{ runtime_dir, name }, 0) catch return error.PathTooLong;
-        res.lock_path_len = lock_path.len;
 
         const open_rc = linux.open(lock_path.ptr, .{
             .ACCMODE = .RDWR,
@@ -196,7 +184,7 @@ pub fn createListenSocket(runtime_dir: []const u8) !ListenSocket {
     return error.NoFreeSocket;
 }
 
-pub fn connectUpstream(path: []const u8) !linux.fd_t {
+fn connectUpstream(path: []const u8) !linux.fd_t {
     const sa = try makeSockaddrUn(path);
     const sock_rc = linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
     if (linux.errno(sock_rc) != .SUCCESS) return error.SocketFailed;
@@ -212,7 +200,7 @@ pub fn connectUpstream(path: []const u8) !linux.fd_t {
 }
 
 /// Bind the widgets' control socket (datagrams, mode 0600), replacing a stale one.
-pub fn createControlSocket(path: []const u8) !linux.fd_t {
+fn createControlSocket(path: []const u8) !linux.fd_t {
     const sa = try makeSockaddrUn(path);
     const rc = linux.socket(linux.AF.UNIX, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
     if (linux.errno(rc) != .SUCCESS) return error.SocketFailed;
@@ -225,81 +213,38 @@ pub fn createControlSocket(path: []const u8) !linux.fd_t {
     return fd;
 }
 
-pub const ByteQueue = struct {
-    buf: std.ArrayList(u8) = .empty,
-    head: usize = 0,
+/// A contiguous FIFO: consumed items are reclaimed once at least `compact_at` of them make up
+/// half of the buffer.
+fn Queue(comptime T: type, comptime compact_at: usize) type {
+    return struct {
+        buf: std.ArrayList(T) = .empty,
+        head: usize = 0,
 
-    pub fn deinit(self: *ByteQueue, alloc: std.mem.Allocator) void {
-        self.buf.deinit(alloc);
-    }
+        const Self = @This();
 
-    pub fn len(self: *const ByteQueue) usize {
-        return self.buf.items.len - self.head;
-    }
-
-    pub fn slice(self: *const ByteQueue) []const u8 {
-        return self.buf.items[self.head..];
-    }
-
-    pub fn consume(self: *ByteQueue, n: usize) void {
-        self.head += n;
-        if (self.head == self.buf.items.len) {
-            self.buf.clearRetainingCapacity();
-            self.head = 0;
-        } else if (self.head >= 4096 and self.head * 2 >= self.buf.items.len) {
-            const rem = self.buf.items.len - self.head;
-            std.mem.copyForwards(u8, self.buf.items[0..rem], self.buf.items[self.head..]);
-            self.buf.shrinkRetainingCapacity(rem);
-            self.head = 0;
+        fn len(self: *const Self) usize {
+            return self.buf.items.len - self.head;
         }
-    }
-};
 
-pub const FdQueue = struct {
-    buf: std.ArrayList(linux.fd_t) = .empty,
-    head: usize = 0,
-
-    pub fn deinit(self: *FdQueue, alloc: std.mem.Allocator) void {
-        self.closeAll();
-        self.buf.deinit(alloc);
-    }
-
-    pub fn closeAll(self: *FdQueue) void {
-        for (self.buf.items[self.head..]) |fd| {
-            _ = linux.close(fd);
+        fn slice(self: *const Self) []const T {
+            return self.buf.items[self.head..];
         }
-        self.buf.clearRetainingCapacity();
-        self.head = 0;
-    }
 
-    pub fn len(self: *const FdQueue) usize {
-        return self.buf.items.len - self.head;
-    }
-
-    pub fn slice(self: *const FdQueue) []const linux.fd_t {
-        return self.buf.items[self.head..];
-    }
-
-    pub fn appendSlice(self: *FdQueue, alloc: std.mem.Allocator, fds: []const linux.fd_t) !void {
-        try self.buf.appendSlice(alloc, fds);
-    }
-
-    pub fn consumeAndClose(self: *FdQueue, n: usize) void {
-        for (self.buf.items[self.head .. self.head + n]) |fd| {
-            _ = linux.close(fd);
+        fn consume(self: *Self, n: usize) void {
+            self.head += n;
+            if (self.head == self.buf.items.len) {
+                self.buf.clearRetainingCapacity();
+                self.head = 0;
+            } else if (self.head >= compact_at and self.head * 2 >= self.buf.items.len) {
+                self.buf.replaceRangeAssumeCapacity(0, self.head, &.{});
+                self.head = 0;
+            }
         }
-        self.head += n;
-        if (self.head == self.buf.items.len) {
-            self.buf.clearRetainingCapacity();
-            self.head = 0;
-        } else if (self.head >= 64 and self.head * 2 >= self.buf.items.len) {
-            const rem = self.buf.items.len - self.head;
-            std.mem.copyForwards(linux.fd_t, self.buf.items[0..rem], self.buf.items[self.head..]);
-            self.buf.shrinkRetainingCapacity(rem);
-            self.head = 0;
-        }
-    }
-};
+    };
+}
+
+const ByteQueue = Queue(u8, 4096);
+const FdQueue = Queue(linux.fd_t, 64);
 
 pub const RecvResult = union(enum) {
     data: struct { nbytes: usize, nfds: usize },
@@ -344,12 +289,12 @@ pub fn recvWithFds(fd: linux.fd_t, bytes_out: []u8, fds_out: []linux.fd_t) RecvR
                     if (off + hdr_ptr.len > msg.controllen) break;
 
                     if (hdr_ptr.level == linux.SOL.SOCKET and hdr_ptr.type == linux.SCM.RIGHTS) {
-                        const data_off = off + cmsgAlign(@sizeOf(linux.cmsghdr));
-                        const data_len = hdr_ptr.len - cmsgAlign(@sizeOf(linux.cmsghdr));
+                        const data_off = off + cmsg_data_off;
+                        const data_len = hdr_ptr.len - cmsg_data_off;
                         const count = data_len / @sizeOf(linux.fd_t);
                         var i: usize = 0;
                         while (i < count) : (i += 1) {
-                            const f = std.mem.readInt(linux.fd_t, ctrl[data_off + i * @sizeOf(linux.fd_t) ..][0..@sizeOf(linux.fd_t)], .little);
+                            const f = std.mem.bytesToValue(linux.fd_t, ctrl[data_off + i * @sizeOf(linux.fd_t) ..]);
                             if (trunc or nfds >= fds_out.len) {
                                 _ = linux.close(f);
                             } else {
@@ -365,11 +310,11 @@ pub fn recvWithFds(fd: linux.fd_t, bytes_out: []u8, fds_out: []linux.fd_t) RecvR
                 }
 
                 if (trunc) {
-                    for (fds_out[0..nfds]) |f| _ = linux.close(f);
+                    closeFds(fds_out[0..nfds]);
                     return .truncated;
                 }
                 if (rc == 0) {
-                    for (fds_out[0..nfds]) |f| _ = linux.close(f);
+                    closeFds(fds_out[0..nfds]);
                     return .eof;
                 }
                 return .{ .data = .{ .nbytes = rc, .nfds = nfds } };
@@ -410,14 +355,11 @@ pub fn sendWithFds(fd: linux.fd_t, bytes: []const u8, fds: []const linux.fd_t) S
         const data_len = send_nfds * @sizeOf(linux.fd_t);
         const hdr_ptr: *linux.cmsghdr = @ptrCast(@alignCast(&ctrl[0]));
         hdr_ptr.* = .{
-            .len = cmsgLen(data_len),
+            .len = cmsg_data_off + data_len,
             .level = linux.SOL.SOCKET,
             .type = linux.SCM.RIGHTS,
         };
-        const data_off = cmsgAlign(@sizeOf(linux.cmsghdr));
-        for (fds[0..send_nfds], 0..) |f, i| {
-            std.mem.writeInt(linux.fd_t, ctrl[data_off + i * @sizeOf(linux.fd_t) ..][0..@sizeOf(linux.fd_t)], f, .little);
-        }
+        @memcpy(ctrl[cmsg_data_off..][0..data_len], std.mem.sliceAsBytes(fds[0..send_nfds]));
         msg.control = &ctrl;
         msg.controllen = cmsgSpace(data_len);
     }
@@ -436,13 +378,9 @@ pub fn sendWithFds(fd: linux.fd_t, bytes: []const u8, fds: []const linux.fd_t) S
     }
 }
 
-const LogCtx = struct {
-    conn_id: u32,
-};
-
 fn translatorLog(ctx: ?*anyopaque, msg: []const u8) void {
-    const c: *const LogCtx = @ptrCast(@alignCast(ctx.?));
-    logStderrFmt("[c{d}] {s}", .{ c.conn_id, msg });
+    const conn_id: *const u32 = @ptrCast(@alignCast(ctx.?));
+    logStderrFmt("[c{d}] {s}", .{ conn_id.*, msg });
 }
 
 const Client = struct {
@@ -450,7 +388,6 @@ const Client = struct {
     client_fd: linux.fd_t,
     upstream_fd: linux.fd_t,
     translator: translator_mod.Translator,
-    log_ctx: LogCtx,
     c2s_out: ByteQueue = .{},
     c2s_fds: FdQueue = .{},
     s2c_out: ByteQueue = .{},
@@ -468,10 +405,12 @@ const Client = struct {
         _ = linux.close(self.upstream_fd);
         if (self.rec_c2s_fd >= 0) _ = linux.close(self.rec_c2s_fd);
         if (self.rec_s2c_fd >= 0) _ = linux.close(self.rec_s2c_fd);
-        self.c2s_out.deinit(alloc);
-        self.c2s_fds.deinit(alloc);
-        self.s2c_out.deinit(alloc);
-        self.s2c_fds.deinit(alloc);
+        self.c2s_out.buf.deinit(alloc);
+        closeFds(self.c2s_fds.slice());
+        self.c2s_fds.buf.deinit(alloc);
+        self.s2c_out.buf.deinit(alloc);
+        closeFds(self.s2c_fds.slice());
+        self.s2c_fds.buf.deinit(alloc);
         self.translator.deinit();
         alloc.destroy(self);
     }
@@ -488,7 +427,8 @@ const Client = struct {
             switch (sendWithFds(fd, bytes.slice(), fds.slice())) {
                 .sent => |s| {
                     bytes.consume(s.nbytes);
-                    if (s.nfds > 0) fds.consumeAndClose(s.nfds);
+                    closeFds(fds.slice()[0..s.nfds]);
+                    fds.consume(s.nfds);
                 },
                 .would_block => return true,
                 .err => |e| {
@@ -593,7 +533,7 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
         if (stop_requested) break;
 
         if (cmd_alive and opts.pidfd < 0) {
-            const rc = linux.kill(opts.cmd_pid, @enumFromInt(0));
+            const rc = linux.kill(opts.cmd_pid, @fromBackingInt(@intCast(0)));
             if (linux.errno(rc) == .SRCH) {
                 cmd_alive = false;
                 if (opts.log) logStderr("command exited");
@@ -642,7 +582,7 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
             const c_can_read = !c.client_eof and
                 c.c2s_out.len() < max_queue_bytes and
                 c.c2s_fds.len() + max_recv_fds <= max_queue_fds and
-                c.translator.holdBytes() < max_queue_bytes;
+                c.translator.hold_buf.items.len < max_queue_bytes;
             if (c_can_read) ce |= linux.POLL.IN;
             if (c.s2c_out.len() > 0) ce |= linux.POLL.OUT;
 
@@ -716,7 +656,7 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
                 while (!c.dead and !c.client_eof and
                     c.c2s_out.len() < max_queue_bytes and
                     c.c2s_fds.len() + max_recv_fds <= max_queue_fds and
-                    c.translator.holdBytes() < max_queue_bytes)
+                    c.translator.hold_buf.items.len < max_queue_bytes)
                 {
                     switch (recvWithFds(c.client_fd, &recv_buf, &fd_buf)) {
                         .data => |d| {
@@ -725,8 +665,8 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
                                 if (opts.config.hasKeys()) {
                                     for (fd_buf[0..d.nfds]) |f| c.translator.keyer.offerFd(f);
                                 }
-                                c.c2s_fds.appendSlice(alloc, fd_buf[0..d.nfds]) catch {
-                                    for (fd_buf[0..d.nfds]) |f| _ = linux.close(f);
+                                c.c2s_fds.buf.appendSlice(alloc, fd_buf[0..d.nfds]) catch {
+                                    closeFds(fd_buf[0..d.nfds]);
                                     c.dead = true;
                                     break;
                                 };
@@ -769,8 +709,8 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
                         .data => |d| {
                             if (c.rec_s2c_fd >= 0) writeAllFd(c.rec_s2c_fd, recv_buf[0..d.nbytes]);
                             if (d.nfds > 0) {
-                                c.s2c_fds.appendSlice(alloc, fd_buf[0..d.nfds]) catch {
-                                    for (fd_buf[0..d.nfds]) |f| _ = linux.close(f);
+                                c.s2c_fds.buf.appendSlice(alloc, fd_buf[0..d.nfds]) catch {
+                                    closeFds(fd_buf[0..d.nfds]);
                                     c.dead = true;
                                     break;
                                 };
@@ -813,7 +753,7 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
             }
 
             // Half-close peers on EOF after flushing all queued bytes.
-            if (!c.dead and c.client_eof and !c.upstream_shut and c.c2s_out.len() == 0 and !c.translator.isHolding()) {
+            if (!c.dead and c.client_eof and !c.upstream_shut and c.c2s_out.len() == 0 and c.translator.hold == null) {
                 _ = linux.shutdown(c.upstream_fd, linux.SHUT.WR);
                 c.upstream_shut = true;
             }
@@ -871,11 +811,10 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
                         .client_fd = cfd,
                         .upstream_fd = ufd,
                         .translator = translator_mod.Translator.init(alloc, opts.config),
-                        .log_ctx = .{ .conn_id = cid },
                     };
                     if (opts.log) {
                         c.translator.log_fn = translatorLog;
-                        c.translator.log_ctx = &c.log_ctx;
+                        c.translator.log_ctx = &c.id;
                     }
                     if (opts.record_dir) |rdir| {
                         c.rec_c2s_fd = openRecordFile(rdir, cid, "c2s");

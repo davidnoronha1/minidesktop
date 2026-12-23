@@ -41,7 +41,7 @@ class _WlConn:
         self.xdg_out_id = None
         self.wl_out_id = None
         self.reg_id = self.alloc_id()
-        self.send(_msg(1, 1, struct.pack("<I", self.reg_id)))  # wl_display.get_registry
+        self.sock.sendall(_msg(1, 1, struct.pack("<I", self.reg_id)))  # wl_display.get_registry
         self.roundtrip()
 
     def alloc_id(self):
@@ -49,16 +49,13 @@ class _WlConn:
         self.next_id += 1
         return nid
 
-    def send(self, data):
-        self.sock.sendall(data)
-
     def bind(self, iface, max_ver=None):
         name, ver = self.globals[iface]
         use_ver = min(ver, max_ver) if max_ver is not None else ver
         nid = self.alloc_id()
         payload = struct.pack("<I", name) + _pack_str(iface) + struct.pack("<II", use_ver, nid)
-        self.send(_msg(self.reg_id, 0, payload))
-        return nid, use_ver
+        self.sock.sendall(_msg(self.reg_id, 0, payload))
+        return nid
 
     def _read_msg(self):
         while len(self.buf) < 8:
@@ -80,7 +77,7 @@ class _WlConn:
 
     def roundtrip(self):
         cb = self.alloc_id()
-        self.send(_msg(1, 0, struct.pack("<I", cb)))  # wl_display.sync
+        self.sock.sendall(_msg(1, 0, struct.pack("<I", cb)))  # wl_display.sync
         while True:
             obj, op, pay = self._read_msg()
             if obj == 1 and op == 0:  # wl_display.error
@@ -106,17 +103,14 @@ class _WlConn:
 
     def query_output_size(self):
         if "wl_output" in self.globals:
-            self.wl_out_id, _ = self.bind("wl_output", 4)
+            self.wl_out_id = self.bind("wl_output", 4)
             if "zxdg_output_manager_v1" in self.globals:
-                mgr_id, _ = self.bind("zxdg_output_manager_v1", 3)
+                mgr_id = self.bind("zxdg_output_manager_v1", 3)
                 self.xdg_out_id = self.alloc_id()
                 # zxdg_output_manager_v1.get_xdg_output(id, output) -> opcode 1
-                self.send(_msg(mgr_id, 1, struct.pack("<II", self.xdg_out_id, self.wl_out_id)))
+                self.sock.sendall(_msg(mgr_id, 1, struct.pack("<II", self.xdg_out_id, self.wl_out_id)))
             self.roundtrip()
         return self.output_size or self.mode_size
-
-    def close(self):
-        self.sock.close()
 
 
 def probe(runtime_dir, display):
@@ -127,10 +121,10 @@ def probe(runtime_dir, display):
         size = c.query_output_size()
         return has_vp, size
     finally:
-        c.close()
+        c.sock.close()
 
 
-def click(runtime_dir, display, x, y, button=BTN_LEFT, hold_s=0.05):
+def click(runtime_dir, display, x, y):
     """Move virtual pointer to absolute (x, y) in logical output coords and click."""
     c = _WlConn(runtime_dir, display)
     try:
@@ -140,41 +134,41 @@ def click(runtime_dir, display, x, y, button=BTN_LEFT, hold_s=0.05):
         if not size or size[0] <= 0 or size[1] <= 0:
             raise RuntimeError(f"could not determine output size (got {size})")
         ow, oh = size
-        mgr_id, _ = c.bind("zwlr_virtual_pointer_manager_v1", 2)
+        mgr_id = c.bind("zwlr_virtual_pointer_manager_v1", 2)
         vp_id = c.alloc_id()
         # Not tied to an output: a nested niri's output is flipped (winit backend), and niri
         # applies that transform to output-bound pointers, which mirrors y.
         # create_virtual_pointer(seat=null, id) -> opcode 0
-        c.send(_msg(mgr_id, 0, struct.pack("<II", 0, vp_id)))
+        c.sock.sendall(_msg(mgr_id, 0, struct.pack("<II", 0, vp_id)))
 
         now_ms = int(time.monotonic() * 1000) & 0xFFFFFFFF
         xi = max(0, min(ow - 1, int(round(x))))
         yi = max(0, min(oh - 1, int(round(y))))
         # motion_absolute(time, x, y, x_extent, y_extent) -> opcode 1
-        c.send(_msg(vp_id, 1, struct.pack("<IIIII", now_ms, xi, yi, ow, oh)))
-        c.send(_msg(vp_id, 4))  # frame
+        c.sock.sendall(_msg(vp_id, 1, struct.pack("<IIIII", now_ms, xi, yi, ow, oh)))
+        c.sock.sendall(_msg(vp_id, 4))  # frame
         c.roundtrip()
         time.sleep(0.05)
 
         t_down = int(time.monotonic() * 1000) & 0xFFFFFFFF
         # button(time, button, state=1 pressed) -> opcode 2
-        c.send(_msg(vp_id, 2, struct.pack("<III", t_down, button, 1)))
-        c.send(_msg(vp_id, 4))  # frame
+        c.sock.sendall(_msg(vp_id, 2, struct.pack("<III", t_down, BTN_LEFT, 1)))
+        c.sock.sendall(_msg(vp_id, 4))  # frame
         c.roundtrip()
-        time.sleep(hold_s)
+        time.sleep(0.05)
 
         t_up = int(time.monotonic() * 1000) & 0xFFFFFFFF
         # button(time, button, state=0 released) -> opcode 2
-        c.send(_msg(vp_id, 2, struct.pack("<III", t_up, button, 0)))
-        c.send(_msg(vp_id, 4))  # frame
+        c.sock.sendall(_msg(vp_id, 2, struct.pack("<III", t_up, BTN_LEFT, 0)))
+        c.sock.sendall(_msg(vp_id, 4))  # frame
         c.roundtrip()
 
-        c.send(_msg(vp_id, 8))  # destroy
-        c.send(_msg(mgr_id, 1))  # destroy
+        c.sock.sendall(_msg(vp_id, 8))  # destroy
+        c.sock.sendall(_msg(mgr_id, 1))  # destroy
         c.roundtrip()
         return (ow, oh, xi, yi)
     finally:
-        c.close()
+        c.sock.close()
 
 
 if __name__ == "__main__":
