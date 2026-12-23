@@ -3,19 +3,23 @@
 //! listener, receives an `Event` whenever something changes, and changes things with `Command`s.
 //!
 //! Sources wait for the system to announce a change. The only figures read on a timer are the
-//! ones Linux has no event for; each such place says why.
+//! ones Linux has no event for; each such place says why. The program lends its event loop
+//! (`aerogel.Tasks`); slower work runs on a second one.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const aerogel = @import("aerogel");
 
 pub const audio = @import("audio.zig");
 pub const backlight = @import("backlight.zig");
 pub const bluetooth = @import("bluetooth.zig");
 pub const devices = @import("devices.zig");
 pub const keyboard = @import("keyboard.zig");
+const Sources = @import("sources.zig").Sources;
 pub const power = @import("power.zig");
 pub const spawn = @import("spawn.zig");
 pub const usage = @import("usage.zig");
+pub const wake = @import("wake.zig");
 
 /// The latest value of one topic. Null: the computer has no such thing, or it can't be read.
 pub const Event = union(enum) {
@@ -35,8 +39,8 @@ pub const Topics = std.EnumSet(Topic);
 
 pub const Listener = struct {
     ctx: ?*anyopaque,
-    /// Called from the sources' threads, one call at a time per topic. The event's memory is
-    /// only valid during the call, and an event may repeat the value before it.
+    /// Called from the two loops' threads, one call at a time per topic, and mustn't wait for
+    /// long. The event's memory is only valid during the call, and an event may repeat the value before it.
     on_event: *const fn (ctx: ?*anyopaque, event: Event) void,
 
     pub fn send(self: Listener, event: Event) void {
@@ -67,29 +71,17 @@ pub const Command = union(enum) {
 pub const System = struct {
     allocator: Allocator,
     io: std.Io,
-    audio: ?*audio.Watcher,
-    bluetooth: ?*bluetooth.Watcher,
-    devices: ?*devices.Watcher,
-    usage: ?*usage.Monitor,
+    sources: ?*Sources,
 
-    /// A source that can't start is left out; the others still work.
-    pub fn start(allocator: Allocator, io: std.Io, listener: Listener) System {
-        return .{
-            .allocator = allocator,
-            .io = io,
-            .audio = audio.Watcher.start(allocator, io, listener) catch null,
-            .bluetooth = bluetooth.Watcher.start(allocator, io, listener) catch null,
-            .devices = devices.Watcher.start(allocator, io, listener) catch null,
-            .usage = usage.Monitor.start(allocator, io, listener) catch null,
-        };
+    /// Events arrive while `loop` runs. Call on its thread, or before it runs. If nothing can
+    /// be started, commands still work and no events arrive.
+    pub fn start(allocator: Allocator, io: std.Io, loop: *aerogel.Tasks, listener: Listener) System {
+        return .{ .allocator = allocator, .io = io, .sources = Sources.start(allocator, io, loop, listener) catch null };
     }
 
-    /// No events arrive after this returns.
+    /// Call on the loop's thread, or once it has stopped. No events arrive after this returns.
     pub fn stop(self: *System) void {
-        if (self.usage) |s| s.stop();
-        if (self.devices) |s| s.stop();
-        if (self.bluetooth) |s| s.stop();
-        if (self.audio) |s| s.stop();
+        if (self.sources) |s| s.stop();
         self.* = undefined;
     }
 
@@ -100,22 +92,21 @@ pub const System = struct {
             .watch => |list| self.watch(.initMany(list)),
             .volume => |v| audio.setVolume(a, v.direction, v.name, v.percent),
             .volume_step => |delta| audio.stepVolume(a, delta),
-            .mute => |m| audio.toggleMute(a, m.direction, m.name),
-            .default_device => |d| audio.setDefault(a, d.direction, d.name),
+            .mute => |m| audio.pactl(a, "mute", m.direction, m.name, "toggle"),
+            .default_device => |d| audio.pactl(a, "default", d.direction, d.name, null),
             .brightness => |percent| backlight.set(a, self.io, percent),
             .brightness_step => |delta| backlight.step(a, self.io, delta),
-            .keyboard_level => |level| if (self.devices) |s| s.keyboard.setLevel(level),
-            .keyboard_effect => |e| if (self.devices) |s| s.keyboard.setEffect(e.effect, e.color),
-            .bluetooth_power => |on| bluetooth.setPower(a, on),
-            .bluetooth_scan => bluetooth.scan(a),
-            .bluetooth_device => |d| if (self.bluetooth) |s| try s.act(d.action, d.mac),
+            .keyboard_level => |level| keyboard.setLevel(a, self.io, level),
+            .keyboard_effect => |e| if (self.sources) |s| s.setEffect(e.effect, e.color),
+            .bluetooth_power => |on| spawn.spawnDetached(a, &.{ "bluetoothctl", "power", if (on) "on" else "off" }) catch {},
+            // Discovery lasts as long as the bluetoothctl that asked for it.
+            .bluetooth_scan => spawn.spawnDetached(a, &.{ "bluetoothctl", "--timeout", "20", "scan", "on" }) catch {},
+            .bluetooth_device => |d| if (self.sources) |s| try s.act(d.action, d.mac),
         }
     }
 
     pub fn watch(self: *System, topics: Topics) void {
-        if (self.devices) |s| s.watch(.{ .power = topics.contains(.power), .keyboard = topics.contains(.keyboard) });
-        if (self.usage) |s| s.watch(topics.contains(.activity));
-        if (self.bluetooth) |s| s.watch(topics.contains(.bluetooth));
+        if (self.sources) |s| s.watch(topics);
     }
 };
 
@@ -143,4 +134,7 @@ test {
     _ = keyboard;
     _ = power;
     _ = usage;
+    _ = @import("vendor/asus_keyboard.zig");
+    _ = @import("vendor/nothing_earbuds.zig");
+    _ = @import("vendor/nvidia.zig");
 }

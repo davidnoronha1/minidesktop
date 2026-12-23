@@ -82,6 +82,9 @@ pub fn parseDevices(arena: Allocator, json: []const u8, default_name: []const u8
 /// pactl translates its events, and some versions write JSON numbers with a decimal comma.
 const plain = [_][]const u8{ "env", "LC_ALL=C.UTF-8", "LANGUAGE=", "pactl" };
 
+/// A server that has stopped answering must not hold up everything else.
+const query = [_][]const u8{ "timeout", "3" } ++ plain;
+
 /// True if a `pactl subscribe` event line might change a device's volume, mute, port or the defaults.
 pub fn isRelevantPactlEvent(line: []const u8) bool {
     for ([_][]const u8{ "on sink #", "on source #", "on server #", "on card #" }) |needle| {
@@ -91,8 +94,8 @@ pub fn isRelevantPactlEvent(line: []const u8) bool {
 }
 
 fn readDevices(arena: Allocator, io: std.Io, kind: []const u8, default_cmd: []const u8) ![]Device {
-    const default = try spawn.runCapture(arena, io, &(plain ++ .{default_cmd}), 1024);
-    const json = try spawn.runCapture(arena, io, &(plain ++ .{ "-f", "json", "list", kind }), 1024 * 1024);
+    const default = try spawn.runCapture(arena, io, &(query ++ .{default_cmd}), 1024);
+    const json = try spawn.runCapture(arena, io, &(query ++ .{ "-f", "json", "list", kind }), 1024 * 1024);
     return parseDevices(arena, json, default);
 }
 
@@ -105,7 +108,7 @@ fn read(arena: Allocator, io: std.Io) ?State {
 
 pub const Direction = enum { output, input };
 
-fn pactl(allocator: Allocator, verb: []const u8, direction: Direction, device: ?[]const u8, value: ?[]const u8) void {
+pub fn pactl(allocator: Allocator, verb: []const u8, direction: Direction, device: ?[]const u8, value: ?[]const u8) void {
     const name = device orelse if (direction == .output) "@DEFAULT_SINK@" else "@DEFAULT_SOURCE@";
     // Not something pactl could read as an option.
     if (name.len == 0 or name[0] == '-') return;
@@ -125,14 +128,6 @@ pub fn setVolume(allocator: Allocator, direction: Direction, name: ?[]const u8, 
     pactl(allocator, "volume", direction, name, value);
 }
 
-pub fn toggleMute(allocator: Allocator, direction: Direction, name: ?[]const u8) void {
-    pactl(allocator, "mute", direction, name, "toggle");
-}
-
-pub fn setDefault(allocator: Allocator, direction: Direction, name: []const u8) void {
-    pactl(allocator, "default", direction, name, null);
-}
-
 /// Up or down a little. wpctl stops at 100%, which `pactl set-sink-volume +5%` does not, but it
 /// only comes with WirePlumber.
 pub fn stepVolume(allocator: Allocator, delta: i32) void {
@@ -146,39 +141,24 @@ pub const Watcher = struct {
     allocator: Allocator,
     io: std.Io,
     listener: Listener,
-    /// Interrupts the wait for a server.
-    wake: wake.Wake,
-    stopping: std.atomic.Value(bool) = .init(false),
-    child_pid: std.atomic.Value(std.c.pid_t) = .init(-1),
-    thread: ?std.Thread = null,
+    /// `pactl subscribe`, while there is a server.
+    child: ?std.process.Child = null,
+    /// The part of an event line read so far.
+    pending: std.ArrayList(u8) = .empty,
+    /// Without a subscription: what to do at `at`.
+    next: enum { subscribe, look_for_server } = .subscribe,
+    at: ?i64 = 0,
+    /// Watches for the server's socket to be created.
+    inotify: c_int = -1,
 
-    pub fn start(allocator: Allocator, io: std.Io, listener: Listener) !*Watcher {
-        const self = try allocator.create(Watcher);
-        errdefer allocator.destroy(self);
-        self.* = .{
-            .allocator = allocator,
-            .io = io,
-            .listener = listener,
-            .wake = try .init(),
-        };
-        errdefer self.wake.deinit();
-        self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
-        return self;
+    pub fn init(allocator: Allocator, io: std.Io, listener: Listener) Watcher {
+        return .{ .allocator = allocator, .io = io, .listener = listener };
     }
 
-    pub fn stop(self: *Watcher) void {
-        self.stopping.store(true, .release);
-        self.wake.signal();
-        const pid = self.child_pid.load(.acquire);
-        if (pid > 0) {
-            _ = std.c.kill(pid, .TERM);
-        }
-        if (self.thread) |t| {
-            t.join();
-            self.thread = null;
-        }
-        self.wake.deinit();
-        self.allocator.destroy(self);
+    pub fn deinit(self: *Watcher) void {
+        if (self.child) |*child| child.kill(self.io);
+        self.stopLooking();
+        self.pending.deinit(self.allocator);
     }
 
     fn refresh(self: *Watcher) void {
@@ -187,48 +167,75 @@ pub const Watcher = struct {
         self.listener.send(.{ .audio = read(arena.allocator(), self.io) });
     }
 
+    pub fn pollfds(self: *const Watcher) [2]std.posix.pollfd {
+        const stdout = if (self.child) |child| child.stdout.?.handle else -1;
+        return .{ wake.readable(stdout), wake.readable(self.inotify) };
+    }
+
+    pub fn deadline(self: *const Watcher) ?i64 {
+        return self.at;
+    }
+
     /// At login this can start before the audio server, and the server can be restarted:
     /// subscribe again whenever the subscription ends.
-    fn runLoop(self: *Watcher) void {
-        while (!self.stopping.load(.acquire)) {
-            self.follow();
-            if (self.stopping.load(.acquire)) return;
-            // Nothing, if the server has gone.
-            self.refresh();
-            self.waitForServer();
+    pub fn step(self: *Watcher, fds: []const std.posix.pollfd, now: i64) void {
+        if (fds[0].revents != 0) self.readEvents(now);
+        // The socket's file exists a moment before the server listens on it.
+        if (fds[1].revents != 0 and wake.drain(self.inotify)) self.at = now + 200;
+        const at = self.at orelse return;
+        if (now < at) return;
+        self.at = null;
+        switch (self.next) {
+            .subscribe => self.subscribe(now),
+            .look_for_server => self.lookForServer(now),
         }
     }
 
-    /// Return once the server answers on its socket, sleeping until the socket is created.
-    fn waitForServer(self: *Watcher) void {
-        // Not in a loop without a pause, should the subscription keep failing by itself.
-        if (self.wake.wait(1000)) return;
+    fn subscribe(self: *Watcher, now: i64) void {
+        self.stopLooking();
+        self.pending.clearRetainingCapacity();
+        self.child = std.process.spawn(self.io, .{
+            .argv = &(plain ++ .{"subscribe"}),
+            .stdin = .ignore,
+            .stdout = .pipe,
+            .stderr = .ignore,
+        }) catch return self.ended(now);
+        // What changed while there was no subscription.
+        self.refresh();
+    }
+
+    fn ended(self: *Watcher, now: i64) void {
+        // Nothing, if the server has gone.
+        self.refresh();
+        // Not at once, should the subscription keep failing by itself.
+        self.next = .look_for_server;
+        self.at = now + 1000;
+    }
+
+    /// Subscribe once the server answers on its socket; until then sleep until it is created.
+    fn lookForServer(self: *Watcher, now: i64) void {
         var address: linux.sockaddr.un = .{ .path = @splat(0) };
         var path_buf: [address.path.len]u8 = undefined;
         // A server elsewhere has no file to watch.
         const runtime_dir = if (c.getenv("PULSE_SERVER") == null) c.getenv("XDG_RUNTIME_DIR") else null;
         const pulse_dir = pulsePaths(runtime_dir, &path_buf, &address.path) orelse {
-            _ = self.wake.wait(5000);
+            self.next = .subscribe;
+            self.at = now + 5000;
             return;
         };
 
-        const inotify = wake.inotify();
-        defer if (inotify >= 0) {
-            _ = c.close(inotify);
-        };
-        var fds = [_]std.posix.pollfd{ self.wake.pollfd(), wake.readable(inotify) };
-        while (true) {
-            // Watch before looking, so a server starting in between isn't missed. The folder
-            // may not exist yet either.
-            const watching = wake.addWatch(inotify, runtime_dir.?, linux.IN.CREATE);
-            _ = wake.addWatch(inotify, pulse_dir, linux.IN.CREATE);
-            if (answers(&address)) return;
-            _ = c.poll(&fds, fds.len, if (watching) -1 else 5000);
-            if (self.stopping.load(.acquire)) return;
-            // The socket's file exists a moment before the server listens on it.
-            if (self.wake.wait(200)) return;
-            _ = wake.drain(inotify);
-        }
+        if (self.inotify < 0) self.inotify = wake.inotify();
+        // Watch before looking, so a server starting in between isn't missed. The folder
+        // may not exist yet either.
+        const watching = wake.addWatch(self.inotify, runtime_dir.?, linux.IN.CREATE);
+        _ = wake.addWatch(self.inotify, pulse_dir, linux.IN.CREATE);
+        if (answers(&address)) return self.subscribe(now);
+        self.at = if (watching) null else now + 5000;
+    }
+
+    fn stopLooking(self: *Watcher) void {
+        if (self.inotify >= 0) _ = c.close(self.inotify);
+        self.inotify = -1;
     }
 
     /// The folder of the server's socket, and the socket itself (zero-terminated).
@@ -245,55 +252,27 @@ pub const Watcher = struct {
         return linux.errno(linux.connect(fd, @ptrCast(address), @sizeOf(linux.sockaddr.un))) == .SUCCESS;
     }
 
-    /// Refresh on every relevant event until `pactl subscribe` ends.
-    fn follow(self: *Watcher) void {
-        var child = std.process.spawn(self.io, .{
-            .argv = &(plain ++ .{"subscribe"}),
-            .stdin = .ignore,
-            .stdout = .pipe,
-            .stderr = .ignore,
-        }) catch return;
-
-        if (child.id) |id| self.child_pid.store(id, .release);
-        defer {
-            self.child_pid.store(-1, .release);
-            if (self.stopping.load(.acquire)) {
-                child.kill(self.io);
-            } else {
-                _ = child.wait(self.io) catch {};
-            }
-        }
-
-        const stdout = child.stdout orelse return;
-        var pending: std.ArrayList(u8) = .empty;
-        defer pending.deinit(self.allocator);
-
+    /// Read what `pactl subscribe` has written, and refresh if any of it matters.
+    fn readEvents(self: *Watcher, now: i64) void {
+        const child = &(self.child orelse return);
         var buf: [4096]u8 = undefined;
-        // What changed while there was no subscription.
-        self.refresh();
-        while (!self.stopping.load(.acquire)) {
-            const n = std.c.read(stdout.handle, &buf, buf.len);
-            if (n < 0) {
-                if (std.c.errno(n) == .INTR) continue;
-                break;
-            }
-            if (n == 0) break;
-
-            pending.appendSlice(self.allocator, buf[0..@intCast(n)]) catch break;
-            var offset: usize = 0;
-            var need_refresh = false;
-            while (std.mem.indexOfScalarPos(u8, pending.items, offset, '\n')) |nl| {
-                const line = pending.items[offset..nl];
-                offset = nl + 1;
-                if (isRelevantPactlEvent(line)) need_refresh = true;
-            }
-            if (offset > 0) {
-                const rem = pending.items.len - offset;
-                std.mem.copyForwards(u8, pending.items[0..rem], pending.items[offset..]);
-                pending.shrinkRetainingCapacity(rem);
-            }
-            if (need_refresh) self.refresh();
+        const n = c.read(child.stdout.?.handle, &buf, buf.len);
+        if (n < 0 and c.errno(n) == .INTR) return;
+        const kept = n > 0 and if (self.pending.appendSlice(self.allocator, buf[0..@intCast(n)])) |_| true else |_| false;
+        if (!kept) {
+            child.kill(self.io);
+            self.child = null;
+            return self.ended(now);
         }
+
+        var offset: usize = 0;
+        var need_refresh = false;
+        while (std.mem.indexOfScalarPos(u8, self.pending.items, offset, '\n')) |nl| {
+            if (isRelevantPactlEvent(self.pending.items[offset..nl])) need_refresh = true;
+            offset = nl + 1;
+        }
+        self.pending.replaceRangeAssumeCapacity(0, offset, &.{});
+        if (need_refresh) self.refresh();
     }
 };
 

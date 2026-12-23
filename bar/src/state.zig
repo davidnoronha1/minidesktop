@@ -17,8 +17,6 @@ pub const Window = struct {
     icon: ?[]const u8 = null,
     focused: bool = false,
     workspace_id: ?u64 = null,
-    col: u64 = std.math.maxInt(u64),
-    row: u64 = std.math.maxInt(u64),
 };
 
 /// The page's state, one JSON value each. The names are the ones the page sees; those from
@@ -31,64 +29,6 @@ fn emptyValue(key: Key) []const u8 {
         .workspaces, .windows, .tray => "[]",
         else => "null",
     };
-}
-
-pub fn writeWorkspacesJson(s: *std.json.Stringify, workspaces: []const Workspace) !void {
-    try s.beginArray();
-    for (workspaces) |ws| {
-        try s.beginObject();
-        try s.objectField("id");
-        try s.write(ws.id);
-        try s.objectField("idx");
-        try s.write(ws.idx);
-        try s.objectField("name");
-        if (ws.name) |n| try s.write(n) else try s.write(null);
-        try s.objectField("output");
-        if (ws.output) |o| try s.write(o) else try s.write(null);
-        try s.objectField("active");
-        try s.write(ws.active);
-        try s.objectField("focused");
-        try s.write(ws.focused);
-        try s.endObject();
-    }
-    try s.endArray();
-}
-
-pub fn writeWindowsJson(s: *std.json.Stringify, windows: []const Window) !void {
-    try s.beginArray();
-    for (windows) |w| {
-        try s.beginObject();
-        try s.objectField("id");
-        try s.write(w.id);
-        try s.objectField("title");
-        try s.write(w.title);
-        try s.objectField("app_id");
-        try s.write(w.app_id);
-        try s.objectField("icon");
-        if (w.icon) |ic| try s.write(ic) else try s.write(null);
-        try s.objectField("focused");
-        try s.write(w.focused);
-        try s.objectField("workspace_id");
-        if (w.workspace_id) |wid| try s.write(wid) else try s.write(null);
-        try s.endObject();
-    }
-    try s.endArray();
-}
-
-fn serializeWorkspaces(allocator: Allocator, workspaces: []const Workspace) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    errdefer out.deinit();
-    var s: std.json.Stringify = .{ .writer = &out.writer };
-    try writeWorkspacesJson(&s, workspaces);
-    return out.toOwnedSlice();
-}
-
-fn serializeWindows(allocator: Allocator, windows: []const Window) ![]u8 {
-    var out: std.Io.Writer.Allocating = .init(allocator);
-    errdefer out.deinit();
-    var s: std.json.Stringify = .{ .writer = &out.writer };
-    try writeWindowsJson(&s, windows);
-    return out.toOwnedSlice();
 }
 
 pub const PushFn = *const fn (ctx: ?*anyopaque, patch_json: []const u8) void;
@@ -110,7 +50,6 @@ pub const Store = struct {
     tray_dirty: bool = false,
     has_changes: bool = false,
     stopping: bool = false,
-    push_enabled: bool = false,
 
     push_fn: ?PushFn = null,
     push_ctx: ?*anyopaque = null,
@@ -168,8 +107,6 @@ pub const Store = struct {
         self.mutex.lock(self.io) catch return error.LockFailed;
         self.push_fn = push_fn;
         self.push_ctx = push_ctx;
-        self.push_enabled = true;
-        self.stopping = false;
         self.mutex.unlock(self.io);
 
         self.sender_thread = try std.Thread.spawn(.{}, senderLoop, .{self});
@@ -185,14 +122,6 @@ pub const Store = struct {
             t.join();
             self.sender_thread = null;
         }
-    }
-
-    pub fn setWorkspaces(self: *Store, workspaces: []const Workspace) !void {
-        self.replace(.workspaces, try serializeWorkspaces(self.allocator, workspaces));
-    }
-
-    pub fn setWindows(self: *Store, windows: []const Window) !void {
-        self.replace(.windows, try serializeWindows(self.allocator, windows));
     }
 
     pub fn set(self: *Store, key: Key, value: anytype) !void {
@@ -305,7 +234,6 @@ pub const Store = struct {
             }
             const pfn = self.push_fn;
             const pctx = self.push_ctx;
-            const enabled = self.push_enabled;
             self.mutex.unlock(self.io);
 
             // Coalesce rapid event bursts (one frame ~16ms).
@@ -314,9 +242,7 @@ pub const Store = struct {
             const patch_opt = self.takePatchJson(self.allocator) catch null;
             if (patch_opt) |patch| {
                 defer self.allocator.free(patch);
-                if (enabled) {
-                    if (pfn) |f| f(pctx, patch);
-                }
+                if (pfn) |f| f(pctx, patch);
             }
         }
     }
@@ -373,10 +299,10 @@ test "Store coalesces workspaces and windows into one patch" {
     var store = try Store.init(alloc, std.testing.io);
     defer store.deinit();
 
-    try store.setWorkspaces(&.{
+    try store.set(.workspaces, &[_]Workspace{
         .{ .id = 1, .idx = 1, .name = null, .output = "eDP-1", .active = true, .focused = true },
     });
-    try store.setWindows(&.{
+    try store.set(.windows, &[_]Window{
         .{ .id = 7, .title = "Term", .app_id = "foot", .icon = null, .focused = true, .workspace_id = 1 },
     });
     const patch = (try store.takePatchJson(alloc)).?;

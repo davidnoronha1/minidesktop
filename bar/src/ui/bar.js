@@ -22,8 +22,6 @@ function onWheel(fn) {
   };
 }
 
-const pad = (n) => String(n).padStart(2, "0");
-
 function calendar(year, month) {
   const first = new Date(year, month, 1);
   const cells = Array(first.getDay()).fill("  ");
@@ -45,7 +43,7 @@ function Clock() {
   const date = now.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" }).replace(",", "");
   return html`<span title=${calendar(now.getFullYear(), now.getMonth() + shift)}
     onWheel=${onWheel((dir) => setShift((s) => s + dir))}
-    onMouseLeave=${() => setShift(0)}>${date}  ${pad(now.getHours())}:${pad(now.getMinutes())}</span>`;
+    onMouseLeave=${() => setShift(0)}>${date}  ${now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</span>`;
 }
 
 function Icon({ item }) {
@@ -101,7 +99,7 @@ function Bluetooth() {
   const bt = state.bluetooth.value;
   if (!bt) return null;
   const connected = bt.devices.filter((d) => d.connected);
-  return html`<button class="bluetooth" ...${readout("bluetooth")}>
+  return html`<button ...${readout("bluetooth")}>
     ${!bt.powered ? "\ue00b off" : "\ue00b"}
     ${bt.powered && connected.map((d) => {
       const low = lowestBattery(d);
@@ -114,8 +112,7 @@ function Bluetooth() {
 function Audio() {
   const output = state.audio.value?.outputs.find((d) => d.default) ?? state.audio.value?.outputs[0];
   if (!output) return null;
-  return html`<button class="volume"
-    ...${readout("audio")}
+  return html`<button ...${readout("audio")}
     onContextMenu=${() => command("mute")}
     onWheel=${onWheel((delta) => command("volume_step", delta))}
   >${volumeIcon(output)} ${output.muted ? "muted" : `${output.volume}%`}</button>`;
@@ -124,8 +121,7 @@ function Audio() {
 function Backlight() {
   const backlight = state.backlight.value;
   if (!backlight) return null;
-  return html`<button class="brightness"
-    ...${readout("brightness")}
+  return html`<button ...${readout("brightness")}
     onWheel=${onWheel((delta) => command("brightness_step", delta))}>${"\ue1c3"} ${backlight.percent}%</button>`;
 }
 
@@ -134,7 +130,7 @@ function Battery() {
   const battery = wholeBattery(state.power.value);
   if (!battery) return null;
   const { percent, charging } = battery;
-  return html`<button class=${`battery ${batteryLevel(percent)}`}
+  return html`<button class=${batteryLevel(percent)}
     ...${readout("battery")}>${batteryIcon(percent, charging)} ${percent}%</button>`;
 }
 

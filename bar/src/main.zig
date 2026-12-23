@@ -31,13 +31,20 @@ const assets = [_]Asset{
     .{ .path = "/common.js", .mime = js_mime, .body = @embedFile("ui/common.js") },
     .{ .path = "/ui/index.js", .mime = js_mime, .body = @embedFile("ui_index") },
     .{ .path = "/ui/signals.js", .mime = js_mime, .body = @embedFile("ui_signals") },
-    .{ .path = "/ui/ui.css", .mime = css_mime, .body = @embedFile("ui_css") },
     .{ .path = "/ui/vendor/preact.mjs", .mime = js_mime, .body = @embedFile("ui_preact") },
     .{ .path = "/ui/vendor/hooks.mjs", .mime = js_mime, .body = @embedFile("ui_hooks") },
     .{ .path = "/ui/vendor/htm.mjs", .mime = js_mime, .body = @embedFile("ui_htm") },
     .{ .path = "/ui/vendor/signals.mjs", .mime = js_mime, .body = @embedFile("ui_signals_mjs") },
     .{ .path = "/ui/vendor/signals-core.mjs", .mime = js_mime, .body = @embedFile("ui_signals_core_mjs") },
 };
+
+/// The page's actions on a tray item.
+const tray_actions = std.StaticStringMap(tray_mod.Kind).initComptime(.{
+    .{ "tray-activate", .activate },
+    .{ "tray-secondary", .secondary },
+    .{ "tray-menu", .menu },
+    .{ "tray-scroll", .scroll },
+});
 
 const BarHost = struct {
     allocator: Allocator,
@@ -69,6 +76,10 @@ const BarHost = struct {
                 std.mem.eql(u8, expected[localhost.len..], orig[loopback.len..])) or
             (std.mem.startsWith(u8, expected, loopback) and std.mem.startsWith(u8, orig, localhost) and
                 std.mem.eql(u8, expected[loopback.len..], orig[localhost.len..]));
+    }
+
+    fn niriAction(self: *const BarHost, action: anytype) !void {
+        try niri_mod.sendAction(self.io, self.niri_socket orelse return error.NoNiri, action);
     }
 
     fn tokenMatches(self: *const BarHost, candidate: []const u8) bool {
@@ -135,13 +146,9 @@ const BarHost = struct {
         if (std.mem.eql(u8, act, "launcher")) {
             spawn_mod.spawnDetached(self.allocator, &.{"fuzzel"}) catch {};
         } else if (std.mem.eql(u8, act, "overview")) {
-            if (self.niri_socket) |sock| {
-                niri_mod.toggleOverview(self.allocator, sock) catch {
-                    spawn_mod.spawnDetached(self.allocator, &.{ "niri", "msg", "action", "toggle-overview" }) catch {};
-                };
-            } else {
+            self.niriAction(.{ .ToggleOverview = niri_mod.NoArgs{} }) catch {
                 spawn_mod.spawnDetached(self.allocator, &.{ "niri", "msg", "action", "toggle-overview" }) catch {};
-            }
+            };
         } else if (std.mem.eql(u8, act, "power")) {
             spawn_mod.spawnDetached(self.allocator, &.{ "wlogout", "-b", "5" }) catch {};
         } else if (std.mem.eql(u8, act, "system")) {
@@ -151,35 +158,21 @@ const BarHost = struct {
             try self.resizeSurface(obj);
         } else if (std.mem.eql(u8, act, "workspace")) {
             const id = id_u64 orelse return error.InvalidAction;
-            if (self.niri_socket) |sock| {
-                niri_mod.focusWorkspace(self.allocator, sock, id) catch {};
-            }
+            self.niriAction(.{ .FocusWorkspace = .{ .reference = .{ .Id = id } } }) catch {};
         } else if (std.mem.eql(u8, act, "window-activate")) {
             const id = id_u64 orelse return error.InvalidAction;
-            if (self.niri_socket) |sock| {
-                niri_mod.focusWindow(self.allocator, sock, id) catch {};
-            }
+            self.niriAction(.{ .FocusWindow = .{ .id = id } }) catch {};
         } else if (std.mem.eql(u8, act, "window-close")) {
             const id = id_u64 orelse return error.InvalidAction;
-            if (self.niri_socket) |sock| {
-                niri_mod.closeWindow(self.allocator, sock, id) catch {};
-            }
+            self.niriAction(.{ .CloseWindow = .{ .id = id } }) catch {};
         } else if (std.mem.eql(u8, act, "window-maximize")) {
             const id = id_u64 orelse return error.InvalidAction;
-            if (self.niri_socket) |sock| {
-                niri_mod.maximizeWindow(self.allocator, sock, id) catch {};
-            }
-        } else if (std.mem.eql(u8, act, "tray-activate")) {
+            // MaximizeColumn acts on the focused one.
+            self.niriAction(.{ .FocusWindow = .{ .id = id } }) catch return;
+            self.niriAction(.{ .MaximizeColumn = niri_mod.NoArgs{} }) catch {};
+        } else if (tray_actions.get(act)) |kind| {
             if (self.tray) |tr| {
-                if (id_str) |sid| tray_mod.action(tr, .activate, sid, 0);
-            }
-        } else if (std.mem.eql(u8, act, "tray-secondary")) {
-            if (self.tray) |tr| {
-                if (id_str) |sid| tray_mod.action(tr, .secondary, sid, 0);
-            }
-        } else if (std.mem.eql(u8, act, "tray-menu")) {
-            if (self.tray) |tr| {
-                if (id_str) |sid| tray_mod.action(tr, .menu, sid, 0);
+                if (id_str) |sid| tray_mod.action(tr, kind, sid, delta);
             }
         } else if (std.mem.eql(u8, act, "tray-menu-close")) {
             if (self.tray) |tr| tray_mod.action(tr, .menu_close, "", 0);
@@ -188,11 +181,7 @@ const BarHost = struct {
             if (menu != .integer) return error.InvalidAction;
             const menu_id = std.math.cast(i32, menu.integer) orelse return error.InvalidAction;
             if (self.tray) |tr| {
-                if (id_str) |sid| tray_mod.click(tr, sid, menu_id, str(obj, "path") orelse return error.InvalidAction);
-            }
-        } else if (std.mem.eql(u8, act, "tray-scroll")) {
-            if (self.tray) |tr| {
-                if (id_str) |sid| tray_mod.action(tr, .scroll, sid, delta);
+                if (id_str) |sid| tray_mod.click(tr, sid, menu_id, niri_mod.getStr(obj, "path") orelse return error.InvalidAction);
             }
         } else {
             return error.UnknownAction;
@@ -237,11 +226,7 @@ const BarHost = struct {
             return;
         }
 
-        const tok = req.header("X-MD-Token") orelse {
-            try res.send(403, "text/plain; charset=utf-8", "invalid token");
-            return;
-        };
-        if (!self.tokenMatches(tok)) {
+        if (!self.tokenMatches(req.header("X-MD-Token") orelse "")) {
             try res.send(403, "text/plain; charset=utf-8", "invalid token");
             return;
         }
@@ -263,11 +248,6 @@ const BarHost = struct {
         try res.notFound("not found");
     }
 };
-
-fn str(obj: std.json.ObjectMap, key: []const u8) ?[]const u8 {
-    const value = obj.get(key) orelse return null;
-    return if (value == .string) value.string else null;
-}
 
 fn pushPatch(ctx: ?*anyopaque, patch_json: []const u8) void {
     const app: *aerogel.App = @ptrCast(@alignCast(ctx.?));
@@ -299,41 +279,40 @@ fn writeTrayJson(ctx: *anyopaque, s: *std.json.Stringify) anyerror!void {
     try tray_mod.writeJson(tray, s);
 }
 
-fn generateHexToken(io: std.Io) [32]u8 {
-    var raw: [16]u8 = undefined;
-    io.random(&raw);
-    const hex = "0123456789abcdef";
-    var out: [32]u8 = undefined;
-    for (raw, 0..) |b, i| {
-        out[i * 2] = hex[b >> 4];
-        out[i * 2 + 1] = hex[b & 0x0f];
-    }
-    return out;
-}
-
 fn writeErr(msg: []const u8) void {
-    _ = std.c.write(2, "md-bar: ", 8);
-    _ = std.c.write(2, msg.ptr, msg.len);
-    _ = std.c.write(2, "\n", 1);
+    std.debug.print("md-bar: {s}\n", .{msg});
 }
 
-/// Set by SIGTERM/SIGINT/SIGHUP so `aerogel.client.openWindow` closes the bar's
-/// control connection (and therefore its daemon window) and normal cleanup runs.
+/// Set once the app's loop has stopped, so `openWindow` closes the bar's control
+/// connection (and therefore its daemon window).
 var stop_flag: std.atomic.Value(bool) = .init(false);
 
-fn onTerminate(_: std.posix.SIG) callconv(.c) void {
-    stop_flag.store(true, .release);
-}
+/// The bar's window in the shared daemon.
+const Window = struct {
+    init: std.process.Init,
+    app: *aerogel.App,
+    options: aerogel.client.WindowOptions,
+    failed: bool = false,
 
-fn handleTerminationSignals() void {
-    const action: std.posix.Sigaction = .{
-        .handler = .{ .handler = onTerminate },
-        .mask = std.posix.sigemptyset(),
-        // No SA_RESTART so poll() wakes immediately when a signal arrives.
-        .flags = 0,
-    };
-    for ([_]std.posix.SIG{ .TERM, .INT, .HUP }) |sig| std.posix.sigaction(sig, &action, null);
-}
+    fn run(self: *Window) void {
+        defer self.app.requestStop();
+        _ = aerogel.client.openWindow(self.init, self.options) catch |err| {
+            self.failed = true;
+            switch (err) {
+                error.DaemonBrowserWrapperMismatch => writeErr(
+                    "an aerogel daemon is already running without the matching md-layer-proxy wrapper; run 'aerogel daemon shutdown' and retry",
+                ),
+                error.DaemonStartTimeout => writeErr("timed out waiting for aerogel daemon to start"),
+                error.DaemonBinaryNotFound => writeErr("aerogel daemon binary not found (set AEROGEL_DAEMON or add aerogel-prod to PATH)"),
+                else => {
+                    var buf: [256]u8 = undefined;
+                    const msg = std.fmt.bufPrint(&buf, "failed to open bar window via aerogel daemon: {s}", .{@errorName(err)}) catch "failed to open bar window via aerogel daemon";
+                    writeErr(msg);
+                },
+            }
+        };
+    }
+};
 
 pub fn main(init: std.process.Init) u8 {
     const allocator = init.gpa;
@@ -424,8 +403,16 @@ pub fn main(init: std.process.Init) u8 {
 
     const niri_socket = env.get("NIRI_SOCKET");
 
-    var system = sysinfo.System.start(allocator, io, .{ .ctx = store, .on_event = onSystemEvent });
+    const loop = app.tasks() orelse {
+        writeErr("aerogel server missing");
+        return 1;
+    };
+    // Runs on the app's loop, with the page server.
+    var system = sysinfo.System.start(allocator, io, loop, .{ .ctx = store, .on_event = onSystemEvent });
     defer system.stop();
+
+    var token: [16]u8 = undefined;
+    io.random(&token);
 
     var host = BarHost{
         .system = &system,
@@ -434,7 +421,7 @@ pub fn main(init: std.process.Init) u8 {
         .app = app,
         .store = store,
         .niri_socket = niri_socket,
-        .rpc_token = generateHexToken(io),
+        .rpc_token = std.fmt.bytesToHex(token, .lower),
         .ui_dir = ui_dir,
         .control_path = control_path,
     };
@@ -487,28 +474,21 @@ pub fn main(init: std.process.Init) u8 {
     };
     defer allocator.free(bar_url);
 
-    handleTerminationSignals();
-
-    _ = aerogel.client.openWindow(init, .{
+    // `openWindow` blocks until the window closes, and the app's loop serves it meanwhile.
+    var window: Window = .{ .init = init, .app = app, .options = .{
         .url = bar_url,
         .browser_wrapper = wrapper,
         .browser_args = proxy_cfg.default_browser_args,
         .stop_flag = &stop_flag,
-    }) catch |err| {
-        switch (err) {
-            error.DaemonBrowserWrapperMismatch => writeErr(
-                "an aerogel daemon is already running without the matching md-layer-proxy wrapper; run 'aerogel daemon shutdown' and retry",
-            ),
-            error.DaemonStartTimeout => writeErr("timed out waiting for aerogel daemon to start"),
-            error.DaemonBinaryNotFound => writeErr("aerogel daemon binary not found (set AEROGEL_DAEMON or add aerogel-prod to PATH)"),
-            else => {
-                var buf: [256]u8 = undefined;
-                const msg = std.fmt.bufPrint(&buf, "failed to open bar window via aerogel daemon: {s}", .{@errorName(err)}) catch "failed to open bar window via aerogel daemon";
-                writeErr(msg);
-            },
-        }
+    } };
+    const window_thread = std.Thread.spawn(.{}, Window.run, .{&window}) catch {
+        writeErr("failed to start the window thread");
         return 1;
     };
+    // Until the window closes, or SIGINT or SIGTERM.
+    app.wait();
+    stop_flag.store(true, .release);
+    window_thread.join();
 
-    return 0;
+    return if (window.failed) 1 else 0;
 }

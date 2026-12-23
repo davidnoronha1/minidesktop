@@ -3,7 +3,7 @@
 // input.
 
 import { effect, signal } from "./ui/signals.js";
-import { command, rpc, sendAction, state } from "./common.js";
+import { command, sendAction, state } from "./common.js";
 
 const BAR = 34;
 const GAP = 6;
@@ -61,7 +61,7 @@ let closeTimer = 0;
 /** A button is held down in the panel, e.g. on a slider: the pointer may stray. */
 let dragging = false;
 
-function show(next) {
+export function show(next) {
   clearTimeout(openTimer);
   clearTimeout(closeTimer);
   dragging = false;
@@ -85,11 +85,9 @@ function show(next) {
 /** The panel that is open and staying. */
 const current = () => (leaving.peek() ? null : shown.peek());
 
-export const closePanel = () => show(null);
-
 function closeSoon() {
   clearTimeout(closeTimer);
-  if (shown.peek() && !dragging) closeTimer = setTimeout(closePanel, CLOSE_MS);
+  if (shown.peek() && !dragging) closeTimer = setTimeout(show, CLOSE_MS, null);
 }
 
 /** Where a panel sits: centred under its readout, so the pointer can go straight down into it. */
@@ -140,7 +138,7 @@ export function watchPanels() {
   });
   // A click on another part of the bar closes too.
   window.addEventListener("pointerdown", (e) => {
-    if (shown.peek() && !e.target.closest(".panel, [data-readout]")) closePanel();
+    if (shown.peek() && !e.target.closest(".panel, [data-readout]")) show(null);
   });
   const release = (e) => {
     if (!dragging) return;
@@ -149,9 +147,9 @@ export function watchPanels() {
   };
   window.addEventListener("pointerup", release);
   window.addEventListener("pointercancel", release);
-  window.addEventListener("keydown", (e) => e.key === "Escape" && closePanel());
+  window.addEventListener("keydown", (e) => e.key === "Escape" && show(null));
   // Clicking anywhere else takes the keyboard away.
-  window.addEventListener("blur", () => closePanel());
+  window.addEventListener("blur", () => show(null));
 
   // md-bar fetches a tray menu while its panel is wanted.
   let menu = "";
@@ -194,6 +192,6 @@ export function watchPanels() {
     const body = JSON.stringify(surface);
     if (body === last) return;
     last = body;
-    sent = sent.then(() => rpc("/_md/action", { action: "surface", ...surface })).catch(() => {});
+    sent = sent.then(() => sendAction("surface", surface));
   });
 }

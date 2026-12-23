@@ -1,5 +1,4 @@
 const std = @import("std");
-const c = std.c;
 const linux = std.os.linux;
 const schema = @import("proxy_schema");
 
@@ -89,16 +88,10 @@ pub fn formatBrowserWrapper(
 }
 
 fn isExecutable(io: std.Io, path: []const u8) bool {
-    const file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch return false;
-    defer file.close(io);
-    const st = file.stat(io) catch return false;
+    const st = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
     if (st.kind != .file) return false;
-    // Also verify execute permission via access(X_OK).
-    var zbuf: [std.fs.max_path_bytes]u8 = undefined;
-    if (path.len >= zbuf.len) return false;
-    @memcpy(zbuf[0..path.len], path);
-    zbuf[path.len] = 0;
-    return c.access(@ptrCast(&zbuf), 1) == 0;
+    std.Io.Dir.cwd().access(io, path, .{ .execute = true }) catch return false;
+    return true;
 }
 
 /// Locate the `md-layer-proxy` binary.

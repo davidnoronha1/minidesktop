@@ -3,6 +3,7 @@
 //! end of input stops it. For trying sources without a bar.
 
 const std = @import("std");
+const aerogel = @import("aerogel");
 const sysinfo = @import("sysinfo");
 
 const Printer = struct {
@@ -27,9 +28,14 @@ pub fn main(init: std.process.Init) !u8 {
     });
 
     var printer: Printer = .{ .allocator = init.gpa };
-    var system = sysinfo.System.start(init.gpa, init.io, .{ .ctx = &printer, .on_event = Printer.onEvent });
+    var loop: aerogel.Tasks = try .init(init.gpa, init.io);
+    defer loop.deinit();
+    var system = sysinfo.System.start(init.gpa, init.io, &loop, .{ .ctx = &printer, .on_event = Printer.onEvent });
     defer system.stop();
     system.watch(topics);
+    try loop.start();
+    // Before `system.stop`, which needs the loop to be still.
+    defer loop.stop();
 
     var buffer: [4096]u8 = undefined;
     var stdin = std.Io.File.stdin().reader(init.io, &buffer);

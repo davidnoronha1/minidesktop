@@ -30,14 +30,6 @@ pub const Wake = struct {
     pub fn pollfd(self: Wake) std.posix.pollfd {
         return readable(self.fds[0]);
     }
-
-    /// Sleep for `ms`, or forever if negative. True if signalled.
-    pub fn wait(self: Wake, ms: c_int) bool {
-        var fds = [1]std.posix.pollfd{self.pollfd()};
-        if (c.poll(&fds, fds.len, ms) <= 0) return false;
-        self.clear();
-        return true;
-    }
 };
 
 pub fn readable(fd: c_int) std.posix.pollfd {
@@ -61,4 +53,19 @@ pub fn inotify() c_int {
 /// Watching the same file again changes nothing. False if it can't be watched.
 pub fn addWatch(fd: c_int, path: [*:0]const u8, mask: u32) bool {
     return fd >= 0 and linux.errno(linux.inotify_add_watch(fd, path, mask)) == .SUCCESS;
+}
+
+/// Milliseconds on the clock the loops' deadlines are set in.
+pub fn milliseconds(io: std.Io) i64 {
+    return std.Io.Timestamp.now(io, .awake).toMilliseconds();
+}
+
+/// The first of several deadlines; null if there is none.
+pub fn earliest(deadlines: []const ?i64) ?i64 {
+    var first: ?i64 = null;
+    for (deadlines) |deadline| {
+        const at = deadline orelse continue;
+        first = if (first) |f| @min(f, at) else at;
+    }
+    return first;
 }

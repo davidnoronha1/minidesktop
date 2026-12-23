@@ -34,7 +34,7 @@ function applyState(obj, touched, skipTouched) {
   });
 }
 
-export async function rpc(path, body) {
+async function rpc(path, body) {
   const res = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
     headers: { "Content-Type": "application/json", "X-MD-Token": rpcToken },
@@ -89,12 +89,6 @@ export function keyboardLevels(max) {
 }
 
 export const batteryLevel = (percent) => (percent <= 10 ? "critical" : percent <= 25 ? "warning" : "");
-
-/** Earbud parts as [label, part or null], or null for devices that don't report them. */
-export function earbudParts(device) {
-  const parts = device.parts;
-  return parts && [["L", parts.left], ["R", parts.right], ["Case", parts.case]];
-}
 
 /** The one figure for a connected device: the emptier earbud if known, else what BlueZ has. */
 export function lowestBattery(device) {

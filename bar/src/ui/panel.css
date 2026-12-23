@@ -17,14 +17,12 @@
   .name, .sub { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .sub { color: #9399b2; margin-top: 2px; }
   .glyph { width: 22px; flex: none; text-align: center; }
-  button { display: inline-block; height: auto; border: 0; border-radius: 6px; background: #45475a; color: inherit; font: inherit; padding: 4px 10px; text-transform: none; cursor: pointer; }
-  button { color: #cdd6f4; }
+  button { display: inline-block; height: auto; border: 0; border-radius: 6px; background: #45475a; color: #cdd6f4; font: inherit; padding: 4px 10px; text-transform: none; cursor: pointer; }
   button:hover { background: #585b70; }
   button:disabled { opacity: 0.5; cursor: default; }
   button.primary { background: #89b4fa; color: #1e1e2e; }
-  button.quiet, .level button { background: none; }
-  button.quiet:hover, .level button:hover { background: #45475a; }
-  .level button { width: 30px; height: 28px; padding: 0; }
+  button.quiet { background: none; }
+  button.quiet:hover { background: #45475a; }
   button.mute { background: none; }
   button.mute:hover { background: #45475a; }
   button.mute[aria-pressed="true"] { color: #f38ba8; }
@@ -39,8 +37,6 @@
   input[type="range"]::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%; background: #cdd6f4; }
   .empty { color: #9399b2; padding: 6px; }
   .failure { color: #f38ba8; padding: 6px; }
-  .warning { color: #f9e2af; }
-  .critical { color: #f38ba8; }
   .charge { display: flex; align-items: baseline; gap: 10px; padding: 2px 6px 8px; }
   .big { font-size: 28px; }
   .meter { height: 6px; margin: 0 6px 12px; border-radius: 3px; background: #45475a; overflow: hidden; }
@@ -98,7 +94,6 @@
 
   .segments { display: flex; gap: 4px; padding: 3px 4px; }
   .segments button { flex: 1; padding: 4px 2px; }
-  .segments button.primary { background: #89b4fa; color: #1e1e2e; }
   .swatches { display: flex; justify-content: space-between; padding: 6px 6px 2px; }
   .swatches button { width: 24px; height: 24px; padding: 0; border-radius: 50%; }
   .swatches button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px #cdd6f4; }

@@ -4,19 +4,10 @@ const c = std.c;
 const state_mod = @import("state.zig");
 const icons_mod = @import("icons.zig");
 
-const OwnedWorkspace = struct {
-    id: u64,
-    idx: u64,
-    name: ?[]u8 = null,
-    output: ?[]u8 = null,
-    active: bool = false,
-    focused: bool = false,
-
-    fn deinit(self: *OwnedWorkspace, allocator: Allocator) void {
-        if (self.name) |n| allocator.free(n);
-        if (self.output) |o| allocator.free(o);
-    }
-};
+fn freeWorkspace(allocator: Allocator, ws: state_mod.Workspace) void {
+    if (ws.name) |n| allocator.free(n);
+    if (ws.output) |o| allocator.free(o);
+}
 
 const OwnedWindow = struct {
     id: u64,
@@ -37,7 +28,7 @@ const OwnedWindow = struct {
 
 pub const Model = struct {
     allocator: Allocator,
-    workspaces: std.ArrayList(OwnedWorkspace) = .empty,
+    workspaces: std.ArrayList(state_mod.Workspace) = .empty,
     windows: std.ArrayList(OwnedWindow) = .empty,
 
     pub fn init(allocator: Allocator) Model {
@@ -45,7 +36,7 @@ pub const Model = struct {
     }
 
     pub fn deinit(self: *Model) void {
-        for (self.workspaces.items) |*ws| ws.deinit(self.allocator);
+        for (self.workspaces.items) |ws| freeWorkspace(self.allocator, ws);
         self.workspaces.deinit(self.allocator);
         for (self.windows.items) |*w| w.deinit(self.allocator);
         self.windows.deinit(self.allocator);
@@ -105,6 +96,7 @@ pub const Model = struct {
                 if (ev.object.get("window")) |wval| {
                     if (wval == .object) {
                         try self.upsertWindow(wval.object, icon_cache);
+                        self.sortWindows();
                         dirty.windows = true;
                     }
                 }
@@ -158,7 +150,7 @@ pub const Model = struct {
     }
 
     fn replaceWorkspaces(self: *Model, items: []const std.json.Value) !void {
-        for (self.workspaces.items) |*ws| ws.deinit(self.allocator);
+        for (self.workspaces.items) |ws| freeWorkspace(self.allocator, ws);
         self.workspaces.clearRetainingCapacity();
 
         for (items) |item| {
@@ -179,7 +171,7 @@ pub const Model = struct {
                 .focused = getBool(o, "is_focused") orelse false,
             });
         }
-        std.mem.sort(OwnedWorkspace, self.workspaces.items, {}, workspaceLessThan);
+        std.mem.sort(state_mod.Workspace, self.workspaces.items, {}, workspaceLessThan);
     }
 
     fn activateWorkspace(self: *Model, id: u64, focused: bool) void {
@@ -214,21 +206,12 @@ pub const Model = struct {
 
         for (items) |item| {
             if (item != .object) continue;
-            try self.upsertWindowNoSort(item.object, icon_cache);
+            try self.upsertWindow(item.object, icon_cache);
         }
         self.sortWindows();
     }
 
     fn upsertWindow(
-        self: *Model,
-        o: std.json.ObjectMap,
-        icon_cache: ?*icons_mod.IconCache,
-    ) !void {
-        try self.upsertWindowNoSort(o, icon_cache);
-        self.sortWindows();
-    }
-
-    fn upsertWindowNoSort(
         self: *Model,
         o: std.json.ObjectMap,
         icon_cache: ?*icons_mod.IconCache,
@@ -303,21 +286,7 @@ pub const Model = struct {
     }
 
     pub fn pushToStore(self: *const Model, store: *state_mod.Store, dirty: Dirty) !void {
-        if (dirty.workspaces) {
-            var list = try self.allocator.alloc(state_mod.Workspace, self.workspaces.items.len);
-            defer self.allocator.free(list);
-            for (self.workspaces.items, 0..) |ws, i| {
-                list[i] = .{
-                    .id = ws.id,
-                    .idx = ws.idx,
-                    .name = ws.name,
-                    .output = ws.output,
-                    .active = ws.active,
-                    .focused = ws.focused,
-                };
-            }
-            try store.setWorkspaces(list);
-        }
+        if (dirty.workspaces) try store.set(.workspaces, self.workspaces.items);
         if (dirty.windows) {
             var list = try self.allocator.alloc(state_mod.Window, self.windows.items.len);
             defer self.allocator.free(list);
@@ -329,11 +298,9 @@ pub const Model = struct {
                     .icon = w.icon,
                     .focused = w.focused,
                     .workspace_id = w.workspace_id,
-                    .col = w.col,
-                    .row = w.row,
                 };
             }
-            try store.setWindows(list);
+            try store.set(.windows, list);
         }
     }
 };
@@ -352,7 +319,7 @@ fn parseLayoutPos(layout: std.json.ObjectMap) LayoutPos {
     };
 }
 
-fn workspaceLessThan(_: void, a: OwnedWorkspace, b: OwnedWorkspace) bool {
+fn workspaceLessThan(_: void, a: state_mod.Workspace, b: state_mod.Workspace) bool {
     const ao = a.output orelse "";
     const bo = b.output orelse "";
     const cmp = std.mem.order(u8, ao, bo);
@@ -370,7 +337,7 @@ fn windowLessThan(_: void, a: OwnedWindow, b: OwnedWindow) bool {
     return a.id < b.id;
 }
 
-fn getStr(o: std.json.ObjectMap, key: []const u8) ?[]const u8 {
+pub fn getStr(o: std.json.ObjectMap, key: []const u8) ?[]const u8 {
     const v = o.get(key) orelse return null;
     return if (v == .string) v.string else null;
 }
@@ -394,102 +361,36 @@ fn valToU64(v: std.json.Value) ?u64 {
 
 // --- Unix socket client & event stream watcher ---
 
-const AF_UNIX: c_uint = 1;
-const SOCK_STREAM: c_uint = 1;
-const SHUT_RDWR: c_int = 2;
-
-const SockaddrUn = extern struct {
-    family: u16,
-    path: [108]u8,
-};
-
-extern "c" fn connect(fd: c_int, addr: *const SockaddrUn, addrlen: c.socklen_t) c_int;
-extern "c" fn shutdown(fd: c_int, how: c_int) c_int;
-
-fn connectUnix(path: []const u8) !c_int {
-    if (path.len == 0 or path.len >= 108) return error.InvalidSocketPath;
-    const fd = c.socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) return error.SocketFailed;
-    errdefer _ = c.close(fd);
-
-    var addr: SockaddrUn = .{
-        .family = AF_UNIX,
-        .path = std.mem.zeroes([108]u8),
-    };
-    @memcpy(addr.path[0..path.len], path);
-    if (connect(fd, &addr, @sizeOf(SockaddrUn)) < 0) return error.ConnectFailed;
-    return fd;
+fn connectUnix(io: std.Io, path: []const u8) !std.Io.net.Stream {
+    const address: std.Io.net.UnixAddress = try .init(path);
+    return address.connect(io);
 }
 
-fn writeAllFd(fd: c_int, bytes: []const u8) !void {
-    var off: usize = 0;
-    while (off < bytes.len) {
-        const n = c.write(fd, bytes.ptr + off, bytes.len - off);
-        if (n > 0) {
-            off += @intCast(n);
-        } else if (n < 0 and c.errno(n) == .INTR) {
-            continue;
-        } else {
-            return error.WriteFailed;
-        }
-    }
+fn writeLine(io: std.Io, stream: std.Io.net.Stream, line: []const u8) !void {
+    var buf: [256]u8 = undefined;
+    var writer = stream.writer(io, &buf);
+    try writer.interface.writeAll(line);
+    try writer.interface.writeByte('\n');
+    try writer.interface.flush();
 }
 
-/// Send one JSON request line to `$NIRI_SOCKET` and read one response line.
-pub fn sendRequest(allocator: Allocator, socket_path: []const u8, json_line: []const u8) !void {
-    const fd = try connectUnix(socket_path);
-    defer _ = c.close(fd);
+/// The value of an action that takes no arguments; `.{}` would be written as an array.
+pub const NoArgs = struct {};
 
-    const payload = try std.fmt.allocPrint(allocator, "{s}\n", .{json_line});
-    defer allocator.free(payload);
-    try writeAllFd(fd, payload);
+/// Ask `$NIRI_SOCKET` to do `action`, such as `.{ .CloseWindow = .{ .id = 1 } }`.
+pub fn sendAction(io: std.Io, socket_path: []const u8, action: anytype) !void {
+    var buf: [256]u8 = undefined;
+    var request: std.Io.Writer = .fixed(&buf);
+    try std.json.Stringify.value(.{ .Action = action }, .{}, &request);
+
+    const stream = try connectUnix(io, socket_path);
+    defer stream.close(io);
+    try writeLine(io, stream, request.buffered());
 
     // Drain single response line so niri doesn't log broken pipe.
-    var buf: [512]u8 = undefined;
-    while (true) {
-        const n = c.read(fd, &buf, buf.len);
-        if (n <= 0) break;
-        if (std.mem.indexOfScalar(u8, buf[0..@intCast(n)], '\n') != null) break;
-    }
-}
-
-pub fn toggleOverview(allocator: Allocator, socket_path: []const u8) !void {
-    try sendRequest(allocator, socket_path, "{\"Action\":{\"ToggleOverview\":{}}}");
-}
-
-pub fn focusWorkspace(allocator: Allocator, socket_path: []const u8, id: u64) !void {
-    const msg = try std.fmt.allocPrint(
-        allocator,
-        "{{\"Action\":{{\"FocusWorkspace\":{{\"reference\":{{\"Id\":{d}}}}}}}}}",
-        .{id},
-    );
-    defer allocator.free(msg);
-    try sendRequest(allocator, socket_path, msg);
-}
-
-pub fn focusWindow(allocator: Allocator, socket_path: []const u8, id: u64) !void {
-    const msg = try std.fmt.allocPrint(
-        allocator,
-        "{{\"Action\":{{\"FocusWindow\":{{\"id\":{d}}}}}}}",
-        .{id},
-    );
-    defer allocator.free(msg);
-    try sendRequest(allocator, socket_path, msg);
-}
-
-pub fn closeWindow(allocator: Allocator, socket_path: []const u8, id: u64) !void {
-    const msg = try std.fmt.allocPrint(
-        allocator,
-        "{{\"Action\":{{\"CloseWindow\":{{\"id\":{d}}}}}}}",
-        .{id},
-    );
-    defer allocator.free(msg);
-    try sendRequest(allocator, socket_path, msg);
-}
-
-pub fn maximizeWindow(allocator: Allocator, socket_path: []const u8, id: u64) !void {
-    try focusWindow(allocator, socket_path, id);
-    try sendRequest(allocator, socket_path, "{\"Action\":{\"MaximizeColumn\":{}}}");
+    var reply_buf: [512]u8 = undefined;
+    var reader = stream.reader(io, &reply_buf);
+    _ = reader.interface.discardDelimiterInclusive('\n') catch {};
 }
 
 pub const Watcher = struct {
@@ -526,7 +427,7 @@ pub const Watcher = struct {
     pub fn stop(self: *Watcher) void {
         self.stopping.store(true, .release);
         const fd = self.current_fd.load(.acquire);
-        if (fd >= 0) _ = shutdown(fd, SHUT_RDWR);
+        if (fd >= 0) _ = c.shutdown(fd, c.SHUT.RDWR);
         if (self.thread) |t| {
             t.join();
             self.thread = null;
@@ -540,32 +441,32 @@ pub const Watcher = struct {
         defer model.deinit();
 
         while (!self.stopping.load(.acquire)) {
-            const fd = connectUnix(self.socket_path) catch {
+            const stream = connectUnix(self.io, self.socket_path) catch {
                 if (self.stopping.load(.acquire)) return;
                 std.Io.sleep(self.io, .{ .nanoseconds = 500 * std.time.ns_per_ms }, .awake) catch {};
                 continue;
             };
-            self.current_fd.store(fd, .release);
+            self.current_fd.store(stream.socket.handle, .release);
 
-            self.streamOnce(fd, &model);
+            self.streamOnce(stream, &model);
 
             self.current_fd.store(-1, .release);
-            _ = c.close(fd);
+            stream.close(self.io);
 
             if (self.stopping.load(.acquire)) return;
             std.Io.sleep(self.io, .{ .nanoseconds = 250 * std.time.ns_per_ms }, .awake) catch {};
         }
     }
 
-    fn streamOnce(self: *Watcher, fd: c_int, model: *Model) void {
-        writeAllFd(fd, "\"EventStream\"\n") catch return;
+    fn streamOnce(self: *Watcher, stream: std.Io.net.Stream, model: *Model) void {
+        writeLine(self.io, stream, "\"EventStream\"") catch return;
 
         var pending: std.ArrayList(u8) = .empty;
         defer pending.deinit(self.allocator);
 
         var buf: [8192]u8 = undefined;
         while (!self.stopping.load(.acquire)) {
-            const n = c.read(fd, &buf, buf.len);
+            const n = c.read(stream.socket.handle, &buf, buf.len);
             if (n < 0) {
                 if (c.errno(n) == .INTR) continue;
                 return;
@@ -583,11 +484,7 @@ pub const Watcher = struct {
                     model.pushToStore(self.store, dirty) catch {};
                 }
             }
-            if (offset > 0) {
-                const rem = pending.items.len - offset;
-                std.mem.copyForwards(u8, pending.items[0..rem], pending.items[offset..]);
-                pending.shrinkRetainingCapacity(rem);
-            }
+            pending.replaceRangeAssumeCapacity(0, offset, "");
         }
     }
 };
@@ -639,4 +536,11 @@ test "niri Model handles workspace and window events" {
 
     _ = try model.applyEventLine("{\"WindowClosed\":{\"id\":10}}", null);
     try std.testing.expectEqual(@as(usize, 1), model.windows.items.len);
+}
+
+test "sendAction's request is what niri expects" {
+    var buf: [128]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buf);
+    try std.json.Stringify.value(.{ .Action = .{ .ToggleOverview = NoArgs{} } }, .{}, &out);
+    try std.testing.expectEqualStrings("{\"Action\":{\"ToggleOverview\":{}}}", out.buffered());
 }

@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 const c = std.c;
 const Listener = @import("sysinfo.zig").Listener;
 const spawn = @import("spawn.zig");
-const earbuds = @import("earbuds.zig");
+const earbuds = @import("vendor/nothing_earbuds.zig");
 const wake = @import("wake.zig");
 
 pub const Device = struct {
@@ -31,17 +31,6 @@ pub const State = struct {
     /// Why the last action failed.
     failure: ?[]const u8 = null,
 };
-
-/// Earbuds don't announce changes to their parts. They are asked when they connect, when BlueZ
-/// reports a new figure for the pair and when someone looks, and otherwise only this often.
-const earbuds_every_ms = 5 * 60_000;
-/// Another program or phone may be holding their channel: try again this soon, this often.
-const earbuds_retry_ms = 30_000;
-const earbuds_retries = 3;
-/// Earbuds that have just connected may not accept the channel at once.
-const earbuds_ready_ms = 2_000;
-const max_earbuds = 4;
-const Earbuds = struct { mac: [17]u8, battery: ?u8, parts: ?earbuds.Parts = null };
 
 /// Before listening again, should the listener end: D-Bus was restarted, say.
 const retry_ms = 5_000;
@@ -136,141 +125,164 @@ pub fn parseObjects(arena: Allocator, json: []const u8) !?State {
     };
 }
 
-pub fn setPower(allocator: Allocator, on: bool) void {
-    spawn.spawnDetached(allocator, &.{ "bluetoothctl", "power", if (on) "on" else "off" }) catch {};
-}
-
-/// Discovery lasts as long as the bluetoothctl that asked for it.
-pub fn scan(allocator: Allocator) void {
-    spawn.spawnDetached(allocator, &.{ "bluetoothctl", "--timeout", "20", "scan", "on" }) catch {};
-}
+/// A running action: one `bluetoothctl` after another.
+const Running = struct {
+    action: Action,
+    mac: [17]u8,
+    step: usize = 0,
+    child: std.process.Child = undefined,
+};
 
 pub const Watcher = struct {
     allocator: Allocator,
     io: std.Io,
     listener: Listener,
-    stopping: std.atomic.Value(bool) = .init(false),
-    /// Interrupts the listening thread to stop it.
-    wake: wake.Wake,
-    thread: ?std.Thread = null,
 
-    /// Orders publishing: held while BlueZ is read, so never taken by the HTTP server.
-    mutex: std.Io.Mutex = .init,
-    /// Guards `busy` and `failure`, and is only ever held briefly.
-    action_mutex: std.Io.Mutex = .init,
-    busy: ?[17]u8 = null,
+    /// `gdbus monitor`, which reports changes.
+    monitor: ?std.process.Child = null,
+    /// When to start it, while there is none.
+    monitor_at: ?i64 = 0,
+    /// Signals have arrived since `dirty_since`: read BlueZ again at `refresh_at`.
+    refresh_at: ?i64 = null,
+    dirty_since: ?i64 = null,
+
+    running: ?Running = null,
     failure: ?[]const u8 = null,
-    actions_running: std.atomic.Value(u32) = .init(0),
 
-    /// Connected earbuds and their last answer. Guarded by `mutex`.
-    buds: [max_earbuds]Earbuds = undefined,
-    buds_len: usize = 0,
-    buds_thread: ?std.Thread = null,
-    /// Signalled to ask the earbuds now, and to stop the thread.
-    buds_wake: wake.Wake,
-    buds_connected: std.atomic.Value(bool) = .init(false),
+    /// The parts of earbuds BlueZ knows one figure for.
+    earbuds: earbuds.Asker = .{},
 
-    pub fn start(allocator: Allocator, io: std.Io, listener: Listener) !*Watcher {
-        const self = try allocator.create(Watcher);
-        errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .io = io, .listener = listener, .wake = undefined, .buds_wake = undefined };
-        self.wake = try .init();
-        errdefer self.wake.deinit();
-        self.buds_wake = try .init();
-        errdefer self.buds_wake.deinit();
-        self.buds_thread = try std.Thread.spawn(.{}, budsLoop, .{self});
-        self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
-        return self;
+    pub fn init(allocator: Allocator, io: std.Io, listener: Listener) Watcher {
+        return .{ .allocator = allocator, .io = io, .listener = listener };
     }
 
-    pub fn stop(self: *Watcher) void {
-        self.stopping.store(true, .release);
-        self.wake.signal();
-        if (self.thread) |t| t.join();
-        // Bounded by the `timeout` around bluetoothctl.
-        while (self.actions_running.load(.acquire) != 0) {
-            std.Io.sleep(self.io, .{ .nanoseconds = 50 * std.time.ns_per_ms }, .awake) catch break;
-        }
-        self.buds_wake.signal();
-        if (self.buds_thread) |t| t.join();
-        self.buds_wake.deinit();
-        self.wake.deinit();
-        self.allocator.destroy(self);
+    pub fn deinit(self: *Watcher) void {
+        if (self.monitor) |*child| child.kill(self.io);
+        if (self.running) |*running| running.child.kill(self.io);
+        self.earbuds.deinit();
     }
 
     /// Someone has started or stopped looking.
     pub fn watch(self: *Watcher, watched: bool) void {
-        if (watched) self.buds_wake.signal();
+        if (watched) self.earbuds.look();
     }
 
-    /// Run one device action at a time on its own thread; requests made meanwhile are ignored.
-    /// Returns at once.
-    pub fn act(self: *Watcher, action: Action, mac: []const u8) !void {
-        if (!isAddress(mac)) return error.InvalidAddress;
-        {
-            self.action_mutex.lockUncancelable(self.io);
-            defer self.action_mutex.unlock(self.io);
-            if (self.busy != null) return;
-            self.busy = mac[0..17].*;
-            self.failure = null;
+    pub fn pollfds(self: *const Watcher) [3]std.posix.pollfd {
+        const monitor = if (self.monitor) |child| child.stdout.?.handle else -1;
+        const action = if (self.running) |running| running.child.stdout.?.handle else -1;
+        return .{ wake.readable(monitor), wake.readable(action), self.earbuds.pollfd() };
+    }
+
+    pub fn deadline(self: *const Watcher) ?i64 {
+        return wake.earliest(&.{ self.monitor_at, self.refresh_at, self.earbuds.deadline() });
+    }
+
+    pub fn step(self: *Watcher, fds: []const std.posix.pollfd, now: i64) void {
+        if (fds[0].revents != 0) self.readSignals(now);
+        if (fds[1].revents != 0) self.readAction();
+        if (self.monitor_at) |at| {
+            if (now >= at) self.listen();
         }
-        _ = self.actions_running.fetchAdd(1, .acq_rel);
-        const thread = std.Thread.spawn(.{}, runAction, .{ self, action, mac[0..17].* }) catch |err| {
-            _ = self.actions_running.fetchSub(1, .acq_rel);
-            self.action_mutex.lockUncancelable(self.io);
-            defer self.action_mutex.unlock(self.io);
-            self.busy = null;
-            return err;
-        };
-        thread.detach();
+        if (self.refresh_at) |at| {
+            if (now >= at) self.refresh();
+        }
+        if (self.earbuds.step(fds[2].revents, now)) self.refresh();
+    }
+
+    fn listen(self: *Watcher) void {
+        self.monitor_at = null;
+        // Left at null if there is no such program.
+        self.monitor = std.process.spawn(self.io, .{
+            .argv = &.{ "gdbus", "monitor", "--system", "--dest", "org.bluez" },
+            .stdin = .ignore,
+            .stdout = .pipe,
+            .stderr = .ignore,
+        }) catch null;
+        self.refresh();
+    }
+
+    /// Refresh once the burst is over.
+    fn readSignals(self: *Watcher, now: i64) void {
+        const child = &(self.monitor orelse return);
+        var buf: [4096]u8 = undefined;
+        if (c.read(child.stdout.?.handle, &buf, buf.len) <= 0) {
+            child.kill(self.io);
+            self.monitor = null;
+            self.monitor_at = now + retry_ms;
+            self.refresh();
+            return;
+        }
+        if (self.dirty_since == null) self.dirty_since = now;
+        self.refresh_at = @min(now + quiet_ms, self.dirty_since.? + max_wait_ms);
+    }
+
+    /// Run one device action at a time; requests made meanwhile are ignored.
+    pub fn act(self: *Watcher, action: Action, mac: [17]u8) void {
+        if (self.running != null) return;
+        self.running = .{ .action = action, .mac = mac };
+        self.failure = null;
+        self.runStep();
+        // Show "Working…".
+        self.refresh();
     }
 
     /// Not bluetoothctl's own --timeout, which makes it wait that long even after it has
     /// succeeded. Without any limit, some failures never exit.
-    fn bluetoothctl(self: *Watcher, argv: []const []const u8) bool {
-        const out = spawn.runCapture(self.allocator, self.io, argv, 64 * 1024) catch return false;
-        self.allocator.free(out);
-        return true;
+    fn runStep(self: *Watcher) void {
+        const running = &self.running.?;
+        const m: []const u8 = &running.mac;
+        const steps: []const []const []const u8 = switch (running.action) {
+            .connect => &.{&.{ "timeout", "15", "bluetoothctl", "connect", m }},
+            .disconnect => &.{&.{ "timeout", "10", "bluetoothctl", "disconnect", m }},
+            .remove => &.{&.{ "timeout", "10", "bluetoothctl", "remove", m }},
+            // Trust lets the device reconnect by itself later.
+            .pair => &.{
+                &.{ "timeout", "30", "bluetoothctl", "--agent", "NoInputNoOutput", "pair", m },
+                &.{ "timeout", "10", "bluetoothctl", "trust", m },
+                &.{ "timeout", "15", "bluetoothctl", "connect", m },
+            },
+        };
+        if (running.step == steps.len) return self.finish(true);
+        running.child = std.process.spawn(self.io, .{
+            .argv = steps[running.step],
+            .stdin = .ignore,
+            .stdout = .pipe,
+            .stderr = .ignore,
+        }) catch return self.finish(false);
     }
 
-    fn runAction(self: *Watcher, action: Action, mac: [17]u8) void {
-        defer _ = self.actions_running.fetchSub(1, .acq_rel);
-        // Show "Working…".
-        self.refresh();
-        const m: []const u8 = &mac;
-        const ok = switch (action) {
-            .connect => self.bluetoothctl(&.{ "timeout", "15", "bluetoothctl", "connect", m }),
-            .disconnect => self.bluetoothctl(&.{ "timeout", "10", "bluetoothctl", "disconnect", m }),
-            .remove => self.bluetoothctl(&.{ "timeout", "10", "bluetoothctl", "remove", m }),
-            // Trust lets the device reconnect by itself later.
-            .pair => self.bluetoothctl(&.{ "timeout", "30", "bluetoothctl", "--agent", "NoInputNoOutput", "pair", m }) and
-                self.bluetoothctl(&.{ "timeout", "10", "bluetoothctl", "trust", m }) and
-                self.bluetoothctl(&.{ "timeout", "15", "bluetoothctl", "connect", m }),
+    /// Its output is of no interest, but it ending says the step is over.
+    fn readAction(self: *Watcher) void {
+        const running = &(self.running orelse return);
+        var buf: [4096]u8 = undefined;
+        if (c.read(running.child.stdout.?.handle, &buf, buf.len) > 0) return;
+        const term = running.child.wait(self.io) catch return self.finish(false);
+        if (term != .exited or term.exited != 0) return self.finish(false);
+        running.step += 1;
+        self.runStep();
+    }
+
+    fn finish(self: *Watcher, ok: bool) void {
+        const action = self.running.?.action;
+        self.running = null;
+        self.failure = if (ok) null else switch (action) {
+            .connect => "Could not connect. Is the device on and in range?",
+            .disconnect => "Could not disconnect.",
+            .pair => "Pairing failed. Put the device in pairing mode and retry.",
+            .remove => "Could not forget the device.",
         };
-        {
-            self.action_mutex.lockUncancelable(self.io);
-            defer self.action_mutex.unlock(self.io);
-            self.busy = null;
-            self.failure = if (ok) null else switch (action) {
-                .connect => "Could not connect. Is the device on and in range?",
-                .disconnect => "Could not disconnect.",
-                .pair => "Pairing failed. Put the device in pairing mode and retry.",
-                .remove => "Could not forget the device.",
-            };
-        }
         self.refresh();
     }
 
     fn refresh(self: *Watcher) void {
+        self.refresh_at = null;
+        self.dirty_since = null;
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
 
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-
         const json = spawn.runCapture(a, self.io, &.{
-            "busctl",                             "--system",          "--json=short", "call", "org.bluez", "/",
+            "busctl",                             "--system",          "--json=short", "--timeout=3", "call", "org.bluez", "/",
             "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
         }, 2 * 1024 * 1024) catch {
             self.listener.send(.{ .bluetooth = null });
@@ -280,130 +292,13 @@ pub const Watcher = struct {
             self.listener.send(.{ .bluetooth = null });
             return;
         };
-        var busy: [17]u8 = undefined;
-        {
-            self.action_mutex.lockUncancelable(self.io);
-            defer self.action_mutex.unlock(self.io);
-            if (self.busy) |mac| {
-                busy = mac;
-                state.busy = &busy;
-            }
-            state.failure = self.failure;
-        }
-        self.addParts(a, &state) catch {};
+        if (self.running) |*running| state.busy = &running.mac;
+        state.failure = self.failure;
+        if (a.dupe(Device, state.devices)) |list| {
+            self.earbuds.attach(list);
+            state.devices = list;
+        } else |_| {}
         self.listener.send(.{ .bluetooth = state });
-    }
-
-    /// Keep `buds` in step with what is connected, and attach the last answers. `mutex` held.
-    fn addParts(self: *Watcher, arena: Allocator, state: *State) !void {
-        const devices = try arena.dupe(Device, state.devices);
-        var next: [max_earbuds]Earbuds = undefined;
-        var len: usize = 0;
-        var added = false;
-        var changed = false;
-        for (devices) |*device| {
-            if (!device.connected or !device.has_parts or !isAddress(device.mac) or len == next.len) continue;
-            next[len] = .{ .mac = device.mac[0..17].*, .battery = device.battery };
-            for (self.buds[0..self.buds_len]) |old| {
-                if (std.mem.eql(u8, &old.mac, &next[len].mac)) {
-                    next[len].parts = old.parts;
-                    if (old.battery != device.battery) changed = true;
-                    break;
-                }
-            } else added = true;
-            device.parts = next[len].parts;
-            len += 1;
-        }
-        @memcpy(self.buds[0..len], next[0..len]);
-        self.buds_len = len;
-        state.devices = devices;
-        if (added) self.buds_connected.store(true, .release);
-        if (added or changed) self.buds_wake.signal();
-    }
-
-    fn budsLoop(self: *Watcher) void {
-        var failures: u32 = 0;
-        while (true) {
-            self.mutex.lockUncancelable(self.io);
-            const buds = self.buds;
-            const len = self.buds_len;
-            self.mutex.unlock(self.io);
-
-            var changed = false;
-            var failed = false;
-            for (buds[0..len]) |bud| {
-                // The last answer stays if there is no new one.
-                const parts = earbuds.query(&bud.mac) orelse {
-                    failed = true;
-                    continue;
-                };
-                self.mutex.lockUncancelable(self.io);
-                defer self.mutex.unlock(self.io);
-                for (self.buds[0..self.buds_len]) |*current| {
-                    if (!std.mem.eql(u8, &current.mac, &bud.mac)) continue;
-                    if (current.parts == null or !std.meta.eql(current.parts.?, parts)) changed = true;
-                    current.parts = parts;
-                }
-            }
-            if (changed) self.refresh();
-            failures = if (failed) failures + 1 else 0;
-
-            const timeout: c_int = if (len == 0)
-                -1
-            else if (failed and failures <= earbuds_retries) earbuds_retry_ms else earbuds_every_ms;
-            const asked = self.buds_wake.wait(timeout);
-            if (self.stopping.load(.acquire)) return;
-            if (asked and self.buds_connected.swap(false, .acq_rel)) {
-                failures = 0;
-                // Cut short by stop(), or by a further signal.
-                _ = self.buds_wake.wait(earbuds_ready_ms);
-                if (self.stopping.load(.acquire)) return;
-            }
-        }
-    }
-
-    fn runLoop(self: *Watcher) void {
-        while (!self.stopping.load(.acquire)) {
-            self.follow() catch return;
-            self.refresh();
-            if (self.wake.wait(retry_ms)) return;
-        }
-    }
-
-    /// Refresh on every change until the listener ends. Fails if there is no such program.
-    fn follow(self: *Watcher) !void {
-        var child = std.process.spawn(self.io, .{
-            .argv = &.{ "gdbus", "monitor", "--system", "--dest", "org.bluez" },
-            .stdin = .ignore,
-            .stdout = .pipe,
-            .stderr = .ignore,
-        }) catch |err| {
-            self.refresh();
-            return err;
-        };
-        defer child.kill(self.io);
-        const stdout = child.stdout orelse return;
-        self.refresh();
-
-        var fds = [_]std.posix.pollfd{ wake.readable(stdout.handle), self.wake.pollfd() };
-        var buf: [4096]u8 = undefined;
-        var waited: u32 = 0;
-        var dirty = false;
-        while (true) {
-            const ready = c.poll(&fds, fds.len, if (dirty) quiet_ms else -1);
-            if (self.stopping.load(.acquire)) return;
-            if (ready < 0) continue;
-            if (ready > 0) {
-                if (c.read(stdout.handle, &buf, buf.len) <= 0) return;
-                dirty = true;
-                // Each read counts as one slice of the wait, so a steady stream can't starve us.
-                waited += 50;
-                if (waited < max_wait_ms) continue;
-            }
-            self.refresh();
-            dirty = false;
-            waited = 0;
-        }
     }
 };
 

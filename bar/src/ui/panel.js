@@ -1,9 +1,9 @@
 // The contents of the popout panels, rendered inside the bar's page (see popout.js).
 
 import { html, useLayoutEffect, useRef, useState } from "./ui/index.js";
-import { batteryIcon, batteryLevel, command, deviceIcon, earbudParts, keyboardLevels, sendAction, state, volumeIcon } from "./common.js";
+import { batteryIcon, batteryLevel, command, deviceIcon, keyboardLevels, sendAction, state, volumeIcon } from "./common.js";
 import {
-  closePanel, contentHeight, leaving, panelEvents, placed, shown, submenuKey, trayItem, unfolded,
+  contentHeight, leaving, panelEvents, placed, show, shown, submenuKey, trayItem, unfolded,
   visibleEntries, widthOf,
 } from "./popout.js";
 import { Stats } from "./stats.js";
@@ -83,9 +83,10 @@ const Empty = ({ children }) => html`<p class="empty">${children}</p>`;
 
 /** Left, right and case side by side; a part the earbuds don't report is shown as absent. */
 function Parts({ device }) {
-  return html`<li class="parts">${earbudParts(device).map(([label, part]) => html`
+  const { left, right, case: box } = device.parts;
+  return html`<li class="parts">${[["Left", left], ["Right", right], ["Case", box]].map(([label, part]) => html`
     <span key=${label} class=${part ? "part" : "part absent"}>
-      <span class="sub">${{ L: "Left", R: "Right" }[label] ?? label}</span>
+      <span class="sub">${label}</span>
       ${part
         ? html`<span class=${batteryLevel(part.battery)}>${batteryIcon(part.battery, part.charging)} ${part.battery}%</span>`
         : html`<span>not seen</span>`}
@@ -267,7 +268,7 @@ function MenuRow({ item, entry }) {
   const choose = () => {
     if (!submenu) {
       sendAction("tray-menu-click", { id: item, menu, path });
-      return closePanel();
+      return show(null);
     }
     const next = new Set(unfolded.value);
     if (!next.delete(submenuKey(entry))) next.add(submenuKey(entry));
@@ -275,7 +276,7 @@ function MenuRow({ item, entry }) {
   };
   const mark = !toggle || !checked ? "" : toggle === "radio" ? "\ue191" : "\ue1ef";
   return html`
-    <button role="menuitem" class=${toggle === "checkmark" && "check"} disabled=${!enabled}
+    <button role="menuitem" disabled=${!enabled}
       aria-checked=${toggle ? checked : undefined} style=${`padding-left: ${8 + depth * 16}px`} onClick=${choose}>
       <span class="glyph">${toggle === "checkmark" ? html`<i class=${checked && "on"}></i>` : icon ? html`<img src=${icon} alt="" />` : mark}</span>
       <span class="grow name">${label}</span>

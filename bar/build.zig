@@ -27,6 +27,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    sysinfo.addImport("aerogel", aerogel_dep.module("aerogel"));
     exe_module.addImport("sysinfo", sysinfo);
 
     const exe = b.addExecutable(.{
@@ -46,6 +47,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
+    cli_module.addImport("aerogel", aerogel_dep.module("aerogel"));
     cli_module.addImport("sysinfo", sysinfo);
     const run_cli = b.addRunArtifact(b.addExecutable(.{ .name = "sysinfo", .root_module = cli_module }));
     run_cli.addPassthruArgs();
@@ -59,7 +61,6 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
 
-    test_module.addImport("aerogel", aerogel_dep.module("aerogel"));
     test_module.addImport("sysinfo", sysinfo);
     addProxySchema(b, test_module);
 
@@ -83,7 +84,6 @@ fn addSharedUi(b: *std.Build, module: *std.Build.Module) void {
     const files = [_][2][]const u8{
         .{ "ui_index", "../ui/index.js" },
         .{ "ui_signals", "../ui/signals.js" },
-        .{ "ui_css", "../ui/ui.css" },
         .{ "ui_preact", "../ui/vendor/preact.mjs" },
         .{ "ui_hooks", "../ui/vendor/hooks.mjs" },
         .{ "ui_htm", "../ui/vendor/htm.mjs" },

@@ -51,7 +51,7 @@ rewrites: nothing, and the panel background, solid unless `background_alpha` is 
 - Processes are grouped by application (`src/sysinfo/groups.zig`): each belongs to its topmost ancestor
   below a shell, terminal, compositor or supervisor.
 - CPU is a share of all threads. Memory per application is proportional (PSS).
-- Nothing and CMF earbuds also report left, right and case (`src/sysinfo/earbuds.zig`). A part
+- Nothing and CMF earbuds also report left, right and case (`src/sysinfo/vendor/nothing_earbuds.zig`). A part
   they can't currently see shows as "not seen".
 - VRAM comes from `nvidia-smi`; without it that readout is hidden. Loading NVIDIA's library
   instead would add about 25 MB to md-bar.
@@ -107,6 +107,12 @@ zig build sysinfo -- power activity   # print events as JSON lines, watching the
 A command returns nothing: its effect comes back as an event, the same as a change made by any
 other program. The `watch` command lists what someone is looking at; figures that change without
 an event are kept fresh only for those topics. The page sends it as panels open and close.
+
+The program lends it an event loop (`aerogel.Tasks`): `md-bar` lends the one that serves its
+page, so sound, lights and Bluetooth add no thread. Slower work (reading the batteries, and the
+CPU, memory and process figures) runs on a second loop with a thread of its own, so it delays
+nothing. `sources.zig` puts each source on one of the two. What only some hardware has is in
+`vendor/`: Nothing and CMF earbuds, ASUS keyboard effects and NVIDIA GPUs.
 
 | Topic | Woken by | Then reads | Timer |
 |---|---|---|---|

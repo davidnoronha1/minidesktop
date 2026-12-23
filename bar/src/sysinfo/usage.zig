@@ -1,17 +1,15 @@
 //! CPU, memory and VRAM use.
 //!
-//! The kernel keeps counters for CPU time and memory and has no event for them changing, so one
-//! thread samples the totals every 2 s (two small reads). VRAM costs a program run, so it is
-//! only read while programs open or close the GPU. Processes are only scanned while watched.
+//! The kernel keeps counters for CPU time and memory and has no event for them changing, so the
+//! totals are sampled every 2 s (two small reads). VRAM comes from `vendor/nvidia.zig`. Processes are only scanned while watched.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = std.c;
-const linux = std.os.linux;
 const Listener = @import("sysinfo.zig").Listener;
 const spawn = @import("spawn.zig");
 const sysfs = @import("sysfs.zig");
 const groups_mod = @import("groups.zig");
+const nvidia = @import("vendor/nvidia.zig");
 const wake = @import("wake.zig");
 
 pub const interval_ms = 2000;
@@ -50,65 +48,7 @@ pub const Activity = struct {
 };
 
 // ---------------------------------------------------------------------------
-// NVIDIA figures come from short runs of nvidia-smi. Its library would hold about 25 MB for as
-// long as this runs, and has no event for memory use either.
-
-/// Opened by every program that uses the GPU, and closed when it exits.
-const gpu_nodes = [_][*:0]const u8{ "/dev/nvidia0", "/dev/nvidiactl" };
-/// Ticks between queries while the GPU's users change; the history repeats in between.
-const gpu_every = 2;
-/// Ticks to go on querying after a change, since programs allocate memory after opening the GPU.
-const gpu_busy_for = 5;
-/// Ticks between queries otherwise, for running programs that grow or shrink.
-const gpu_idle_every = 30;
-
-const GpuTotals = struct { used: u64, total: u64, busy: u8 };
-
-/// `--query-gpu=memory.used,memory.total,utilization.gpu --format=csv,noheader,nounits`,
-/// first GPU only. Memory is in MiB.
-pub fn parseGpuQuery(text: []const u8) ?GpuTotals {
-    var it = std.mem.tokenizeAny(u8, text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len], ", \r");
-    const used = std.fmt.parseInt(u64, it.next() orelse return null, 10) catch return null;
-    const total = std.fmt.parseInt(u64, it.next() orelse return null, 10) catch return null;
-    // "[N/A]" on some GPUs.
-    const busy = std.fmt.parseInt(u8, it.next() orelse "0", 10) catch 0;
-    return .{ .used = used * 1024 * 1024, .total = total * 1024 * 1024, .busy = @min(busy, 100) };
-}
-
-/// VRAM bytes per process from `nvidia-smi pmon -c 1 -s m`, whose columns are
-/// gpu, pid, type, fb (MiB), ... Unlike the query options it lists graphics processes too.
-pub fn parsePmon(arena: Allocator, text: []const u8) !std.AutoArrayHashMapUnmanaged(u32, u64) {
-    var map: std.AutoArrayHashMapUnmanaged(u32, u64) = .empty;
-    var lines = std.mem.splitScalar(u8, text, '\n');
-    while (lines.next()) |line| {
-        if (std.mem.startsWith(u8, line, "#")) continue;
-        var it = std.mem.tokenizeScalar(u8, line, ' ');
-        _ = it.next() orelse continue;
-        const pid = std.fmt.parseInt(u32, it.next() orelse continue, 10) catch continue;
-        _ = it.next() orelse continue;
-        const mib = std.fmt.parseInt(u64, it.next() orelse continue, 10) catch continue;
-        const entry = try map.getOrPutValue(arena, pid, 0);
-        entry.value_ptr.* += mib * 1024 * 1024;
-    }
-    return map;
-}
-
-// ---------------------------------------------------------------------------
 // /proc
-
-fn readSmall(path: [*:0]const u8, buf: []u8) ?[]u8 {
-    const fd = c.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, @as(c.mode_t, 0));
-    if (fd < 0) return null;
-    defer _ = c.close(fd);
-    var len: usize = 0;
-    while (len < buf.len) {
-        const n = c.read(fd, buf[len..].ptr, buf.len - len);
-        if (n < 0) return null;
-        if (n == 0) break;
-        len += @intCast(n);
-    }
-    return buf[0..len];
-}
 
 pub const CpuTimes = struct { busy: u64, total: u64 };
 
@@ -172,11 +112,11 @@ const pss_max_age_ms = 30_000;
 
 /// Proportional memory, which counts shared pages once across a group. Small processes and
 /// other users' (unreadable) get the cheap figure: resident minus shared.
-fn processMemory(pid: u32, page_size: u64, previous: ?Memory, now: i64) Memory {
+fn processMemory(io: std.Io, pid: u32, page_size: u64, previous: ?Memory, now: i64) Memory {
     var path_buf: [64]u8 = undefined;
     var buf: [2048]u8 = undefined;
     const statm = std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/statm", .{pid}, 0) catch return .{};
-    const text = readSmall(statm, &buf) orelse return .{};
+    const text = std.Io.Dir.cwd().readFile(io, statm, &buf) catch return .{};
     var it = std.mem.tokenizeAny(u8, text, " \n");
     _ = it.next();
     const resident = std.fmt.parseInt(u64, it.next() orelse return .{}, 10) catch return .{};
@@ -187,9 +127,9 @@ fn processMemory(pid: u32, page_size: u64, previous: ?Memory, now: i64) Memory {
             if (changed <= old.resident / 32 and now - old.at < pss_max_age_ms) return old;
         }
         const rollup = std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/smaps_rollup", .{pid}, 0) catch return .{};
-        if (readSmall(rollup, &buf)) |smaps| {
+        if (std.Io.Dir.cwd().readFile(io, rollup, &buf)) |smaps| {
             if (parseKb(smaps, "Pss:")) |pss| return .{ .resident = resident, .bytes = pss, .at = now };
-        }
+        } else |_| {}
     }
     return .{ .resident = resident, .bytes = (resident -| shared) * page_size, .at = now };
 }
@@ -210,26 +150,18 @@ fn share(part: u64, whole: u64) u8 {
     return @intCast(@min(100, (part * 100 + whole / 2) / whole));
 }
 
-/// Everything but the atomics belongs to the thread.
 pub const Monitor = struct {
     allocator: Allocator,
     io: std.Io,
     listener: Listener,
     cores: u32,
 
-    thread: std.Thread = undefined,
-    wake: wake.Wake,
-    watched: std.atomic.Value(bool) = .init(false),
-    stopping: std.atomic.Value(bool) = .init(false),
+    watched: bool = false,
+    /// When to sample next, and when to scan the processes if a scan is waiting.
+    sample_at: i64,
+    scan_at: ?i64 = null,
 
-    /// Cleared when nvidia-smi can't be run or understood.
-    has_gpu: bool = true,
-    gpu: ?GpuTotals = null,
-    gpu_opened: c_int,
-    /// Query until this tick, because the GPU's users have changed.
-    gpu_until: u64 = 0,
-    /// Someone has just started looking, so don't wait for the next turn.
-    gpu_wanted: bool = false,
+    gpu: nvidia.Gpu,
     tick: u64 = 0,
 
     history: [history_len]Sample = undefined,
@@ -245,61 +177,60 @@ pub const Monitor = struct {
     seen: std.AutoArrayHashMapUnmanaged(u32, Seen) = .empty,
     seen_at: i64 = 0,
 
-    pub fn start(allocator: Allocator, io: std.Io, listener: Listener) !*Monitor {
-        const self = try allocator.create(Monitor);
-        errdefer allocator.destroy(self);
-        self.* = .{
+    pub fn init(allocator: Allocator, io: std.Io, listener: Listener) Monitor {
+        return .{
             .allocator = allocator,
             .io = io,
             .listener = listener,
             .cores = @intCast(std.Thread.getCpuCount() catch 1),
-            .wake = try .init(),
-            .gpu_opened = wake.inotify(),
+            .sample_at = wake.milliseconds(io),
+            .gpu = .init(allocator, io),
             .top_arena = .init(allocator),
         };
-        errdefer self.close();
-        self.watchGpu();
-        self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
-        return self;
     }
 
-    pub fn stop(self: *Monitor) void {
-        self.stopping.store(true, .release);
-        self.wake.signal();
-        self.thread.join();
-        self.close();
+    pub fn deinit(self: *Monitor) void {
+        self.gpu.deinit();
         self.top_arena.deinit();
         self.seen.deinit(self.allocator);
-        self.allocator.destroy(self);
-    }
-
-    fn close(self: *Monitor) void {
-        self.wake.deinit();
-        if (self.gpu_opened >= 0) _ = c.close(self.gpu_opened);
     }
 
     /// Send `activity` now and with every sample, until turned off.
-    pub fn watch(self: *Monitor, watched: bool) void {
-        // Only the start is worth waking up for.
-        if (!self.watched.swap(watched, .acq_rel) and watched) self.wake.signal();
+    pub fn watch(self: *Monitor, watched: bool, now: i64) void {
+        const started = watched and !self.watched;
+        self.watched = watched;
+        if (!watched) self.scan_at = null;
+        if (!started) return;
+        self.gpu.wanted = true;
+        // What there is, before the scan it takes to complete it.
+        self.sendActivity();
+        self.wantScan(now);
     }
 
-    fn runLoop(self: *Monitor) void {
-        var next = self.milliseconds();
-        while (!self.stopping.load(.acquire)) {
-            const now = self.milliseconds();
-            if (now >= next) {
-                self.sample();
-                // Not one for each missed after the computer was busy or asleep.
-                next = @max(next + interval_ms, now);
-                if (self.watched.load(.acquire)) self.scanAndSend();
-            } else if (self.wake.wait(@intCast(next - now)) and self.watched.load(.acquire)) {
-                self.gpu_wanted = true;
-                // What there is, before the scan it takes to complete it.
-                self.sendActivity();
+    pub fn deadline(self: *const Monitor) i64 {
+        return if (self.scan_at) |at| @min(at, self.sample_at) else self.sample_at;
+    }
+
+    pub fn step(self: *Monitor, _: []const std.posix.pollfd, now: i64) void {
+        if (now >= self.sample_at) {
+            self.sample();
+            // Not one for each missed after the computer was busy or asleep.
+            self.sample_at = @max(self.sample_at + interval_ms, now);
+            if (self.watched) self.wantScan(now);
+        }
+        if (self.scan_at) |at| {
+            if (now >= at) {
+                self.scan_at = null;
                 self.scanAndSend();
             }
         }
+    }
+
+    /// Scan as soon as there is a long enough span to measure CPU use over.
+    fn wantScan(self: *Monitor, now: i64) void {
+        // A stale baseline would average over however long the panel was closed.
+        if (self.seen_at == 0 or now - self.seen_at > 10_000) self.baseline() catch return;
+        self.scan_at = @max(now, self.seen_at + min_span_ms);
     }
 
     fn sample(self: *Monitor) void {
@@ -307,20 +238,20 @@ pub const Monitor = struct {
         var totals: Totals = .{};
         var out: Sample = .{ .cpu = 0, .mem = 0, .vram = 0, .gpu = 0 };
 
-        if (readSmall("/proc/stat", &buf)) |text| {
+        if (std.Io.Dir.cwd().readFile(self.io, "/proc/stat", &buf)) |text| {
             if (parseCpu(text)) |now| {
                 if (self.last_cpu) |last| out.cpu = share(now.busy -| last.busy, now.total -| last.total);
                 self.last_cpu = now;
             }
-        }
-        if (readSmall("/proc/meminfo", &buf)) |text| {
+        } else |_| {}
+        if (std.Io.Dir.cwd().readFile(self.io, "/proc/meminfo", &buf)) |text| {
             totals.mem_total = parseKb(text, "MemTotal:") orelse 0;
             totals.mem_used = totals.mem_total -| (parseKb(text, "MemAvailable:") orelse 0);
             out.mem = share(totals.mem_used, totals.mem_total);
-        }
-        if (self.gpuDue()) self.queryGpu();
+        } else |_| {}
+        const figures = self.gpu.sample(self.tick, self.watched);
         self.tick += 1;
-        if (self.gpu) |gpu| {
+        if (figures) |gpu| {
             totals.vram_total = gpu.total;
             totals.vram_used = gpu.used;
             out.vram = share(gpu.used, gpu.total);
@@ -338,71 +269,13 @@ pub const Monitor = struct {
         } });
     }
 
-    fn gpuDue(self: *Monitor) bool {
-        if (!self.has_gpu or self.gpuAsleep()) return false;
-        if (wake.drain(self.gpu_opened)) self.gpu_until = self.tick + gpu_busy_for;
-        defer self.gpu_wanted = false;
-        if (self.gpu_wanted) return true;
-        const every: u64 = if (self.tick < self.gpu_until or self.watched.load(.acquire)) gpu_every else gpu_idle_every;
-        return self.tick % every == 0;
-    }
-
-    fn queryGpu(self: *Monitor) void {
-        const text = spawn.runCapture(self.allocator, self.io, &.{
-            "nvidia-smi",
-            "--query-gpu=memory.used,memory.total,utilization.gpu",
-            "--format=csv,noheader,nounits",
-        }, 4096) catch {
-            // One failure after it has worked may be passing; never having worked means no GPU.
-            if (self.gpu == null) self.has_gpu = false;
-            return;
-        };
-        defer self.allocator.free(text);
-        self.gpu = parseGpuQuery(text);
-        if (self.gpu == null) self.has_gpu = false;
-        self.ignoreOwnGpuUse();
-    }
-
-    /// Laptops switch off a GPU that nothing uses, and asking it anything switches it on again.
-    fn gpuAsleep(self: *Monitor) bool {
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const driver = "/sys/bus/pci/drivers/nvidia";
-        const a = arena.allocator();
-        var dir = std.Io.Dir.openDirAbsolute(self.io, driver, .{ .iterate = true }) catch return false;
-        defer dir.close(self.io);
-        var it = dir.iterate();
-        while (it.next(self.io) catch null) |entry| {
-            // The devices are links named by address, like 0000:01:00.0.
-            if (std.mem.indexOfScalar(u8, entry.name, ':') == null) continue;
-            const path = std.fs.path.join(a, &.{ driver, entry.name }) catch return false;
-            const status = sysfs.text(a, self.io, path, "power/runtime_status") orelse continue;
-            if (std.mem.eql(u8, status, "suspended")) return true;
-        }
-        return false;
-    }
-
-    fn watchGpu(self: *Monitor) void {
-        for (gpu_nodes) |node| _ = wake.addWatch(self.gpu_opened, node, linux.IN.OPEN | linux.IN.CLOSE);
-    }
-
-    /// nvidia-smi opens the GPU too. After its first run, the files to watch are sure to exist.
-    fn ignoreOwnGpuUse(self: *Monitor) void {
-        self.watchGpu();
-        _ = wake.drain(self.gpu_opened);
-    }
-
-    fn milliseconds(self: *const Monitor) i64 {
-        return std.Io.Timestamp.now(self.io, .awake).toMilliseconds();
-    }
-
     fn scanAndSend(self: *Monitor) void {
         var arena: std.heap.ArenaAllocator = .init(self.allocator);
         const top = self.scan(arena.allocator()) catch return arena.deinit();
         self.top_arena.deinit();
         self.top_arena = arena;
         self.top = top;
-        self.top_at = self.milliseconds();
+        self.top_at = wake.milliseconds(self.io);
         self.sendActivity();
     }
 
@@ -421,7 +294,7 @@ pub const Monitor = struct {
             .vram = series[2][0..n],
             .gpu = series[3][0..n],
             .totals = self.totals,
-            .top = if (self.milliseconds() - self.top_at < stale_ms) self.top else null,
+            .top = if (wake.milliseconds(self.io) - self.top_at < stale_ms) self.top else null,
         } });
     }
 
@@ -435,23 +308,17 @@ pub const Monitor = struct {
             var path_buf: [64]u8 = undefined;
             var buf: [2048]u8 = undefined;
             const path = try std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/stat", .{pid}, 0);
-            const stat = parsePidStat(readSmall(path, &buf) orelse continue) orelse continue;
+            const stat = parsePidStat(std.Io.Dir.cwd().readFile(self.io, path, &buf) catch continue) orelse continue;
             const old = try self.seen.getOrPut(self.allocator, pid);
             const memory = if (old.found_existing and old.value_ptr.start == stat.start) old.value_ptr.memory else Memory{};
             old.value_ptr.* = .{ .start = stat.start, .ticks = stat.ticks, .memory = memory };
         }
-        self.seen_at = self.milliseconds();
+        self.seen_at = wake.milliseconds(self.io);
     }
 
     fn scan(self: *Monitor, arena: Allocator) !Top {
-        // A stale baseline would average over however long the panel was closed.
-        if (self.seen_at == 0 or self.milliseconds() - self.seen_at > 10_000) try self.baseline();
         const page_size: u64 = std.heap.pageSize();
-        var vram_by_pid: std.AutoArrayHashMapUnmanaged(u32, u64) = .empty;
-        if (!self.has_gpu or self.gpuAsleep()) {} else if (spawn.runCapture(arena, self.io, &.{ "nvidia-smi", "pmon", "-c", "1", "-s", "m" }, 64 * 1024)) |text| {
-            vram_by_pid = try parsePmon(arena, text);
-            self.ignoreOwnGpuUse();
-        } else |_| {}
+        const vram_by_pid = try self.gpu.processes(arena);
 
         // Memory first: it takes longest, and the time counts towards the CPU measurement.
         var memory: std.AutoArrayHashMapUnmanaged(u32, Memory) = .empty;
@@ -462,12 +329,10 @@ pub const Monitor = struct {
             while (it.next(self.io) catch null) |entry| {
                 const pid = std.fmt.parseInt(u32, entry.name, 10) catch continue;
                 const previous = if (self.seen.get(pid)) |old| (if (old.memory.at > 0) old.memory else null) else null;
-                try memory.put(arena, pid, processMemory(pid, page_size, previous, self.milliseconds()));
+                try memory.put(arena, pid, processMemory(self.io, pid, page_size, previous, wake.milliseconds(self.io)));
             }
         }
-        const short = min_span_ms - (self.milliseconds() - self.seen_at);
-        if (short > 0) try std.Io.sleep(self.io, .{ .nanoseconds = @intCast(short * std.time.ns_per_ms) }, .awake);
-        const now = self.milliseconds();
+        const now = wake.milliseconds(self.io);
         const elapsed = now - self.seen_at;
 
         var procs: std.ArrayList(groups_mod.Proc) = .empty;
@@ -483,10 +348,10 @@ pub const Monitor = struct {
             var path_buf: [64]u8 = undefined;
             var buf: [2048]u8 = undefined;
             const stat_path = try std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/stat", .{pid}, 0);
-            const stat = parsePidStat(readSmall(stat_path, &buf) orelse continue) orelse continue;
+            const stat = parsePidStat(std.Io.Dir.cwd().readFile(self.io, stat_path, &buf) catch continue) orelse continue;
             const comm = try arena.dupe(u8, stat.comm);
             const cmd_path = try std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/cmdline", .{pid}, 0);
-            const cmdline = try arena.dupe(u8, readSmall(cmd_path, &buf) orelse "");
+            const cmdline = try arena.dupe(u8, std.Io.Dir.cwd().readFile(self.io, cmd_path, &buf) catch "");
 
             const mem: Memory = memory.get(pid) orelse .{};
             try seen.put(self.allocator, pid, .{ .start = stat.start, .ticks = stat.ticks, .memory = mem });
@@ -552,26 +417,4 @@ test "parsePidStat copes with parentheses in the name" {
 
 test "parseKb finds a line" {
     try std.testing.expectEqual(@as(?u64, 2048), parseKb("MemTotal:  4 kB\nMemAvailable:    2 kB\n", "MemAvailable:"));
-}
-
-test "parseGpuQuery reads MiB and tolerates a missing utilisation" {
-    const g = parseGpuQuery("759, 4096, 24\n").?;
-    try std.testing.expectEqual(@as(u64, 759 * 1024 * 1024), g.used);
-    try std.testing.expectEqual(@as(u8, 24), g.busy);
-    try std.testing.expectEqual(@as(u8, 0), parseGpuQuery("1, 2, [N/A]").?.busy);
-    try std.testing.expect(parseGpuQuery("NVIDIA-SMI has failed") == null);
-}
-
-test "parsePmon takes pid and framebuffer columns" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const map = try parsePmon(arena.allocator(),
-        \\# gpu         pid   type     fb   ccpm    command
-        \\    0        983     G    110      0    niri
-        \\    0       1562   C+G     99      0    zed-editor
-        \\    0          -     -      -      -    -
-        \\
-    );
-    try std.testing.expectEqual(@as(usize, 2), map.count());
-    try std.testing.expectEqual(@as(?u64, 110 * 1024 * 1024), map.get(983));
 }

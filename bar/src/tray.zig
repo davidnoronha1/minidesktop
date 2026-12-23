@@ -3,34 +3,18 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const mod = @This();
+const wake = @import("sysinfo").wake;
+const icons = @import("icons.zig");
 
 // ---------------------------------------------------------------------------
-// Public API (matches bar-common.md contract)
+// Public API
 // ---------------------------------------------------------------------------
 
 /// `menu` opens the item's menu, which then appears in its JSON until `menu_close`.
 pub const Kind = enum { activate, secondary, menu, menu_close, scroll };
 
-pub const Status = enum {
-    active,
-    passive,
-    needs_attention,
-
-    pub fn toString(self: Status) []const u8 {
-        return switch (self) {
-            .active => "Active",
-            .passive => "Passive",
-            .needs_attention => "NeedsAttention",
-        };
-    }
-
-    pub fn parse(s: []const u8) Status {
-        if (std.mem.eql(u8, s, "Passive")) return .passive;
-        if (std.mem.eql(u8, s, "NeedsAttention")) return .needs_attention;
-        return .active;
-    }
-};
+/// Named as on the bus and in the JSON.
+pub const Status = enum { Active, Passive, NeedsAttention };
 
 pub const Tray = struct {
     allocator: Allocator,
@@ -38,8 +22,7 @@ pub const Tray = struct {
     on_change: *const fn (ctx: ?*anyopaque) void,
     ctx: ?*anyopaque,
 
-    wake_r: std.posix.fd_t,
-    wake_w: std.posix.fd_t,
+    wake: wake.Wake,
 
     state_mutex: std.Io.Mutex = std.Io.Mutex.init,
     snapshot: []SnapshotItem = &.{},
@@ -49,24 +32,6 @@ pub const Tray = struct {
     stop_requested: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 
     thread: ?std.Thread = null,
-
-    pub const create = mod.create;
-
-    pub fn writeJson(self: *Tray, s: *std.json.Stringify) !void {
-        return mod.writeJson(self, s);
-    }
-
-    pub fn action(self: *Tray, kind: Kind, id: []const u8, delta: i32) void {
-        mod.action(self, kind, id, delta);
-    }
-
-    pub fn click(self: *Tray, id: []const u8, menu_id: i32, label_path: []const u8) void {
-        mod.click(self, id, menu_id, label_path);
-    }
-
-    pub fn destroy(self: *Tray) void {
-        mod.destroy(self);
-    }
 };
 
 pub fn create(
@@ -75,12 +40,8 @@ pub fn create(
     on_change: *const fn (ctx: ?*anyopaque) void,
     ctx: ?*anyopaque,
 ) !*Tray {
-    var fds: [2]std.posix.fd_t = .{ -1, -1 };
-    if (c_pipe2(&fds, O_NONBLOCK | O_CLOEXEC) != 0) return error.PipeFailed;
-    errdefer {
-        _ = std.c.close(fds[0]);
-        _ = std.c.close(fds[1]);
-    }
+    const pipe: wake.Wake = try .init();
+    errdefer pipe.deinit();
 
     const self = try allocator.create(Tray);
     errdefer allocator.destroy(self);
@@ -89,8 +50,7 @@ pub fn create(
         .io = io,
         .on_change = on_change,
         .ctx = ctx,
-        .wake_r = fds[0],
-        .wake_w = fds[1],
+        .wake = pipe,
     };
 
     self.thread = try std.Thread.spawn(.{}, dbusThreadMain, .{self});
@@ -111,13 +71,9 @@ pub fn writeJson(self: *Tray, s: *std.json.Stringify) !void {
         try s.objectField("tooltip");
         try s.write(item.tooltip);
         try s.objectField("icon");
-        if (item.icon) |ic| {
-            try s.write(ic);
-        } else {
-            try s.write(null);
-        }
+        try s.write(item.icon);
         try s.objectField("status");
-        try s.write(item.status.toString());
+        try s.write(item.status);
         try s.objectField("menuOnly");
         try s.write(item.menu_only);
         try s.objectField("hasMenu");
@@ -157,12 +113,12 @@ fn send(self: *Tray, command: Command) void {
         return owned.deinit(self.allocator);
     };
     self.cmd_mutex.unlock(self.io);
-    wakeLoop(self.wake_w);
+    self.wake.signal();
 }
 
 pub fn destroy(self: *Tray) void {
     self.stop_requested.store(true, .release);
-    wakeLoop(self.wake_w);
+    self.wake.signal();
 
     if (self.thread) |t| {
         t.join();
@@ -175,44 +131,13 @@ pub fn destroy(self: *Tray) void {
     for (self.cmds.items) |*cmd| cmd.deinit(self.allocator);
     self.cmds.deinit(self.allocator);
 
-    _ = std.c.close(self.wake_r);
-    _ = std.c.close(self.wake_w);
+    self.wake.deinit();
     self.allocator.destroy(self);
 }
 
 // ---------------------------------------------------------------------------
-// Internal types & C helpers
+// Internal types
 // ---------------------------------------------------------------------------
-
-const O_NONBLOCK: c_int = 0o4000;
-const O_CLOEXEC: c_int = 0o2000000;
-const POLLIN: i16 = 0x0001;
-const POLLERR: i16 = 0x0008;
-const POLLHUP: i16 = 0x0010;
-
-extern "c" fn pipe2(fds: *[2]std.posix.fd_t, flags: c_int) c_int;
-extern "c" fn getpid() std.posix.pid_t;
-
-fn c_pipe2(fds: *[2]std.posix.fd_t, flags: c_int) c_int {
-    return pipe2(fds, flags);
-}
-
-fn dupeZ(allocator: Allocator, s: []const u8) ![:0]u8 {
-    return allocator.dupeSentinel(u8, s, 0);
-}
-
-fn wakeLoop(fd: std.posix.fd_t) void {
-    const b: [1]u8 = .{1};
-    _ = std.c.write(fd, &b, 1);
-}
-
-fn drainWake(fd: std.posix.fd_t) void {
-    var buf: [64]u8 = undefined;
-    while (true) {
-        const n = std.c.read(fd, &buf, buf.len);
-        if (n <= 0) break;
-    }
-}
 
 const SnapshotItem = struct {
     id: []u8,
@@ -325,7 +250,6 @@ fn resolveMenuId(entries: []const MenuEntry, menu_id: i32, label_path: []const u
 
 const DBusConnection = opaque {};
 const DBusMessage = opaque {};
-const DBusPendingCall = opaque {};
 
 const DBusError = extern struct {
     name: ?[*:0]const u8 = null,
@@ -375,15 +299,12 @@ const DBUS_TYPE_DICT_ENTRY: c_int = 'e';
 const DbusFns = struct {
     dbus_error_init: *const fn (*DBusError) callconv(.c) void,
     dbus_error_free: *const fn (*DBusError) callconv(.c) void,
-    dbus_error_is_set: *const fn (*const DBusError) callconv(.c) u32,
 
     dbus_threads_init_default: *const fn () callconv(.c) u32,
-    dbus_free: *const fn (?*anyopaque) callconv(.c) void,
 
     dbus_bus_get_private: *const fn (c_int, *DBusError) callconv(.c) ?*DBusConnection,
     dbus_bus_request_name: *const fn (*DBusConnection, [*:0]const u8, u32, *DBusError) callconv(.c) c_int,
     dbus_bus_add_match: *const fn (*DBusConnection, [*:0]const u8, *DBusError) callconv(.c) void,
-    dbus_bus_get_unique_name: *const fn (*DBusConnection) callconv(.c) ?[*:0]const u8,
 
     dbus_connection_set_exit_on_disconnect: *const fn (*DBusConnection, u32) callconv(.c) void,
     dbus_connection_get_unix_fd: *const fn (*DBusConnection, *c_int) callconv(.c) u32,
@@ -426,24 +347,19 @@ const DbusFns = struct {
 };
 
 const DbusLib = struct {
-    handle: *anyopaque,
+    lib: std.DynLib,
     f: DbusFns,
 
     fn load() ?DbusLib {
-        const handle = std.c.dlopen("libdbus-1.so.3", .{ .LAZY = true }) orelse return null;
+        var lib = std.DynLib.open("libdbus-1.so.3") catch return null;
         var f: DbusFns = undefined;
         inline for (@typeInfo(DbusFns).@"struct".field_names) |name| {
-            const ptr = @call(.never_tail, std.c.dlsym, .{ handle, name.ptr }) orelse {
-                _ = std.c.dlclose(handle);
+            @field(f, name) = lib.lookup(@TypeOf(@field(f, name)), name) orelse {
+                lib.close();
                 return null;
             };
-            @field(f, name) = @ptrCast(@alignCast(ptr));
         }
-        return .{ .handle = handle, .f = f };
-    }
-
-    fn close(self: *DbusLib) void {
-        _ = std.c.dlclose(self.handle);
+        return .{ .lib = lib, .f = f };
     }
 };
 
@@ -479,11 +395,6 @@ fn iterAppendString(d: *const DbusFns, iter: *DBusMessageIter, s_z: [*:0]const u
     return d.dbus_message_iter_append_basic(iter, DBUS_TYPE_STRING, @ptrCast(&p)) != 0;
 }
 
-fn iterAppendObjectPath(d: *const DbusFns, iter: *DBusMessageIter, s_z: [*:0]const u8) bool {
-    var p: [*:0]const u8 = s_z;
-    return d.dbus_message_iter_append_basic(iter, DBUS_TYPE_OBJECT_PATH, @ptrCast(&p)) != 0;
-}
-
 fn iterAppendBool(d: *const DbusFns, iter: *DBusMessageIter, val: bool) bool {
     var v: u32 = if (val) 1 else 0;
     return d.dbus_message_iter_append_basic(iter, DBUS_TYPE_BOOLEAN, @ptrCast(&v)) != 0;
@@ -503,7 +414,7 @@ fn iterAppendU32(d: *const DbusFns, iter: *DBusMessageIter, val: u32) bool {
 // Pure helpers (unit tested below)
 // ---------------------------------------------------------------------------
 
-pub const ServiceAndPath = struct {
+const ServiceAndPath = struct {
     service: []const u8,
     path: []const u8,
 };
@@ -578,13 +489,13 @@ fn isValidPixmap(p: Pixmap) bool {
 fn pickBestPixmap(pixmaps: []const Pixmap) ?usize {
     const target: i32 = 36;
     var best_idx: ?usize = null;
-    var best_diff: i32 = std.math.maxInt(i32);
+    var best_diff: u32 = std.math.maxInt(u32);
     var best_size: i32 = -1;
 
     for (pixmaps, 0..) |p, idx| {
         if (!isValidPixmap(p)) continue;
         const size = @max(p.width, p.height);
-        const diff = if (size >= target) size - target else target - size;
+        const diff = @abs(size - target);
         if (best_idx == null or diff < best_diff or (diff == best_diff and size > best_size)) {
             best_idx = idx;
             best_diff = diff;
@@ -594,65 +505,13 @@ fn pickBestPixmap(pixmaps: []const Pixmap) ?usize {
     return best_idx;
 }
 
-fn crc32(data: []const u8) u32 {
-    var crc: u32 = 0xFFFF_FFFF;
-    for (data) |byte| {
-        crc ^= @as(u32, byte);
-        var j: u8 = 0;
-        while (j < 8) : (j += 1) {
-            if ((crc & 1) != 0) {
-                crc = (crc >> 1) ^ 0xEDB8_8320;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    return crc ^ 0xFFFF_FFFF;
-}
-
-fn adler32(data: []const u8) u32 {
-    const mod_adler: u32 = 65521;
-    var a: u32 = 1;
-    var b: u32 = 0;
-    for (data) |byte| {
-        a = (a + byte) % mod_adler;
-        b = (b + a) % mod_adler;
-    }
-    return (b << 16) | a;
-}
-
-fn appendU32Be(allocator: Allocator, out: *std.ArrayList(u8), v: u32) !void {
-    try out.appendSlice(allocator, &.{
-        @truncate(v >> 24),
-        @truncate(v >> 16),
-        @truncate(v >> 8),
-        @truncate(v),
-    });
-}
-
-fn appendPngChunk(allocator: Allocator, out: *std.ArrayList(u8), chunk_type: *const [4]u8, payload: []const u8) !void {
-    try appendU32Be(allocator, out, @intCast(payload.len));
-    const crc_start = out.items.len;
-    try out.appendSlice(allocator, chunk_type);
-    try out.appendSlice(allocator, payload);
-    const c = crc32(out.items[crc_start..]);
-    try appendU32Be(allocator, out, c);
-}
-
-fn encodeBase64DataUrl(allocator: Allocator, mime: []const u8, raw: []const u8) ![]u8 {
-    const prefix_len = "data:".len + mime.len + ";base64,".len;
-    const enc = std.base64.standard.Encoder;
-    const b64_len = enc.calcSize(raw.len);
-    const buf = try allocator.alloc(u8, prefix_len + b64_len);
-    var pos: usize = 0;
-    @memcpy(buf[pos .. pos + "data:".len], "data:");
-    pos += "data:".len;
-    @memcpy(buf[pos .. pos + mime.len], mime);
-    pos += mime.len;
-    @memcpy(buf[pos .. pos + ";base64,".len], ";base64,");
-    pos += ";base64,".len;
-    _ = enc.encode(buf[pos..], raw);
-    return buf;
+fn appendPngChunk(png: *std.Io.Writer.Allocating, chunk_type: *const [4]u8, payload: []const u8) !void {
+    try png.writer.writeInt(u32, @intCast(payload.len), .big);
+    const crc_start = png.written().len;
+    try png.writer.writeAll(chunk_type);
+    try png.writer.writeAll(payload);
+    const crc = std.hash.Crc32.hash(png.written()[crc_start..]);
+    try png.writer.writeInt(u32, crc, .big);
 }
 
 /// Encode big-endian ARGB32 pixels (SNI IconPixmap) into a `data:image/png;base64,...` URL
@@ -684,56 +543,29 @@ fn encodeArgb32ToPngDataUrl(allocator: Allocator, width: usize, height: usize, a
         }
     }
 
-    // Wrap raw scanlines in zlib stream with stored deflate blocks (max 65535 bytes each).
-    var zbuf: std.ArrayList(u8) = .empty;
-    defer zbuf.deinit(allocator);
-    try zbuf.appendSlice(allocator, &.{ 0x78, 0x01 }); // CMF=8/CINFO=7, FLG=no dict/check
+    var zlib: std.Io.Writer.Allocating = .init(allocator);
+    defer zlib.deinit();
+    var stored = try std.compress.flate.Compress.Raw.init(&zlib.writer, &.{}, .zlib);
+    try stored.writer.writeAll(raw);
+    try stored.finish();
 
-    var off: usize = 0;
-    while (true) {
-        const remaining = raw.len - off;
-        const block_len: usize = @min(remaining, 65535);
-        const is_final: u8 = if (off + block_len >= raw.len) 1 else 0;
-        const len16: u16 = @intCast(block_len);
-        const nlen16: u16 = ~len16;
-        try zbuf.appendSlice(allocator, &.{
-            is_final,
-            @truncate(len16),
-            @truncate(len16 >> 8),
-            @truncate(nlen16),
-            @truncate(nlen16 >> 8),
-        });
-        try zbuf.appendSlice(allocator, raw[off .. off + block_len]);
-        off += block_len;
-        if (is_final != 0) break;
-    }
-    try appendU32Be(allocator, &zbuf, adler32(raw));
-
-    var png: std.ArrayList(u8) = .empty;
-    defer png.deinit(allocator);
-    try png.appendSlice(allocator, &.{ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' });
+    var png: std.Io.Writer.Allocating = .init(allocator);
+    defer png.deinit();
+    try png.writer.writeAll(&.{ 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' });
 
     var ihdr: [13]u8 = undefined;
-    const w32: u32 = @intCast(width);
-    const h32: u32 = @intCast(height);
-    ihdr[0] = @truncate(w32 >> 24);
-    ihdr[1] = @truncate(w32 >> 16);
-    ihdr[2] = @truncate(w32 >> 8);
-    ihdr[3] = @truncate(w32);
-    ihdr[4] = @truncate(h32 >> 24);
-    ihdr[5] = @truncate(h32 >> 16);
-    ihdr[6] = @truncate(h32 >> 8);
-    ihdr[7] = @truncate(h32);
+    std.mem.writeInt(u32, ihdr[0..4], @intCast(width), .big);
+    std.mem.writeInt(u32, ihdr[4..8], @intCast(height), .big);
     ihdr[8] = 8; // bit depth
     ihdr[9] = 6; // color type RGBA
     ihdr[10] = 0; // compression
     ihdr[11] = 0; // filter
     ihdr[12] = 0; // interlace
-    try appendPngChunk(allocator, &png, "IHDR", &ihdr);
-    try appendPngChunk(allocator, &png, "IDAT", zbuf.items);
-    try appendPngChunk(allocator, &png, "IEND", &.{});
+    try appendPngChunk(&png, "IHDR", &ihdr);
+    try appendPngChunk(&png, "IDAT", zlib.written());
+    try appendPngChunk(&png, "IEND", &.{});
 
-    return encodeBase64DataUrl(allocator, "image/png", png.items);
+    return icons.encodeDataUrl(allocator, "image/png", png.written());
 }
 
 // ---------------------------------------------------------------------------
@@ -751,25 +583,11 @@ const icon_categories = [_][]const u8{
 const icon_themes = [_][]const u8{ "hicolor", "Papirus", "Adwaita" };
 const icon_exts = [_][]const u8{ ".svg", ".png" };
 
-fn mimeForPath(path: []const u8) ?[]const u8 {
-    if (std.ascii.endsWithIgnoreCase(path, ".svg")) return "image/svg+xml";
-    if (std.ascii.endsWithIgnoreCase(path, ".png")) return "image/png";
-    return null;
-}
-
-fn tryReadIconFile(allocator: Allocator, io: std.Io, path: []const u8) !?[]u8 {
-    const mime = mimeForPath(path) orelse return null;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_icon_file_bytes)) catch return null;
-    defer allocator.free(bytes);
-    if (bytes.len == 0) return null;
-    return try encodeBase64DataUrl(allocator, mime, bytes);
-}
-
 fn tryIconDirect(allocator: Allocator, io: std.Io, dir: []const u8, icon_name: []const u8) !?[]u8 {
     for (icon_exts) |ext| {
         const p = try std.fmt.allocPrint(allocator, "{s}/{s}{s}", .{ dir, icon_name, ext });
         defer allocator.free(p);
-        if (try tryReadIconFile(allocator, io, p)) |url| return url;
+        if (icons.loadIconDataUrl(allocator, io, p, max_icon_file_bytes)) |url| return url;
     }
     return null;
 }
@@ -780,7 +598,7 @@ fn tryIconInTheme(allocator: Allocator, io: std.Io, theme_dir: []const u8, icon_
             for (icon_exts) |ext| {
                 const p = try std.fmt.allocPrint(allocator, "{s}/{s}/{s}/{s}{s}", .{ theme_dir, sz, cat, icon_name, ext });
                 defer allocator.free(p);
-                if (try tryReadIconFile(allocator, io, p)) |url| return url;
+                if (icons.loadIconDataUrl(allocator, io, p, max_icon_file_bytes)) |url| return url;
             }
         }
     }
@@ -809,7 +627,12 @@ fn resolveIconDataUrl(
     if (std.mem.indexOf(u8, icon_name, "..") != null) return null;
 
     if (icon_name[0] == '/') {
-        return tryReadIconFile(allocator, io, icon_name);
+        for (icon_exts) |ext| {
+            if (std.ascii.endsWithIgnoreCase(icon_name, ext)) {
+                return icons.loadIconDataUrl(allocator, io, icon_name, max_icon_file_bytes);
+            }
+        }
+        return null;
     }
 
     if (theme_path.len > 0) {
@@ -852,7 +675,7 @@ const TrackedItem = struct {
 
     title: []u8,
     tooltip: []u8,
-    status: Status = .active,
+    status: Status = .Active,
     icon: ?[]u8 = null,
     menu_only: bool = false,
     menu_path: []u8,
@@ -953,7 +776,7 @@ const LoopState = struct {
     fn getNameOwner(self: *LoopState, name: []const u8) ?[]u8 {
         if (name.len == 0) return null;
         if (name[0] == ':') return self.allocator.dupe(u8, name) catch null;
-        const name_z = dupeZ(self.allocator, name) catch return null;
+        const name_z = self.allocator.dupeSentinel(u8, name, 0) catch return null;
         defer self.allocator.free(name_z);
         const msg = self.d.dbus_message_new_method_call(dbus_name, dbus_path, dbus_name, "GetNameOwner") orelse return null;
         defer self.d.dbus_message_unref(msg);
@@ -997,7 +820,6 @@ const LoopState = struct {
             self.allocator.dupe(u8, sp.service) catch return
         else
             std.fmt.allocPrint(self.allocator, "{s}{s}", .{ sp.service, sp.path }) catch return;
-        errdefer self.allocator.free(id);
 
         // Avoid duplicate IDs.
         if (self.findItemById(id) != null) {
@@ -1009,14 +831,12 @@ const LoopState = struct {
             self.allocator.free(id);
             return;
         };
-        errdefer self.allocator.free(service);
 
         const path = self.allocator.dupe(u8, sp.path) catch {
             self.allocator.free(id);
             self.allocator.free(service);
             return;
         };
-        errdefer self.allocator.free(path);
 
         const owner = self.getNameOwner(sp.service) orelse self.allocator.dupe(u8, sp.service) catch {
             self.allocator.free(id);
@@ -1024,7 +844,6 @@ const LoopState = struct {
             self.allocator.free(path);
             return;
         };
-        errdefer self.allocator.free(owner);
 
         const empty1 = self.allocator.dupe(u8, "") catch return;
         const empty2 = self.allocator.dupe(u8, "") catch {
@@ -1058,12 +877,14 @@ const LoopState = struct {
         };
     }
 
-    fn removeItemsForName(self: *LoopState, name: []const u8) void {
-        // Tracked items
+    /// The tracked items of a bus name; with `path`, only the one there.
+    fn removeItems(self: *LoopState, name: []const u8, path: ?[]const u8) void {
         var i: usize = 0;
         while (i < self.items.items.len) {
             const it = &self.items.items[i];
-            if (std.mem.eql(u8, it.service, name) or std.mem.eql(u8, it.owner, name)) {
+            if ((path == null or std.mem.eql(u8, it.path, path.?)) and
+                (std.mem.eql(u8, it.service, name) or std.mem.eql(u8, it.owner, name)))
+            {
                 var removed = self.items.orderedRemove(i);
                 removed.deinit(self.allocator);
                 self.snapshot_dirty = true;
@@ -1071,6 +892,10 @@ const LoopState = struct {
                 i += 1;
             }
         }
+    }
+
+    fn removeItemsForName(self: *LoopState, name: []const u8) void {
+        self.removeItems(name, null);
 
         // Watcher list
         var wi: usize = 0;
@@ -1127,7 +952,7 @@ const LoopState = struct {
     fn emitWatcherItemSignal(self: *LoopState, member: [*:0]const u8, item: []const u8) void {
         const sig = self.d.dbus_message_new_signal(watcher_path, watcher_iface, member) orelse return;
         defer self.d.dbus_message_unref(sig);
-        const item_z = dupeZ(self.allocator, item) catch return;
+        const item_z = self.allocator.dupeSentinel(u8, item, 0) catch return;
         defer self.allocator.free(item_z);
         var app: DBusMessageIter = .{};
         self.d.dbus_message_iter_init_append(sig, &app);
@@ -1175,8 +1000,10 @@ const LoopState = struct {
         }
     }
 
-    fn readPixmaps(self: *LoopState, arr_iter: *DBusMessageIter, out: *std.ArrayList(Pixmap)) void {
-        var cur = arr_iter.*;
+    fn readPixmaps(self: *LoopState, arena: Allocator, val_iter: *DBusMessageIter, out: *std.ArrayList(Pixmap)) void {
+        if (self.d.dbus_message_iter_get_arg_type(val_iter) != DBUS_TYPE_ARRAY) return;
+        var cur: DBusMessageIter = .{};
+        self.d.dbus_message_iter_recurse(val_iter, &cur);
         while (self.d.dbus_message_iter_get_arg_type(&cur) == DBUS_TYPE_STRUCT) {
             var st: DBusMessageIter = .{};
             self.d.dbus_message_iter_recurse(&cur, &st);
@@ -1186,20 +1013,10 @@ const LoopState = struct {
                 if (self.d.dbus_message_iter_next(&st) != 0 and
                     self.d.dbus_message_iter_get_arg_type(&st) == DBUS_TYPE_ARRAY)
                 {
-                    var bytes_iter: DBusMessageIter = .{};
-                    self.d.dbus_message_iter_recurse(&st, &bytes_iter);
-                    if (self.d.dbus_message_iter_get_arg_type(&bytes_iter) == 'y') {
-                        var ptr: ?[*]const u8 = null;
-                        var n_elem: c_int = 0;
-                        self.d.dbus_message_iter_get_fixed_array(&bytes_iter, @ptrCast(&ptr), &n_elem);
-                        if (ptr != null and n_elem > 0 and w > 0 and h > 0 and w <= 512 and h <= 512) {
-                            const len: usize = @intCast(n_elem);
-                            const dup = self.allocator.dupe(u8, ptr.?[0..len]) catch break;
-                            out.append(self.allocator, .{ .width = w, .height = h, .data = dup }) catch {
-                                self.allocator.free(dup);
-                                break;
-                            };
-                        }
+                    const bytes = self.readBytes(&st, std.math.maxInt(c_int));
+                    if (bytes.len > 0 and w > 0 and h > 0 and w <= 512 and h <= 512) {
+                        const dup = arena.dupe(u8, bytes) catch break;
+                        out.append(arena, .{ .width = w, .height = h, .data = dup }) catch break;
                     }
                 }
             }
@@ -1207,50 +1024,46 @@ const LoopState = struct {
         }
     }
 
-    fn applyItemProperty(
-        self: *LoopState,
-        key: []const u8,
-        val_iter: *DBusMessageIter,
-        title: *[]u8,
-        tooltip_title: *[]u8,
-        tooltip_desc: *[]u8,
-        status: *Status,
-        icon_name: *[]u8,
-        icon_theme_path: *[]u8,
-        attention_icon_name: *[]u8,
-        menu_only: *bool,
-        menu_path: *[]u8,
-        icon_pixmaps: *std.ArrayList(Pixmap),
-        attention_pixmaps: *std.ArrayList(Pixmap),
-    ) void {
+    /// What an item's properties say about it, held in the arena of one refresh.
+    const Props = struct {
+        title: []const u8,
+        tooltip_title: []const u8 = "",
+        tooltip_desc: []const u8 = "",
+        status: Status,
+        icon_name: []const u8 = "",
+        icon_theme_path: []const u8 = "",
+        attention_icon_name: []const u8 = "",
+        menu_only: bool,
+        menu_path: []const u8,
+        icon_pixmaps: std.ArrayList(Pixmap) = .empty,
+        attention_pixmaps: std.ArrayList(Pixmap) = .empty,
+    };
+
+    /// Copy the string at `iter` into `dst`; anything else leaves it as it is.
+    fn readInto(self: *LoopState, arena: Allocator, iter: *DBusMessageIter, dst: *[]const u8) void {
+        const value = iterReadString(self.d, iter) orelse return;
+        dst.* = arena.dupe(u8, value) catch return;
+    }
+
+    fn applyItemProperty(self: *LoopState, arena: Allocator, key: []const u8, val_iter: *DBusMessageIter, p: *Props) void {
         if (std.mem.eql(u8, key, "Title")) {
-            if (iterReadString(self.d, val_iter)) |v| {
-                self.replaceStr(title, v);
-            }
+            self.readInto(arena, val_iter, &p.title);
         } else if (std.mem.eql(u8, key, "Status")) {
             if (iterReadString(self.d, val_iter)) |v| {
-                status.* = Status.parse(v);
+                p.status = std.meta.stringToEnum(Status, v) orelse .Active;
             }
         } else if (std.mem.eql(u8, key, "IconName")) {
-            if (iterReadString(self.d, val_iter)) |v| {
-                self.replaceStr(icon_name, v);
-            }
+            self.readInto(arena, val_iter, &p.icon_name);
         } else if (std.mem.eql(u8, key, "IconThemePath")) {
-            if (iterReadString(self.d, val_iter)) |v| {
-                self.replaceStr(icon_theme_path, v);
-            }
+            self.readInto(arena, val_iter, &p.icon_theme_path);
         } else if (std.mem.eql(u8, key, "AttentionIconName")) {
-            if (iterReadString(self.d, val_iter)) |v| {
-                self.replaceStr(attention_icon_name, v);
-            }
+            self.readInto(arena, val_iter, &p.attention_icon_name);
         } else if (std.mem.eql(u8, key, "ItemIsMenu")) {
             if (iterReadBool(self.d, val_iter)) |v| {
-                menu_only.* = v;
+                p.menu_only = v;
             }
         } else if (std.mem.eql(u8, key, "Menu")) {
-            if (iterReadString(self.d, val_iter)) |v| {
-                self.replaceStr(menu_path, v);
-            }
+            self.readInto(arena, val_iter, &p.menu_path);
         } else if (std.mem.eql(u8, key, "ToolTip")) {
             if (self.d.dbus_message_iter_get_arg_type(val_iter) == DBUS_TYPE_STRUCT) {
                 var st: DBusMessageIter = .{};
@@ -1259,73 +1072,43 @@ const LoopState = struct {
                 if (self.d.dbus_message_iter_next(&st) != 0 and
                     self.d.dbus_message_iter_next(&st) != 0)
                 {
-                    if (iterReadString(self.d, &st)) |tt| {
-                        self.replaceStr(tooltip_title, tt);
-                    }
+                    self.readInto(arena, &st, &p.tooltip_title);
                     if (self.d.dbus_message_iter_next(&st) != 0) {
-                        if (iterReadString(self.d, &st)) |td| {
-                            self.replaceStr(tooltip_desc, td);
-                        }
+                        self.readInto(arena, &st, &p.tooltip_desc);
                     }
                 }
             }
         } else if (std.mem.eql(u8, key, "IconPixmap")) {
-            if (self.d.dbus_message_iter_get_arg_type(val_iter) == DBUS_TYPE_ARRAY) {
-                var arr: DBusMessageIter = .{};
-                self.d.dbus_message_iter_recurse(val_iter, &arr);
-                self.readPixmaps(&arr, icon_pixmaps);
-            }
+            self.readPixmaps(arena, val_iter, &p.icon_pixmaps);
         } else if (std.mem.eql(u8, key, "AttentionIconPixmap")) {
-            if (self.d.dbus_message_iter_get_arg_type(val_iter) == DBUS_TYPE_ARRAY) {
-                var arr: DBusMessageIter = .{};
-                self.d.dbus_message_iter_recurse(val_iter, &arr);
-                self.readPixmaps(&arr, attention_pixmaps);
-            }
+            self.readPixmaps(arena, val_iter, &p.attention_pixmaps);
         }
     }
 
-    fn replaceStr(self: *LoopState, dst: *[]u8, val: []const u8) void {
-        const dup = self.allocator.dupe(u8, val) catch return;
-        self.allocator.free(dst.*);
-        dst.* = dup;
+    fn pixmapUrl(self: *LoopState, pixmaps: []const Pixmap) ?[]u8 {
+        const p = pixmaps[pickBestPixmap(pixmaps) orelse return null];
+        return encodeArgb32ToPngDataUrl(self.allocator, @intCast(p.width), @intCast(p.height), p.data) catch null;
     }
 
     fn refreshItem(self: *LoopState, idx: usize) void {
         var it = &self.items.items[idx];
         it.dirty = false;
 
-        const dest_z = dupeZ(self.allocator, it.service) catch return;
+        const dest_z = self.allocator.dupeSentinel(u8, it.service, 0) catch return;
         defer self.allocator.free(dest_z);
-        const path_z = dupeZ(self.allocator, it.path) catch return;
+        const path_z = self.allocator.dupeSentinel(u8, it.path, 0) catch return;
         defer self.allocator.free(path_z);
 
-        var title = self.allocator.dupe(u8, it.title) catch return;
-        errdefer self.allocator.free(title);
-        var tooltip_title = self.allocator.dupe(u8, "") catch return;
-        defer self.allocator.free(tooltip_title);
-        var tooltip_desc = self.allocator.dupe(u8, "") catch return;
-        defer self.allocator.free(tooltip_desc);
-        var status = it.status;
-        var icon_name = self.allocator.dupe(u8, "") catch return;
-        defer self.allocator.free(icon_name);
-        var icon_theme_path = self.allocator.dupe(u8, "") catch return;
-        defer self.allocator.free(icon_theme_path);
-        var attention_icon_name = self.allocator.dupe(u8, "") catch return;
-        defer self.allocator.free(attention_icon_name);
-        var menu_only = it.menu_only;
-        var menu_path = self.allocator.dupe(u8, it.menu_path) catch return;
-        errdefer self.allocator.free(menu_path);
+        var scratch: std.heap.ArenaAllocator = .init(self.allocator);
+        defer scratch.deinit();
+        const arena = scratch.allocator();
 
-        var icon_pixmaps: std.ArrayList(Pixmap) = .empty;
-        defer {
-            for (icon_pixmaps.items) |p| self.allocator.free(p.data);
-            icon_pixmaps.deinit(self.allocator);
-        }
-        var attention_pixmaps: std.ArrayList(Pixmap) = .empty;
-        defer {
-            for (attention_pixmaps.items) |p| self.allocator.free(p.data);
-            attention_pixmaps.deinit(self.allocator);
-        }
+        var props: Props = .{
+            .title = it.title,
+            .status = it.status,
+            .menu_only = it.menu_only,
+            .menu_path = it.menu_path,
+        };
 
         var got_any = false;
         if (self.d.dbus_message_new_method_call(dest_z.ptr, path_z.ptr, props_iface, "GetAll")) |msg| {
@@ -1350,21 +1133,7 @@ const LoopState = struct {
                                 {
                                     var v: DBusMessageIter = .{};
                                     self.d.dbus_message_iter_recurse(&entry, &v);
-                                    self.applyItemProperty(
-                                        key,
-                                        &v,
-                                        &title,
-                                        &tooltip_title,
-                                        &tooltip_desc,
-                                        &status,
-                                        &icon_name,
-                                        &icon_theme_path,
-                                        &attention_icon_name,
-                                        &menu_only,
-                                        &menu_path,
-                                        &icon_pixmaps,
-                                        &attention_pixmaps,
-                                    );
+                                    self.applyItemProperty(arena, key, &v, &props);
                                     got_any = true;
                                 }
                             }
@@ -1395,46 +1164,34 @@ const LoopState = struct {
                 {
                     var v: DBusMessageIter = .{};
                     self.d.dbus_message_iter_recurse(&iter, &v);
-                    self.applyItemProperty(
-                        std.mem.span(pname),
-                        &v,
-                        &title,
-                        &tooltip_title,
-                        &tooltip_desc,
-                        &status,
-                        &icon_name,
-                        &icon_theme_path,
-                        &attention_icon_name,
-                        &menu_only,
-                        &menu_path,
-                        &icon_pixmaps,
-                        &attention_pixmaps,
-                    );
+                    self.applyItemProperty(arena, std.mem.span(pname), &v, &props);
                 }
             }
         }
 
-        const tooltip = formatTooltip(self.allocator, tooltip_title, tooltip_desc) catch (self.allocator.dupe(u8, "") catch return);
+        const title = self.allocator.dupe(u8, props.title) catch return;
+        const menu_path = self.allocator.dupe(u8, props.menu_path) catch return self.allocator.free(title);
+        const tooltip = formatTooltip(self.allocator, props.tooltip_title, props.tooltip_desc) catch
+            (self.allocator.dupe(u8, "") catch {
+                self.allocator.free(title);
+                return self.allocator.free(menu_path);
+            });
+        const status = props.status;
+        const menu_only = props.menu_only;
 
         // Resolve icon data URL.
         var icon_url: ?[]u8 = null;
-        if (status == .needs_attention and attention_icon_name.len > 0) {
-            icon_url = resolveIconDataUrl(self.allocator, self.tray.io, attention_icon_name, icon_theme_path, self.home, self.xdg_data_home) catch null;
+        if (status == .NeedsAttention and props.attention_icon_name.len > 0) {
+            icon_url = resolveIconDataUrl(self.allocator, self.tray.io, props.attention_icon_name, props.icon_theme_path, self.home, self.xdg_data_home) catch null;
         }
-        if (icon_url == null and status == .needs_attention) {
-            if (pickBestPixmap(attention_pixmaps.items)) |pi| {
-                const p = attention_pixmaps.items[pi];
-                icon_url = encodeArgb32ToPngDataUrl(self.allocator, @intCast(p.width), @intCast(p.height), p.data) catch null;
-            }
+        if (icon_url == null and status == .NeedsAttention) {
+            icon_url = self.pixmapUrl(props.attention_pixmaps.items);
         }
-        if (icon_url == null and icon_name.len > 0) {
-            icon_url = resolveIconDataUrl(self.allocator, self.tray.io, icon_name, icon_theme_path, self.home, self.xdg_data_home) catch null;
+        if (icon_url == null and props.icon_name.len > 0) {
+            icon_url = resolveIconDataUrl(self.allocator, self.tray.io, props.icon_name, props.icon_theme_path, self.home, self.xdg_data_home) catch null;
         }
         if (icon_url == null) {
-            if (pickBestPixmap(icon_pixmaps.items)) |pi| {
-                const p = icon_pixmaps.items[pi];
-                icon_url = encodeArgb32ToPngDataUrl(self.allocator, @intCast(p.width), @intCast(p.height), p.data) catch null;
-            }
+            icon_url = self.pixmapUrl(props.icon_pixmaps.items);
         }
 
         const old_icon_eq = (it.icon == null and icon_url == null) or
@@ -1467,11 +1224,6 @@ const LoopState = struct {
         self.snapshot_dirty = false;
 
         var new_snap: std.ArrayList(SnapshotItem) = .empty;
-        errdefer {
-            for (new_snap.items) |*s| s.deinit(self.allocator);
-            new_snap.deinit(self.allocator);
-        }
-
         for (self.items.items) |it| {
             if (!it.loaded) continue;
             const id = self.allocator.dupe(u8, it.id) catch continue;
@@ -1528,7 +1280,7 @@ const LoopState = struct {
             var arr: DBusMessageIter = .{};
             if (self.d.dbus_message_iter_open_container(&v, DBUS_TYPE_ARRAY, "s", &arr) == 0) return false;
             for (self.watcher_items.items) |it| {
-                const it_z = dupeZ(self.allocator, it) catch continue;
+                const it_z = self.allocator.dupeSentinel(u8, it, 0) catch continue;
                 defer self.allocator.free(it_z);
                 _ = iterAppendString(self.d, &arr, it_z.ptr);
             }
@@ -1736,21 +1488,7 @@ const LoopState = struct {
             var iter: DBusMessageIter = .{};
             if (self.d.dbus_message_iter_init(msg, &iter) == 0) return;
             const raw = iterReadString(self.d, &iter) orelse return;
-            if (parseServiceAndPath(raw, "")) |sp| {
-                var i: usize = 0;
-                while (i < self.items.items.len) {
-                    const it = &self.items.items[i];
-                    if (std.mem.eql(u8, it.path, sp.path) and
-                        (std.mem.eql(u8, it.service, sp.service) or std.mem.eql(u8, it.owner, sp.service)))
-                    {
-                        var removed = self.items.orderedRemove(i);
-                        removed.deinit(self.allocator);
-                        self.snapshot_dirty = true;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
+            if (parseServiceAndPath(raw, "")) |sp| self.removeItems(sp.service, sp.path);
             return;
         }
 
@@ -1792,9 +1530,9 @@ const LoopState = struct {
     }
 
     fn sendSniSimpleAction(self: *LoopState, service: []const u8, path: []const u8, method: [*:0]const u8, scroll_delta: ?i32) void {
-        const dest_z = dupeZ(self.allocator, service) catch return;
+        const dest_z = self.allocator.dupeSentinel(u8, service, 0) catch return;
         defer self.allocator.free(dest_z);
-        const path_z = dupeZ(self.allocator, path) catch return;
+        const path_z = self.allocator.dupeSentinel(u8, path, 0) catch return;
         defer self.allocator.free(path_z);
 
         const msg = self.d.dbus_message_new_method_call(dest_z.ptr, path_z.ptr, sni_iface, method) orelse return;
@@ -1817,9 +1555,9 @@ const LoopState = struct {
     /// on left click instead.
     fn activate(self: *LoopState, idx: usize) void {
         const it = &self.items.items[idx];
-        const dest_z = dupeZ(self.allocator, it.service) catch return;
+        const dest_z = self.allocator.dupeSentinel(u8, it.service, 0) catch return;
         defer self.allocator.free(dest_z);
-        const path_z = dupeZ(self.allocator, it.path) catch return;
+        const path_z = self.allocator.dupeSentinel(u8, it.path, 0) catch return;
         defer self.allocator.free(path_z);
 
         const msg = self.d.dbus_message_new_method_call(dest_z.ptr, path_z.ptr, sni_iface, "Activate") orelse return;
@@ -1842,9 +1580,9 @@ const LoopState = struct {
     fn sendMenuClick(self: *LoopState, idx: usize, chosen_id: i32, label_path: []const u8) void {
         const it = &self.items.items[idx];
         if (it.menu_path.len == 0 or label_path.len == 0) return;
-        const dest_z = dupeZ(self.allocator, it.service) catch return;
+        const dest_z = self.allocator.dupeSentinel(u8, it.service, 0) catch return;
         defer self.allocator.free(dest_z);
-        const path_z = dupeZ(self.allocator, it.menu_path) catch return;
+        const path_z = self.allocator.dupeSentinel(u8, it.menu_path, 0) catch return;
         defer self.allocator.free(path_z);
 
         var entries: std.ArrayList(MenuEntry) = .empty;
@@ -1929,7 +1667,7 @@ const LoopState = struct {
                                 icon_name = "";
                             }
                         } else if (std.mem.eql(u8, key, "icon-data")) {
-                            icon_data = self.readBytes(&v);
+                            icon_data = self.readBytes(&v, 64 * 1024);
                         } else if (std.mem.eql(u8, key, "children-display")) {
                             const cd = iterReadString(self.d, &v) orelse "";
                             is_submenu = std.mem.eql(u8, cd, "submenu");
@@ -1958,7 +1696,7 @@ const LoopState = struct {
             if (cleaned.len == 0) return;
             label_path = std.fmt.allocPrint(self.allocator, "{s}\x1f{s}", .{ parent_path, cleaned }) catch return;
             const icon: ?[]u8 = if (icon_data.len > 0)
-                encodeBase64DataUrl(self.allocator, "image/png", icon_data) catch null
+                icons.encodeDataUrl(self.allocator, "image/png", icon_data) catch null
             else
                 resolveIconDataUrl(self.allocator, self.tray.io, icon_name, "", self.home, self.xdg_data_home) catch null;
             defer if (icon) |ic| self.allocator.free(ic);
@@ -2001,8 +1739,8 @@ const LoopState = struct {
         entries.append(self.allocator, owned) catch owned.deinit(self.allocator);
     }
 
-    /// The bytes of an `ay`, borrowed from the message.
-    fn readBytes(self: *LoopState, iter: *DBusMessageIter) []const u8 {
+    /// The bytes of an `ay`, borrowed from the message; empty if there are more than `max`.
+    fn readBytes(self: *LoopState, iter: *DBusMessageIter, max: c_int) []const u8 {
         if (self.d.dbus_message_iter_get_arg_type(iter) != DBUS_TYPE_ARRAY) return "";
         var bytes: DBusMessageIter = .{};
         self.d.dbus_message_iter_recurse(iter, &bytes);
@@ -2010,7 +1748,7 @@ const LoopState = struct {
         var ptr: ?[*]const u8 = null;
         var len: c_int = 0;
         self.d.dbus_message_iter_get_fixed_array(&bytes, @ptrCast(&ptr), &len);
-        if (ptr == null or len <= 0 or len > 64 * 1024) return "";
+        if (ptr == null or len <= 0 or len > max) return "";
         return ptr.?[0..@intCast(len)];
     }
 
@@ -2064,9 +1802,9 @@ const LoopState = struct {
     /// The item's menu as JSON, or null if it has none.
     fn menuJson(self: *LoopState, it: *const TrackedItem, about_to_show: bool) ?[]u8 {
         if (it.menu_path.len == 0) return null;
-        const dest_z = dupeZ(self.allocator, it.service) catch return null;
+        const dest_z = self.allocator.dupeSentinel(u8, it.service, 0) catch return null;
         defer self.allocator.free(dest_z);
-        const path_z = dupeZ(self.allocator, it.menu_path) catch return null;
+        const path_z = self.allocator.dupeSentinel(u8, it.menu_path, 0) catch return null;
         defer self.allocator.free(path_z);
 
         if (about_to_show) self.aboutToShow(dest_z.ptr, path_z.ptr, 0);
@@ -2136,7 +1874,7 @@ const LoopState = struct {
 
 fn dbusThreadMain(tray: *Tray) void {
     var lib = DbusLib.load() orelse return;
-    defer lib.close();
+    defer lib.lib.close();
     const d = &lib.f;
 
     _ = d.dbus_threads_init_default();
@@ -2158,7 +1896,7 @@ fn dbusThreadMain(tray: *Tray) void {
     var dbus_fd: c_int = -1;
     if (d.dbus_connection_get_unix_fd(conn, &dbus_fd) == 0 or dbus_fd < 0) return;
 
-    const host_name = std.fmt.allocPrintSentinel(tray.allocator, "org.kde.StatusNotifierHost-{d}-1", .{getpid()}, 0) catch return;
+    const host_name = std.fmt.allocPrintSentinel(tray.allocator, "org.kde.StatusNotifierHost-{d}-1", .{std.c.getpid()}, 0) catch return;
 
     const home: ?[]const u8 = if (std.c.getenv("HOME")) |p| std.mem.span(p) else null;
     const xdg_data_home: ?[]const u8 = if (std.c.getenv("XDG_DATA_HOME")) |p| std.mem.span(p) else null;
@@ -2254,10 +1992,7 @@ fn dbusThreadMain(tray: *Tray) void {
         if (d.dbus_connection_get_is_connected(conn) == 0) break;
 
         // 6. Wait for wake pipe or D-Bus socket activity.
-        var pollfds = [2]std.posix.pollfd{
-            .{ .fd = tray.wake_r, .events = POLLIN, .revents = 0 },
-            .{ .fd = dbus_fd, .events = POLLIN, .revents = 0 },
-        };
+        var pollfds = [2]std.posix.pollfd{ tray.wake.pollfd(), wake.readable(dbus_fd) };
         // Sleep until there is something to do. A blocking call may already have queued signals
         // (dispatch status 0 = data remains), which the socket would not report again.
         const timeout_ms: c_int = if (d.dbus_connection_get_dispatch_status(conn) == 0)
@@ -2265,10 +2000,10 @@ fn dbusThreadMain(tray: *Tray) void {
         else if (d.dbus_connection_has_messages_to_send(conn) != 0) 10 else -1;
         const prc = std.c.poll(&pollfds, 2, timeout_ms);
         if (prc > 0) {
-            if ((pollfds[0].revents & POLLIN) != 0) {
-                drainWake(tray.wake_r);
+            if ((pollfds[0].revents & std.posix.POLL.IN) != 0) {
+                tray.wake.clear();
             }
-            if ((pollfds[1].revents & (POLLERR | POLLHUP)) != 0 and d.dbus_connection_get_is_connected(conn) == 0) {
+            if ((pollfds[1].revents & (std.posix.POLL.ERR | std.posix.POLL.HUP)) != 0 and d.dbus_connection_get_is_connected(conn) == 0) {
                 break;
             }
         }
@@ -2370,11 +2105,6 @@ test "pickBestPixmap picks valid size closest to 36px" {
     try std.testing.expect(pickBestPixmap(&.{}) == null);
 }
 
-test "crc32 and adler32 match standard test vectors" {
-    try std.testing.expectEqual(@as(u32, 0xCBF43926), crc32("123456789"));
-    try std.testing.expectEqual(@as(u32, 0x091E01DE), adler32("123456789"));
-}
-
 test "encodeArgb32ToPngDataUrl produces valid PNG data URL" {
     const alloc = std.testing.allocator;
     // 2x1 ARGB32 big-endian: opaque red, half-transparent green
@@ -2400,6 +2130,14 @@ test "encodeArgb32ToPngDataUrl produces valid PNG data URL" {
     // IHDR chunk length=13, type="IHDR", width=2, height=1, depth=8, color=6
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 13, 'I', 'H', 'D', 'R' }, png[8..16]);
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0, 0, 0 }, png[16..29]);
+    // The IDAT payload is a zlib stream of the filtered RGBA rows.
+    const idat_len = std.mem.readInt(u32, png[33..37], .big);
+    var compressed: std.Io.Reader = .fixed(png[41..][0..idat_len]);
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var inflate: std.compress.flate.Decompress = .init(&compressed, .zlib, &window);
+    var rows: [9]u8 = undefined;
+    try inflate.reader.readSliceAll(&rows);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0xFF, 0, 0, 0xFF, 0, 0xFF, 0, 0x80 }, &rows);
     // IEND chunk at tail
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82 }, png[png.len - 12 ..]);
 }
@@ -2441,7 +2179,7 @@ test "writeJson emits expected state schema" {
         .title = try alloc.dupe(u8, "Example"),
         .tooltip = try alloc.dupe(u8, "Example — Ready"),
         .icon = try alloc.dupe(u8, "data:image/svg+xml;base64,PHN2Zy8+"),
-        .status = .needs_attention,
+        .status = .NeedsAttention,
         .menu_only = true,
     };
     defer freeSnapshot(alloc, snap);
@@ -2451,8 +2189,7 @@ test "writeJson emits expected state schema" {
         .io = io,
         .on_change = noop,
         .ctx = null,
-        .wake_r = -1,
-        .wake_w = -1,
+        .wake = undefined,
         .snapshot = snap,
     };
 
@@ -2465,11 +2202,4 @@ test "writeJson emits expected state schema" {
         \\[{"id":":1.42/org/example/sni","title":"Example","tooltip":"Example — Ready","icon":"data:image/svg+xml;base64,PHN2Zy8+","status":"NeedsAttention","menuOnly":true,"hasMenu":false,"menu":null}]
     ;
     try std.testing.expectEqualStrings(expected, out.written());
-}
-
-test "public API compiles" {
-    _ = &create;
-    _ = &writeJson;
-    _ = &action;
-    _ = &destroy;
 }

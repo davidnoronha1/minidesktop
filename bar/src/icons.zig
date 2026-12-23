@@ -101,7 +101,7 @@ pub const IconCache = struct {
     pub fn resolve(self: *IconCache, allocator: Allocator, app_id: []const u8) ?[]u8 {
         if (app_id.len == 0) return null;
 
-        self.mutex.lock(self.io) catch return null;
+        self.mutex.lockUncancelable(self.io);
         if (self.cache.get(app_id)) |cached| {
             const copy = if (cached) |c| allocator.dupe(u8, c) catch null else null;
             self.mutex.unlock(self.io);
@@ -111,12 +111,7 @@ pub const IconCache = struct {
 
         const resolved = self.lookupUncached(app_id);
 
-        self.mutex.lock(self.io) catch {
-            return if (resolved) |r| blk: {
-                defer self.allocator.free(r);
-                break :blk allocator.dupe(u8, r) catch null;
-            } else null;
-        };
+        self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
         if (self.cache.get(app_id)) |existing| {
             if (resolved) |r| self.allocator.free(r);
@@ -139,19 +134,19 @@ pub const IconCache = struct {
         defer self.allocator.free(icon_name);
 
         if (std.fs.path.isAbsolute(icon_name)) {
-            return loadIconDataUrl(self.allocator, self.io, icon_name);
+            return loadIconDataUrl(self.allocator, self.io, icon_name, max_icon_bytes);
         }
 
         if (self.findThemeIconPath(icon_name)) |path| {
             defer self.allocator.free(path);
-            return loadIconDataUrl(self.allocator, self.io, path);
+            return loadIconDataUrl(self.allocator, self.io, path, max_icon_bytes);
         }
 
         // If .desktop gave an icon name that wasn't found, also try app_id itself.
         if (!std.mem.eql(u8, icon_name, app_id)) {
             if (self.findThemeIconPath(app_id)) |path| {
                 defer self.allocator.free(path);
-                return loadIconDataUrl(self.allocator, self.io, path);
+                return loadIconDataUrl(self.allocator, self.io, path, max_icon_bytes);
             }
         }
         return null;
@@ -188,7 +183,7 @@ pub const IconCache = struct {
                 if (!std.mem.endsWith(u8, entry.name, ".desktop")) continue;
                 const full = std.fs.path.join(self.allocator, &.{ dir_path, entry.name }) catch continue;
                 defer self.allocator.free(full);
-                const text = readFileLimited(self.allocator, self.io, full, 64 * 1024) orelse continue;
+                const text = std.Io.Dir.cwd().readFileAlloc(self.io, full, self.allocator, .limited(64 * 1024)) catch continue;
                 defer self.allocator.free(text);
                 if (parseDesktopEntry(text, app_id)) |ic| {
                     return self.allocator.dupe(u8, ic) catch null;
@@ -267,10 +262,6 @@ fn fileExists(io: std.Io, path: []const u8) bool {
     return true;
 }
 
-fn readFileLimited(allocator: Allocator, io: std.Io, path: []const u8, max_bytes: usize) ?[]u8 {
-    return std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_bytes)) catch null;
-}
-
 fn detectGtkIconTheme(allocator: Allocator, io: std.Io, env: *const std.process.Environ.Map) ?[]u8 {
     const cfg_path = if (env.get("XDG_CONFIG_HOME")) |c|
         (if (c.len > 0) std.fs.path.join(allocator, &.{ c, "gtk-3.0", "settings.ini" }) catch return null else return null)
@@ -280,7 +271,7 @@ fn detectGtkIconTheme(allocator: Allocator, io: std.Io, env: *const std.process.
     };
     defer allocator.free(cfg_path);
 
-    const text = readFileLimited(allocator, io, cfg_path, 16 * 1024) orelse return null;
+    const text = std.Io.Dir.cwd().readFileAlloc(io, cfg_path, allocator, .limited(16 * 1024)) catch return null;
     defer allocator.free(text);
     const val = parseIniValue(text, "Settings", "gtk-icon-theme-name") orelse return null;
     if (val.len == 0) return null;
@@ -309,7 +300,7 @@ pub fn parseIniValue(text: []const u8, section: []const u8, key: []const u8) ?[]
 }
 
 fn readIconFromDesktopFile(allocator: Allocator, io: std.Io, path: []const u8) ?[]u8 {
-    const text = readFileLimited(allocator, io, path, 64 * 1024) orelse return null;
+    const text = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(64 * 1024)) catch return null;
     defer allocator.free(text);
     const icon = parseIniValue(text, "Desktop Entry", "Icon") orelse return null;
     if (icon.len == 0) return null;
@@ -343,9 +334,11 @@ pub fn encodeDataUrl(allocator: Allocator, mime: []const u8, bytes: []const u8) 
     return out;
 }
 
-fn loadIconDataUrl(allocator: Allocator, io: std.Io, path: []const u8) ?[]u8 {
+/// The image file at `path` as a `data:` URL; null if it can't be read, is empty, over
+/// `max_bytes` or not an image.
+pub fn loadIconDataUrl(allocator: Allocator, io: std.Io, path: []const u8, max_bytes: usize) ?[]u8 {
     const mime = mimeForIconPath(path) orelse return null;
-    const bytes = readFileLimited(allocator, io, path, max_icon_bytes) orelse return null;
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_bytes)) catch return null;
     defer allocator.free(bytes);
     if (bytes.len == 0) return null;
     return encodeDataUrl(allocator, mime, bytes) catch null;

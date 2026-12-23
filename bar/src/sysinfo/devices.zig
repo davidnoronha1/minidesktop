@@ -1,5 +1,5 @@
-//! Backlight, batteries and keyboard light: one thread that sleeps until the kernel reports a
-//! change to one of them, then reads its files again.
+//! Backlight, batteries and keyboard light: waits until the kernel reports a change to one of
+//! them, then reads its files again.
 //!
 //! - The kernel announces device changes ("uevents") on a netlink socket: brightness, however it
 //!   was changed; the charger; and the battery, when its firmware reports.
@@ -64,50 +64,68 @@ pub const Watcher = struct {
     io: std.Io,
     listener: Listener,
     keyboard: keyboard.Keyboard,
-    wake: wake.Wake,
+    power: *power.Reader,
     uevents: c_int,
     inotify: c_int,
-    watch_power: std.atomic.Value(bool) = .init(false),
-    watch_keyboard: std.atomic.Value(bool) = .init(false),
-    stopping: std.atomic.Value(bool) = .init(false),
-    thread: std.Thread = undefined,
+    watched: Watched = .{},
+    /// A battery change was announced, and its figures are still to come.
+    settling: bool = false,
+    /// When to read without being told to. At first, at once.
+    read_at: i64 = 0,
+    started: bool = false,
 
-    pub fn start(allocator: Allocator, io: std.Io, listener: Listener) !*Watcher {
-        const self = try allocator.create(Watcher);
-        errdefer allocator.destroy(self);
-        self.* = .{
+    pub fn init(allocator: Allocator, io: std.Io, listener: Listener, reader: *power.Reader) Watcher {
+        return .{
             .allocator = allocator,
             .io = io,
             .listener = listener,
             .keyboard = .{ .allocator = allocator, .io = io, .listener = listener },
-            .wake = try .init(),
+            .power = reader,
             .uevents = openUevents(),
             .inotify = wake.inotify(),
         };
-        errdefer self.close();
-        self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
-        return self;
     }
 
-    pub fn stop(self: *Watcher) void {
-        self.stopping.store(true, .release);
-        self.wake.signal();
-        self.thread.join();
-        self.close();
-        self.allocator.destroy(self);
-    }
-
-    fn close(self: *Watcher) void {
-        self.wake.deinit();
+    pub fn deinit(self: *Watcher) void {
         for ([_]c_int{ self.uevents, self.inotify }) |fd| {
             if (fd >= 0) _ = c.close(fd);
         }
     }
 
-    pub fn watch(self: *Watcher, watched: Watched) void {
-        self.watch_power.store(watched.power, .release);
-        self.watch_keyboard.store(watched.keyboard, .release);
-        self.wake.signal();
+    pub fn watch(self: *Watcher, watched: Watched, now: i64) void {
+        self.watched = watched;
+        self.refresh(.{ .power = watched.power, .keyboard = watched.keyboard });
+        self.schedule(now);
+    }
+
+    fn schedule(self: *Watcher, now: i64) void {
+        self.read_at = now + @as(i64, if (self.settling)
+            settle_ms
+        else if (self.watched.power)
+            watched_ms
+        else if (self.uevents < 0) deaf_ms else battery_ms);
+    }
+
+    pub fn pollfds(self: *const Watcher) [2]std.posix.pollfd {
+        return .{ wake.readable(self.uevents), wake.readable(self.inotify) };
+    }
+
+    pub fn deadline(self: *const Watcher) ?i64 {
+        return self.read_at;
+    }
+
+    pub fn step(self: *Watcher, fds: []const std.posix.pollfd, now: i64) void {
+        if (fds[0].revents != 0 or fds[1].revents != 0) {
+            var changes = self.announced();
+            if (changes.power) self.settling = true;
+            if (fds[1].revents != 0 and wake.drain(self.inotify)) changes.keyboard = true;
+            self.refresh(changes);
+        } else if (now >= self.read_at) {
+            self.settling = false;
+            self.refresh(if (!self.started or self.uevents < 0) .all else .{ .power = true });
+            self.started = true;
+        } else return;
+        self.schedule(now);
     }
 
     /// Everything the kernel has announced so far.
@@ -144,40 +162,7 @@ pub const Watcher = struct {
             }
             self.keyboard.refresh();
         }
-        // Last: firmware can be slow to answer.
-        if (changes.power) {
-            if (power.read(a, self.io)) |list| self.listener.send(.{ .power = list }) else |_| {}
-        }
-    }
-
-    fn runLoop(self: *Watcher) void {
-        var fds = [_]std.posix.pollfd{ self.wake.pollfd(), wake.readable(self.uevents), wake.readable(self.inotify) };
-        var settling = false;
-        self.refresh(.all);
-        while (true) {
-            const timeout: c_int = if (settling)
-                settle_ms
-            else if (self.watch_power.load(.acquire))
-                watched_ms
-            else if (self.uevents < 0) deaf_ms else battery_ms;
-            const ready = c.poll(&fds, fds.len, timeout);
-            if (self.stopping.load(.acquire)) return;
-            if (ready < 0) continue;
-            if (ready == 0) {
-                settling = false;
-                self.refresh(if (self.uevents < 0) .all else .{ .power = true });
-                continue;
-            }
-            var changes = self.announced();
-            if (changes.power) settling = true;
-            if (fds[0].revents != 0) {
-                self.wake.clear();
-                if (self.watch_power.load(.acquire)) changes.power = true;
-                if (self.watch_keyboard.load(.acquire)) changes.keyboard = true;
-            }
-            if (fds[2].revents != 0 and wake.drain(self.inotify)) changes.keyboard = true;
-            self.refresh(changes);
-        }
+        if (changes.power) self.power.request();
     }
 };
 
