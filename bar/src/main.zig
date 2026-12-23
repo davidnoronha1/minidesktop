@@ -491,12 +491,8 @@ pub fn main(init: std.process.Init) u8 {
         writeErr("aerogel server missing");
         return 1;
     };
-    const insert_idx: usize = @min(1, srv.middlewares.items.len);
-    srv.middlewares.insert(insert_idx, .{
-        .name = "md_bar",
-        .ctx = &host,
-        .handler = BarHost.middleware,
-    }) catch {
+    // Ahead of the file server, which would expose the current directory.
+    srv.useFirst(&host, BarHost.middleware) catch {
         writeErr("failed to register middleware");
         return 1;
     };

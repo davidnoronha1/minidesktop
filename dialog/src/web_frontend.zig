@@ -488,15 +488,9 @@ fn open(
         .trace_startup = trace,
     };
 
-    // Insert our route handler right after aerogel's "bridge" middleware (index 0)
-    // and before "file_server" so embedded HTML and /_md/* RPC routes win.
+    // Ahead of the file server, so that embedded HTML and /_md/* RPC routes win.
     const srv = app.server orelse return error.InitFailed;
-    const insert_idx: usize = @min(1, srv.middlewares.items.len);
-    srv.middlewares.insert(insert_idx, .{
-        .name = "md_dialog",
-        .ctx = session,
-        .handler = WebSession.middleware,
-    }) catch return error.OutOfMemory;
+    srv.useFirst(session, WebSession.middleware) catch return error.OutOfMemory;
 
     app.start() catch {
         return error.InitFailed;
