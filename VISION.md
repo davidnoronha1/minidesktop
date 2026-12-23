@@ -33,7 +33,7 @@ minidesktop/
   VISION.md
   ui/        shared Preact components (title bar, buttons, modal, toast) and tokens for every web UI
   archive/   md-archive: streaming archive library + FUSE mounts + Thunar integration (no aerogel)
-  dialog/    md-dialog: tiny zenity-compatible dialogs (GTK3 or web UI layer)
+  dialog/    md-dialog: tiny zenity-compatible dialogs (aerogel daemon windows)
   bar/       md-bar: waybar replacement (niri, Linux only)
   wlproxy/   md-layer-proxy: shows chosen Chromium windows as layer-shell panels
   pdf/       md-pdf: PDF viewer/annotator (pdf.js as an installed, offline Chromium web app; front end only)
@@ -48,7 +48,7 @@ mime associations on its own. Setting defaults is a documented, explicit step.
 | Tool | Replaces | How | Status |
 |---|---|---|---|
 | `md-archive` | xarchiver | 7-Zip's library (statically linked, all its formats) with async streaming reads; pure Zig read-only FUSE mount opened in Thunar; `.tap` for thunar-archive-plugin | in progress |
-| `md-dialog` | zenity | zenity-compatible CLI subset; swappable UI layer: GTK3 (loaded at runtime, fast on Linux) or web via aerogel (cross-platform) | in progress |
+| `md-dialog` | zenity | zenity-compatible CLI subset; web dialogs in windows of the shared aerogel daemon | in progress |
 | `md-pdf` | evince/atril/xournal | front end only: pdf.js annotation editor as an installed Chromium web app (File System Access API, offline service worker); no server or native code at run time; save writes back to the file; installed headlessly by aerogel's `install-pwa` | in progress |
 | `md-wallpaper` | azote/waypaper/nitrogen, plus an image viewer | front end only, in aerogel's shared host: a folder picker (read-only), a viewer, and layout previews (fill/fit/stretch/center/tile/solid) using each setter's own math (swaybg, feh, xwallpaper, GNOME, hyprpaper, swww, Plasma); prints the command and autostart line, never runs a setter or edits config | in progress |
 | `md-bar` | waybar | Chromium app window turned into a layer-shell panel by `wlproxy/` (md-layer-proxy); copies the current waybar config and style; event-driven host for niri, audio, backlight and the tray | in progress |

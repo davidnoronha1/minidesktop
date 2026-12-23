@@ -1,35 +1,40 @@
 ZIG ?= $(HOME)/.local/bin/zig
 OPTIMIZE ?= ReleaseSmall
-GTK ?= true
-WEB ?= false
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 BIN := zig-out/bin/md-dialog
-# Runtime state for `make run` lives in one folder, outside the repo.
+AEROGEL_SRC := $(CURDIR)/../aerogel
+# The shared daemon that opens the windows.
+DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 
 .PHONY: all build install uninstall run test test-unit test-integration clean
 
 all: build
 
 build:
-	$(ZIG) build -Doptimize=$(OPTIMIZE) -Dgtk=$(GTK) -Dweb=$(WEB)
+	$(ZIG) build -Doptimize=$(OPTIMIZE)
+	cd $(AEROGEL_SRC) && $(ZIG) build -Doptimize=ReleaseSafe
 
+# aerogel-prod goes next to md-dialog, which is where md-dialog looks for it first.
 install: build
 	install -Dm755 $(BIN) $(BINDIR)/md-dialog
+	install -Dm755 $(DAEMON) $(BINDIR)/aerogel-prod
 
+# aerogel-prod stays: md-bar uses it too.
 uninstall:
 	rm -f $(BINDIR)/md-dialog
 
-# Shows a sample dialog from this checkout. Writes nothing.
+# Shows a sample dialog from this checkout (opens a window).
 run: build
-	./$(BIN) --info --title "md-dialog" \
+	AEROGEL_DAEMON="$(DAEMON)" ./$(BIN) --info --title "md-dialog" \
 		--text "Sample dialog from make run. Press OK to close."
 
 test-unit:
 	$(ZIG) build test
 
+# Headless: a daemon of its own in a temporary directory, and headless Chromium.
 test-integration: build
-	./tests/integration.sh $(BIN)
+	AEROGEL_DAEMON="$(DAEMON)" ./tests/integration.sh $(BIN)
 
 test: test-unit test-integration
 

@@ -1,17 +1,15 @@
-// md-dialog's page: one Preact component per dialog mode. The host serves the spec and takes the
-// result over /_md/* (see web_frontend.zig); progress updates arrive over the aerogel bridge, and
-// the file chooser browses with aerogel's built-in fs_* functions.
+// md-dialog's page: one Preact component per dialog mode. md-dialog serves the spec and takes the
+// result over /_md/* (see dialog.zig); progress updates arrive over the aerogel bridge, and the
+// file chooser browses with aerogel's built-in fs_* functions.
 
 import { Button, TitleBar, html, render, useEffect, useLayoutEffect, useRef, useState } from "./ui/index.js";
 
-const tokenMeta = document.querySelector('meta[name="md-dialog-token"]');
-const rpcToken = tokenMeta?.getAttribute("content") || "";
-tokenMeta?.remove();
+const rpcToken = new URLSearchParams(location.search).get("k") || "";
 
 const app = {
   spec: null,
   error: "",
-  progress: { percent: 0, text: null, pulsate: false, done: false },
+  progress: { percent: 0, text: null, done: false },
 };
 let settled = false;
 // Enter calls this; each dialog sets it while it is shown.
@@ -54,10 +52,10 @@ async function finish(path, body) {
 const finishOk = (values = []) => finish("/_md/submit", { values });
 const cancel = () => finish("/_md/cancel", {});
 
-const stripMnemonic = (s) => (s || "").replace(/_/g, "");
+const stripMnemonic = (s) => s.replace(/_/g, "");
 
 function Buttons({ children }) {
-  return html`<div id="buttons" class="buttons">${children}</div>`;
+  return html`<div class="buttons">${children}</div>`;
 }
 
 function CancelButton({ label = "Cancel" }) {
@@ -75,8 +73,8 @@ function Field({ initial = "", secret, focus, ...props }) {
 }
 
 function Message({ spec }) {
-  const kind = spec.mode === "warning" ? "warn" : spec.mode === "error" ? "error" : "";
-  const glyph = { warning: "!", error: "×", question: "?" }[spec.mode] || "i";
+  const kind = { warning: "warn", err: "error" }[spec.mode] || "";
+  const glyph = { warning: "!", err: "×", question: "?" }[spec.mode] || "i";
   submit = () => finishOk();
   return html`
     <div id="main">
@@ -107,7 +105,8 @@ function Entry({ spec }) {
 }
 
 function Progress({ spec }) {
-  const { percent, text, pulsate, done } = app.progress;
+  const { percent, text, done } = app.progress;
+  const pulsate = spec.pulsate && !done;
   submit = done ? () => finishOk() : null;
   return html`
     <div id="main">
@@ -206,8 +205,6 @@ function FileSelection({ spec }) {
     }
   }
 
-  const goHome = () => navigate(home.current);
-
   // The starting folder, and the file name to save as.
   useEffect(() => {
     (async () => {
@@ -229,8 +226,7 @@ function FileSelection({ spec }) {
           }
         } catch {}
       }
-      if (start) navigate(start);
-      else goHome();
+      navigate(start || home.current);
     })();
   }, []);
 
@@ -313,7 +309,7 @@ function FileSelection({ spec }) {
     <div id="main">
       <div class="fb-toolbar">
         <${Button} onClick=${() => dir.parent && navigate(dir.parent)}>Up<//>
-        <${Button} onClick=${goHome}>Home<//>
+        <${Button} onClick=${() => navigate(home.current)}>Home<//>
         <input type="text" placeholder="Path" value=${pathText} onInput=${(e) => setPathText(e.target.value)}
           onKeyDown=${(e) => e.key === "Enter" && navigate(e.target.value.trim())} />
         <${Button} onClick=${() => navigate(pathText.trim())}>Go<//>
@@ -363,7 +359,7 @@ function FileSelection({ spec }) {
 const DIALOGS = {
   info: Message,
   warning: Message,
-  error: Message,
+  err: Message,
   question: Message,
   entry: Entry,
   password: Entry,
@@ -393,34 +389,14 @@ function applyWindowSize(spec) {
   const width = { file_selection: 680, forms: 440, progress: 400 }[spec.mode] || 380;
   const height =
     spec.mode === "file_selection" ? 520 :
-    spec.mode === "forms" ? Math.min(580, 180 + (spec.form_fields || []).length * 46) :
+    spec.mode === "forms" ? Math.min(580, 180 + spec.form_fields.length * 46) :
     spec.mode === "entry" || spec.mode === "password" ? 215 :
     spec.mode === "progress" ? 195 : 205;
-  window.resizeTo(spec.width > 0 ? spec.width : width, spec.height > 0 ? spec.height : height);
+  window.resizeTo(spec.width || width, spec.height || height);
 }
 
-function onBridgeEvent(data) {
-  let ev;
-  try {
-    ev = JSON.parse(new TextDecoder().decode(data));
-  } catch {
-    return;
-  }
-  const progress = app.progress;
-  if (ev?.type === "percent") progress.percent = ev.value;
-  else if (ev?.type === "text") progress.text = ev.value;
-  else if (ev?.type === "eof") {
-    progress.pulsate = false;
-    if (!ev.auto_close) {
-      progress.percent = 100;
-      progress.done = true;
-    }
-  } else if (ev?.type === "finish" || ev?.type === "timeout" || ev?.type === "close") {
-    settled = true;
-    clearPasswords();
-    window.close();
-    return;
-  } else return;
+function onProgress(data) {
+  app.progress = JSON.parse(new TextDecoder().decode(data));
   renderUI();
 }
 
@@ -429,23 +405,22 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     e.preventDefault();
     cancel();
-  } else if (e.key === "Enter" && submit && !["TEXTAREA", "BUTTON"].includes(e.target?.tagName)) {
+  } else if (e.key === "Enter" && submit && e.target?.tagName !== "BUTTON") {
     e.preventDefault();
     submit();
   }
 });
 
 async function boot() {
-  window.aerogel?.onMessage?.("md-dialog", onBridgeEvent);
-  const spec = await rpc("/_md/spec");
-  Object.assign(app.progress, { percent: spec.percentage || 0, pulsate: Boolean(spec.pulsate) });
+  window.aerogel.onMessage("md-dialog", onProgress);
+  // Updates reach the page only once the bridge is connected, so ask for the state after that.
+  await window.aerogel.ready;
+  const { spec, progress } = await rpc("/_md/spec");
+  app.progress = progress;
   app.spec = spec;
-  document.title = spec.title || "md-dialog";
+  document.title = spec.title;
   applyWindowSize(spec);
   renderUI();
-  if (spec.trace_startup) {
-    requestAnimationFrame(() => rpc("/_md/trace", { event: "window_visible" }).catch(() => {}));
-  }
 }
 
 renderUI();

@@ -1,9 +1,7 @@
 # md-dialog
 
-Minimal zenity-compatible dialog tool for [minidesktop](../VISION.md). Written in Zig 0.17.1 with a frontend-independent core and two swappable UI layers:
-
-- **GTK3 frontend** (Linux, default on): loads `libgtk-3.so.0` at runtime via `dlopen` (no dev headers required, links only libc).
-- **Web frontend** (cross-platform, opt-in via `-Dweb=true`): renders plain HTML/CSS/JS dialogs in a Chromium `--app` window via the `aerogel` Zig library (the `aerogel` submodule at `../aerogel`), including a real-path file browser.
+Minimal zenity-compatible dialog tool for [minidesktop](../VISION.md). The dialogs are HTML pages
+in a window of the shared [aerogel daemon](../aerogel/docs/daemon.md); the program is Zig 0.17.1.
 
 ## Supported subset
 
@@ -14,8 +12,8 @@ Common options (accepted before or after the mode flag, in `--opt value` or `--o
 - `--width N`
 - `--height N`
 - `--timeout S` (seconds; exits `5` on timeout)
-- `--no-markup` (accepted as a no-op; Pango markup is off by default)
-- `--frontend gtk|web|auto` (also via `MD_DIALOG_FRONTEND` env var; CLI wins)
+- `--no-markup` (accepted as a no-op; text is never markup)
+- `--frontend gtk|web|auto` (accepted and ignored: there is one frontend)
 - `-h` / `--help`
 
 Modes (exactly one required):
@@ -24,8 +22,8 @@ Modes (exactly one required):
 - `--entry [--text T] [--entry-text DEFAULT] [--hide-text]` — single-line text input (`--hide-text` masks and zeroes output).
 - `--question [--text T] [--ok-label L] [--cancel-label L]` — yes/no dialog (defaults: `_Yes` / `_No`).
 - `--info | --warning | --error [--text T]` — message dialog with `_OK`.
-- `--progress [--text T] [--percentage N] [--pulsate] [--auto-close] [--no-cancel]` — core reads stdin lines on a background thread (numeric percent clamped 0–100, `# text` label update, EOF finishes) and pushes `Event`s to the frontend. Cancel exits `1` immediately.
-- `--file-selection [--directory] [--save] [--multiple] [--separator S] [--filename PATH] [--confirm-overwrite]` — native `GtkFileChooserDialog` in GTK mode; built-in web file browser backed by aerogel's [`builtinFs`](../aerogel/docs/builtin_fs.md) functions in web mode. Default separator is `|`.
+- `--progress [--text T] [--percentage N] [--pulsate] [--auto-close] [--no-cancel]` — reads stdin lines (numeric percent clamped 0–100, `# text` updates the label; at EOF the bar fills and OK is enabled, or with `--auto-close` the dialog closes). Cancel exits `1` immediately.
+- `--file-selection [--directory] [--save] [--multiple] [--separator S] [--filename PATH] [--confirm-overwrite]` — a file browser in the page, backed by aerogel's [`builtinFs`](../aerogel/docs/builtin_fs.md) functions. Default separator is `|`.
 - `--forms [--text T] --add-entry LABEL --add-password LABEL --add-combo LABEL --combo-values 'a|b|c' [--separator S]` — repeatable fields rendered in order; `--combo-values` pairs sequentially with `--add-combo`. Outputs values in field order joined with `--separator` (default `|`). Any `--add-password` field marks the output sensitive so it is zeroed after writing.
 
 Unknown options, conflicting mode flags, and mode-mismatched options print an error naming the option to stderr and exit `255`.
@@ -37,114 +35,70 @@ Unknown options, conflicting mode flags, and mode-mismatched options print an er
 | `0` | OK / accepted / `--progress --auto-close` finished |
 | `1` | Cancel / No / window closed |
 | `5` | Timeout (`--timeout S`) |
-| `255` | Error (bad CLI option, unavailable frontend, missing GTK3/display, or init failure) |
+| `255` | Error (bad CLI option, no aerogel daemon, or the daemon could not open a window) |
 
-## Architecture
+## How it works
 
-```
-argv -> spec.parseArgs() -> core.run(spec, frontend)
-                               |-- timeout clock thread  --> session.post(.timeout)
-                               |-- progress stdin thread --> session.post(.progress_* / .finish)
-                               |-- session.wait()        --> RawResult
-                               '-- formatResult()        --> stdout / zero sensitive / exit code
-```
+`md-dialog` serves its page from an in-process aerogel app on a free localhost port and asks the
+daemon for a window on it (`aerogel.client.openWindow`, the daemon's `window` command), starting
+the daemon if none is running. Chromium is already warm after the first dialog, and no browser is
+started per dialog.
 
-- [src/spec.zig](src/spec.zig) — `DialogSpec`, `Result`, CLI parser, output formatting, and progress line parser.
-- [src/frontend.zig](src/frontend.zig) — pure-Zig session vtable (`Event`, `RawResult`, `Session`, `RuntimeContext`, `Frontend`), free of GTK, aerogel, and POSIX types.
-- [src/core.zig](src/core.zig) — owns timeout deadline, stdin progress pump (`poll` on POSIX, injectable `ProgressSource` for tests), cancel semantics, output formatting, exit codes, and sensitive buffer zeroing.
-- [src/gtk.zig](src/gtk.zig) / [src/gtk_frontend.zig](src/gtk_frontend.zig) — runtime-loaded GTK3 session implementation (events marshalled onto GLib's main loop via `g_idle_add`).
-- [src/web_frontend.zig](src/web_frontend.zig) / [src/ui/dialog.html](src/ui/dialog.html) — aerogel-backed Chromium session implementation and single static HTML/CSS/JS bundle (`prefers-color-scheme` aware, zero node/npm).
-- [src/main.zig](src/main.zig) — CLI entrypoint and frontend selection (`--frontend` / `MD_DIALOG_FRONTEND`).
+- [src/main.zig](src/main.zig): command line and exit codes.
+- [src/spec.zig](src/spec.zig): `DialogSpec`, the CLI parser, output joining and progress lines.
+- [src/dialog.zig](src/dialog.zig): the server, progress input, timeout, and writing the answer.
+- [src/ui/](src/ui/): the page (Preact, from `../ui`).
 
-### Frontend selection & build options
+The answer comes back over `POST /_md/submit`; progress goes to the page over aerogel's bridge.
+The page URL carries a random token that every request needs, because the page holds the bridge
+secret and the file chooser can list the whole filesystem. When `md-dialog` exits, the daemon
+closes the window; when the window closes, `md-dialog` exits `1`.
 
-Build with `-Dgtk=true|false` (default `true`; automatically disabled on non-Linux) and `-Dweb=true|false` (default `false`):
+The daemon binary is found as for any aerogel launcher: `AEROGEL_DAEMON`, then `aerogel-prod`
+next to `md-dialog`, then `PATH`.
 
-```sh
-zig build -Doptimize=ReleaseSmall -Dgtk=true  -Dweb=false   # GTK only (default)
-zig build -Doptimize=ReleaseSmall -Dgtk=false -Dweb=true    # Web only (cross-platform)
-zig build -Doptimize=ReleaseSmall -Dgtk=true  -Dweb=true    # Both frontends
-```
+## Window size and floating
 
-`auto` selection: on Linux, picks `gtk` if `libgtk-3.so.0` loads and `WAYLAND_DISPLAY` or `DISPLAY` is set; otherwise falls back to `web`. Elsewhere, picks `web`.
-
-### Web frontend & future daemon mode
-
-The web frontend imports `aerogel` as a Zig library dependency (`.path = "../aerogel"`, the `aerogel` submodule), embeds [src/ui/dialog.html](src/ui/dialog.html), serves authenticated `/_md/*` JSON endpoints (checked against `Origin` and a per-process 128-bit `X-MD-Token`), and pushes live progress/timeout/close events over aerogel's WebSocket bridge (`bridge.enqueueMessage("md-dialog", ...)` → `window.aerogel.onMessage("md-dialog", ...)`).
-
-Today `launchAerogelTransport()` in [src/web_frontend.zig](src/web_frontend.zig) spawns an in-process `aerogel.App` (cold Chromium per invocation). When minidesktop's shared warm aerogel daemon (`daemon-mode`) is ready, only that helper needs to change to send a launch request over the daemon socket.
-
-Notes on current aerogel limitations (the `aerogel` submodule is used unmodified):
-- Aerogel writes `[INFO]`/`[DEBUG]` logs to stderr (stdout remains clean for dialog answers).
-- Aerogel's `launch.zig` launches Chromium with `--app=http://localhost:<port>/` without `--class` or `--window-size`, so on Wayland/niri Chromium reports `app_id = "chrome-localhost__-Default"` and ignores `window.resizeTo()` on tiled surfaces.
-- Aerogel calls `Page.reload` once after attaching CDP; the page avoids sending a cancel beacon on `pagehide` and relies on explicit Cancel/Escape RPC plus `waitpid(browser_pid, WNOHANG)` for window close detection.
-
-## Floating windows on tiling compositors
-
-- **GTK (`info`, `warning`, `error`, `question`, `entry`, `password`, `progress`, `forms`):** set `gtk_window_set_resizable(FALSE)` and content-sized (or fixed `--width`/`--height`). With `min == max`, niri/sway float them automatically with no compositor config.
-- **GTK (`file-selection`):** stays resizable, sized via a one-shot `g_idle_add` `gtk_window_resize` after `map` (default `760×520`, overriding `GtkFileChooserDialog`'s saved GSettings `window-size`). On niri/sway, add a float rule:
+The page asks for its size with `window.resizeTo` (`--width`/`--height` override the defaults).
+Floating windows honour it; tiling compositors such as niri and sway ignore it, and they do not
+float the window by themselves. The app id is `chrome-localhost__md-dialog-Default` (Chromium
+names it after the URL), so on niri:
 
 ```kdl
 window-rule {
-    match app-id="^md-dialog$"
+    match app-id="^chrome-localhost__md-dialog-Default$"
     open-floating true
 }
 ```
 
-Measured on niri 26.04 (note: the user's `app-id="^md-dialog$"` float rule was active during these probes, so verify GTK fixed modes by size as well as `is_floating`):
-
-| Frontend | Mode | `app_id` | `is_floating` | `window_size` |
-|---|---|---|---|---|
-| gtk | `info` | `md-dialog` | `true` | `152×123` |
-| gtk | `warning` | `md-dialog` | `true` | `128×123` |
-| gtk | `error` | `md-dialog` | `true` | `114×123` |
-| gtk | `question` | `md-dialog` | `true` | `137×123` |
-| gtk | `entry` | `md-dialog` | `true` | `328×163` |
-| gtk | `password` | `md-dialog` | `true` | `328×163` |
-| gtk | `progress` | `md-dialog` | `true` | `328×133` |
-| gtk | `forms` | `md-dialog` | `true` | `328×251` |
-| gtk | `info 500x200` | `md-dialog` | `true` | `480×180` |
-| gtk | `file-selection` | `md-dialog` | `true` | `760×567` |
-| gtk | `file-selection 640x420` | `md-dialog` | `true` | `640×467` |
-| web | `info` / `entry` / `forms` / `file-selection` | `chrome-localhost__-Default` | `false` | `936×1014` |
-
 ## Differences from zenity
 
-- **Pango markup is off by default.** `--no-markup` is accepted as a no-op; there is no flag to enable markup.
-- **Strict CLI validation.** Unknown options and unsupported options for the chosen mode fail loudly with exit `255`.
+- **No markup.** `--no-markup` is accepted as a no-op.
+- **Strict CLI validation.** Unknown options and options of another mode fail with exit `255`.
 - **Exact subset only.** Modes and flags outside the list above (e.g. `--list`, `--calendar`, `--notification`, `--scale`) are rejected.
-- **`--progress --no-cancel`:** hides the Cancel button; closing via the window manager still exits `1`.
+- **`--progress --no-cancel`:** hides the Cancel button; closing the window still exits `1`.
 - **`--file-selection --save --multiple`:** `--multiple` is ignored in save mode.
+- **`--timeout`** counts from the start of the program, not from when the window appears.
+- **stderr** also carries aerogel's log lines; stdout has only the answer.
+- **The daemon is shared.** `md-bar` needs it started with its browser wrapper, so if `md-dialog`
+  starts the daemon first, `md-bar` refuses to start until `aerogel daemon shutdown`.
 
 ## Size and startup
 
-Measured on x86_64 Linux (Zig 0.17.1, `-Doptimize=ReleaseSmall`, stripped, Wayland/niri):
+x86_64 Linux, `-Doptimize=ReleaseSmall`: the binary is about 740 KiB. In headless Chromium, from
+starting the program to the dialog being drawn: about 120 ms with the daemon running, and about
+350 ms when the daemon and Chromium have to be started too. These are not measurements of a window
+on screen.
 
-| Build | Binary size |
-|---|---|
-| `-Dgtk=true -Dweb=false` | `210,432` bytes (~205 KiB) |
-| `-Dgtk=false -Dweb=true` | `636,048` bytes (~621 KiB) |
-| `-Dgtk=true -Dweb=true` | `658,576` bytes (~643 KiB) |
-
-Startup (`MD_DIALOG_TRACE_STARTUP=1`, 3 runs of `--info --text bench`):
-
-| Frontend | First milestone | Window visible/mapped |
-|---|---|---|
-| GTK3 (`dlopen`) | `gtk_init_check`: `26.4–42.2 ms` (median `32.1 ms`) | `window_mapped`: `32.0–51.9 ms` (median `40.3 ms`) |
-| Web (cold Chromium via aerogel) | `browser_spawned`: `332.6–448.8 ms` (median `418.5 ms`) | `window_visible`: `534.1–691.0 ms` (median `666.3 ms`) |
-
-`zenity` is not installed on this machine, so no side-by-side zenity timing was measured.
-
-## Build, install, and test
-
-`make run` builds and shows a sample `--info` dialog from this checkout. It installs nothing and writes no files.
+## Build, install and test
 
 ```sh
-make                         # builds zig-out/bin/md-dialog (GTK=true WEB=false)
-make GTK=true WEB=true       # builds with both frontends
-make run                     # shows a sample dialog from this checkout (opens a window)
-make install                 # installs to ~/.local/bin/md-dialog
-make uninstall               # removes ~/.local/bin/md-dialog
-make test                    # runs Zig unit tests + tests/integration.sh
-MD_DIALOG_FRONTEND=web ./tests/integration.sh zig-out/bin/md-dialog
+make                # zig-out/bin/md-dialog, and the aerogel daemon
+make run            # shows a sample dialog from this checkout (opens a window)
+make install        # installs md-dialog and aerogel-prod to ~/.local/bin
+make uninstall      # removes ~/.local/bin/md-dialog
+make test           # unit tests, CLI tests and tests/e2e.py
 ```
+
+[tests/e2e.py](tests/e2e.py) drives every mode through a daemon of its own in headless Chromium,
+so it needs no display and leaves a running daemon alone. `MD_DIALOG_SHOTS=DIR` saves screenshots.
