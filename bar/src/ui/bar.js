@@ -131,17 +131,11 @@ function Backlight() {
 }
 
 function Battery() {
-  const [battery, setBattery] = useState(null);
-  useEffect(() => {
-    navigator.getBattery?.().then((b) => {
-      const update = () => setBattery({ percent: Math.round(b.level * 100), charging: b.charging });
-      b.addEventListener("levelchange", update);
-      b.addEventListener("chargingchange", update);
-      update();
-    });
-  }, []);
+  // Not navigator.getBattery(): without UPower running, Chromium reports a full battery.
+  const battery = state.power.value?.find((b) => b.percent !== null);
   if (!battery) return null;
-  const { percent, charging } = battery;
+  const { percent } = battery;
+  const charging = battery.status === "Charging";
   return html`<button class=${`battery ${batteryLevel(percent)}`}
     ...${readout("battery")}>${batteryIcon(percent, charging)} ${percent}%</button>`;
 }
