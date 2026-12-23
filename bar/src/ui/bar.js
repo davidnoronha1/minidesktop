@@ -2,7 +2,7 @@
 // State arrives from GET /_md/state and as key patches over the aerogel bridge.
 
 import { html, render, useEffect, useState } from "./ui/index.js";
-import { batteryIcon, batteryLevel, connect, deviceIcon, lowestBattery, sendAction, state, volumeIcon, wifiIcon } from "./common.js";
+import { batteryIcon, batteryLevel, connect, deviceIcon, lowestBattery, sendAction, state, volumeIcon } from "./common.js";
 import { Popout } from "./panel.js";
 import { readout, watchPanels } from "./popout.js";
 import { loadStats } from "./stats.js";
@@ -69,9 +69,7 @@ function Taskbar() {
 }
 
 function Tray() {
-  // The network panel does what nm-applet's icon did.
-  const replaced = (item) => state.network.value && item.id.endsWith("/nm_applet");
-  const items = state.tray.value?.filter((item) => item.status !== "Passive" && !replaced(item)) ?? [];
+  const items = state.tray.value?.filter((item) => item.status !== "Passive") ?? [];
   return items.map((item) => {
     const send = (action, more) => sendAction(action, { id: item.id, ...more });
     return html`<button key=${item.id} title=${item.tooltip || item.title}
@@ -110,16 +108,6 @@ function Bluetooth() {
         ${deviceIcon(d.icon)}${low === null ? "" : ` ${low}%`}</span>`;
     })}
   </button>`;
-}
-
-function Network() {
-  const net = state.network.value;
-  if (!net) return null;
-  const wifi = net.networks.find((n) => n.active);
-  const wired = net.wired.some((c) => c.active);
-  const icon = wired ? "\ue19c" : wifi ? wifiIcon(wifi.signal) : "\ue217";
-  const level = net.connectivity === "limited" || net.connectivity === "portal" ? "warning" : "";
-  return html`<button class=${level} ...${readout("network")}>${icon}${net.wifi && !net.enabled ? " off" : ""}</button>`;
 }
 
 function Audio() {
@@ -174,7 +162,6 @@ function App() {
     <nav>
       <${Tray} />
       <${System} />
-      <${Network} />
       <${Bluetooth} />
       <${Audio} />
       <${Backlight} />

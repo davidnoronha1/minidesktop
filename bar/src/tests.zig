@@ -7,7 +7,6 @@ test {
     _ = @import("icons.zig");
     _ = @import("proxy_cfg.zig");
     _ = @import("bluetooth.zig");
-    _ = @import("network.zig");
     _ = @import("earbuds.zig");
     _ = @import("live.zig");
     _ = @import("power.zig");

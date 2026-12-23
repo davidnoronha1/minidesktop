@@ -67,12 +67,6 @@
     background: linear-gradient(to right, color-mix(in srgb, var(--series) 18%, transparent) var(--share), transparent var(--share)); }
   .stats i { color: #9399b2; font-style: normal; }
 
-  li.secret, li.secret:hover { background: none; }
-  .secret form { display: flex; flex: 1; gap: 8px; padding-left: 30px; }
-  input[type="password"] { flex: 1; min-width: 0; border: 1px solid #45475a; border-radius: 6px; background: #313244; color: inherit; font: inherit; padding: 3px 8px; outline: none; }
-  input[type="password"]:focus { border-color: #89b4fa; }
-  .notice { padding: 6px; white-space: normal; }
-
   li.parts, li.parts:hover { background: none; align-items: stretch; }
   .part { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; background: #313244; white-space: nowrap; }
   .part.absent { opacity: 0.45; }
