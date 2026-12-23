@@ -64,15 +64,49 @@ pub const Bluetooth = struct {
     failure: ?[]const u8 = null,
 };
 
+pub const WifiSecurity = enum { open, password, enterprise };
+
+pub const WifiNetwork = struct {
+    ssid: []const u8,
+    signal: u8,
+    security: WifiSecurity,
+    active: bool = false,
+    /// Of the saved profile, if there is one.
+    uuid: ?[]const u8 = null,
+};
+
+/// A wired or VPN profile.
+pub const Connection = struct {
+    uuid: []const u8,
+    name: []const u8,
+    active: bool,
+};
+
+pub const Network = struct {
+    /// There is a Wi-Fi adapter.
+    wifi: bool = false,
+    enabled: bool,
+    /// NetworkManager's word: full, limited, portal, none or unknown.
+    connectivity: []const u8,
+    networks: []const WifiNetwork = &.{},
+    wired: []const Connection = &.{},
+    vpns: []const Connection = &.{},
+    scanning: bool = false,
+    /// Network name or profile UUID an action is running for.
+    busy: ?[]const u8 = null,
+    /// Why the last action failed.
+    failure: ?[]const u8 = null,
+};
+
 pub const System = struct {
     cpu: u8,
     mem: u8,
     vram: ?u8,
 };
 
-pub const Key = enum { workspaces, windows, audio, backlight, bluetooth, system, power, tray };
-const keys = [_][]const u8{ "workspaces", "windows", "audio", "backlight", "bluetooth", "system", "power", "tray" };
-const empty_values = [keys.len][]const u8{ "[]", "[]", "null", "null", "null", "null", "null", "[]" };
+pub const Key = enum { workspaces, windows, audio, backlight, bluetooth, network, system, power, tray };
+const keys = [_][]const u8{ "workspaces", "windows", "audio", "backlight", "bluetooth", "network", "system", "power", "tray" };
+const empty_values = [keys.len][]const u8{ "[]", "[]", "null", "null", "null", "null", "null", "null", "[]" };
 
 pub fn writeWorkspacesJson(s: *std.json.Stringify, workspaces: []const Workspace) !void {
     try s.beginArray();
@@ -251,6 +285,10 @@ pub const Store = struct {
         self.replace(.bluetooth, try stringify(self.allocator, bluetooth));
     }
 
+    pub fn setNetwork(self: *Store, network: ?Network) !void {
+        self.replace(.network, try stringify(self.allocator, network));
+    }
+
     pub fn setSystem(self: *Store, system: ?System) !void {
         self.replace(.system, try stringify(self.allocator, system));
     }
@@ -413,7 +451,7 @@ test "Store emits only changed keys and suppresses unchanged" {
     const full = try store.fullStateJson(alloc);
     defer alloc.free(full);
     try std.testing.expectEqualStrings(
-        "{\"workspaces\":[],\"windows\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"system\":null,\"power\":null,\"tray\":[]}",
+        "{\"workspaces\":[],\"windows\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"network\":null,\"system\":null,\"power\":null,\"tray\":[]}",
         full,
     );
 }

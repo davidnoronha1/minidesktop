@@ -11,6 +11,7 @@ const proxy_cfg = @import("proxy_cfg.zig");
 const spawn_mod = @import("spawn.zig");
 const tray_mod = @import("tray.zig");
 const bluetooth_mod = @import("bluetooth.zig");
+const network_mod = @import("network.zig");
 const monitor_mod = @import("monitor.zig");
 const live_mod = @import("live.zig");
 
@@ -50,6 +51,7 @@ const BarHost = struct {
     niri_socket: ?[]const u8,
     tray: ?*tray_mod.Tray = null,
     bluetooth: ?*bluetooth_mod.Watcher = null,
+    network: ?*network_mod.Watcher = null,
     monitor: ?*monitor_mod.Monitor = null,
     /// From `--ui`: where to look for page files before using the built-in ones.
     ui_dir: ?[]const u8 = null,
@@ -199,6 +201,20 @@ const BarHost = struct {
             } else {
                 const action = std.meta.stringToEnum(bluetooth_mod.Action, verb) orelse return error.UnknownAction;
                 try bt.act(action, str(obj, "mac") orelse return error.InvalidAction);
+            }
+        } else if (std.mem.eql(u8, act, "network-settings")) {
+            spawn_mod.spawnDetached(self.allocator, &.{"nm-connection-editor"}) catch {};
+        } else if (std.mem.startsWith(u8, act, "network-")) {
+            const net = self.network orelse return error.InvalidAction;
+            const verb = act["network-".len..];
+            if (std.mem.eql(u8, verb, "wifi")) {
+                net.setWifi(delta > 0);
+            } else if (std.mem.eql(u8, verb, "scan")) {
+                net.scan();
+            } else {
+                const action = std.meta.stringToEnum(network_mod.Action, verb) orelse return error.UnknownAction;
+                const target = str(obj, if (action == .connect) "ssid" else "uuid") orelse return error.InvalidAction;
+                try net.act(action, target, str(obj, "password") orelse "");
             }
         } else if (std.mem.eql(u8, act, "tray-activate")) {
             if (self.tray) |tr| {
@@ -498,6 +514,10 @@ pub fn main(init: std.process.Init) u8 {
     const bt_watcher = bluetooth_mod.Watcher.start(allocator, io, store) catch null;
     defer if (bt_watcher) |bw| bw.stop();
     host.bluetooth = bt_watcher;
+
+    const net_watcher = network_mod.Watcher.start(allocator, io, store) catch null;
+    defer if (net_watcher) |nw| nw.stop();
+    host.network = net_watcher;
 
     const monitor = monitor_mod.Monitor.start(allocator, io, store) catch null;
     defer if (monitor) |m| m.stop();

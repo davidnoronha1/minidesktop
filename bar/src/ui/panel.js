@@ -1,7 +1,7 @@
 // The contents of the popout panels, rendered inside the bar's page (see popout.js).
 
 import { html, useRef, useState } from "./ui/index.js";
-import { batteryIcon, batteryLevel, deviceIcon, earbudParts, sendAction, state, volumeIcon } from "./common.js";
+import { batteryIcon, batteryLevel, deviceIcon, earbudParts, sendAction, state, volumeIcon, wifiIcon } from "./common.js";
 import { closePanel, panelEvents, leaving, shown, sizes } from "./popout.js";
 import { Stats } from "./stats.js";
 
@@ -100,6 +100,95 @@ function Bluetooth() {
     <//>`;
 }
 
+function WifiRow({ network, busy, open, onOpen }) {
+  const { ssid, signal, security, active, uuid } = network;
+  const [password, setPassword] = useState("");
+  const working = busy !== null && (busy === ssid || busy === uuid);
+  const connect = (more) => sendAction("network-connect", { ssid, ...more });
+  const asks = !uuid && security === "password";
+  const submit = (e) => {
+    e.preventDefault();
+    if (password.length < 8 && password.length !== 5) return;
+    connect({ password });
+    onOpen(null);
+  };
+  const status = working ? "Working…" : active ? "Connected" : uuid ? "Saved"
+    : { open: "Open", password: "Secured", enterprise: "Enterprise login" }[security];
+  return html`
+    <li class=${active && "active"}>
+      <span class="glyph">${wifiIcon(signal)}</span>
+      <span class="grow">
+        <span class="name" title=${ssid}>${ssid}</span>
+        <span class="sub">${status} · ${signal}%</span>
+      </span>
+      ${uuid && html`<button class="quiet" title="Forget this network" disabled=${busy !== null}
+        onClick=${() => sendAction("network-forget", { uuid })}>${"\ue1e6"}</button>`}
+      ${active && uuid
+        ? html`<button disabled=${busy !== null} onClick=${() => sendAction("network-down", { uuid })}>Disconnect</button>`
+        : active ? null
+        : security === "enterprise" && !uuid
+          ? html`<button onClick=${() => sendAction("network-settings")}>Set up</button>`
+          : html`<button disabled=${busy !== null}
+              onClick=${() => (asks ? onOpen(open ? null : ssid) : connect())}>${open ? "Cancel" : "Connect"}</button>`}
+    </li>
+    ${open && asks && html`
+      <li class="secret">
+        <form onSubmit=${submit}>
+          <input type="password" placeholder="Password" maxlength="64" autocomplete="off" value=${password}
+            ref=${(input) => input && !input.dataset.focused && (input.dataset.focused = "1") && input.focus()}
+            onInput=${(e) => setPassword(e.target.value)} />
+          <button class="primary" disabled=${busy !== null || (password.length < 8 && password.length !== 5)}>Join</button>
+        </form>
+      </li>`}`;
+}
+
+function ConnectionRow({ connection: { uuid, name, active }, busy, glyph }) {
+  return html`
+    <li class=${active && "active"}>
+      <span class="glyph">${glyph}</span>
+      <span class="grow">
+        <span class="name" title=${name}>${name}</span>
+        <span class="sub">${busy === uuid ? "Working…" : active ? "Connected" : "Not connected"}</span>
+      </span>
+      <button disabled=${busy !== null} onClick=${() => sendAction(active ? "network-down" : "network-up", { uuid })}>
+        ${active ? "Disconnect" : "Connect"}</button>
+    </li>`;
+}
+
+const reach = { limited: "Connected, but there is no internet.", portal: "This network needs you to sign in from a browser." };
+
+function Network() {
+  const net = state.network.value;
+  // The network whose password is being asked for.
+  const [asking, setAsking] = useState(null);
+  if (net === undefined) return html`<${Panel} title="Network" />`;
+  if (!net) return html`<${Panel} title="Network"><${Empty}>NetworkManager is not running.<//><//>`;
+  const toggle = net.wifi && html`<button role="switch" aria-checked=${net.enabled} class="switch" title="Wi-Fi on/off"
+    onClick=${() => sendAction("network-wifi", { delta: net.enabled ? -1 : 1 })}></button>`;
+  const rows = (list, glyph) => html`<ul>${list.map((c) =>
+    html`<${ConnectionRow} key=${c.uuid} connection=${c} busy=${net.busy} glyph=${glyph} />`)}</ul>`;
+  // A cable is only worth a row while it is in use.
+  const wired = net.wired.filter((c) => c.active);
+  return html`
+    <${Panel} title="Network" action=${toggle}>
+      ${net.failure && html`<p class="failure">${net.failure}</p>`}
+      ${reach[net.connectivity] && html`<p class="warning notice">${reach[net.connectivity]}</p>`}
+      ${wired.length > 0 && html`<h2>Wired</h2>${rows(wired, "\ue19c")}`}
+      ${net.wifi && (!net.enabled ? html`<${Empty}>Wi-Fi is off.<//>` : html`
+        <h2>
+          Wi-Fi
+          <button disabled=${net.scanning} onClick=${() => sendAction("network-scan")}>
+            ${net.scanning ? "Scanning…" : "Scan"}</button>
+        </h2>
+        ${net.networks.length
+          ? html`<ul>${net.networks.map((n) => html`
+              <${WifiRow} key=${n.ssid} network=${n} busy=${net.busy} open=${asking === n.ssid} onOpen=${setAsking} />`)}</ul>`
+          : html`<${Empty}>${net.scanning ? "Looking for networks…" : "No networks found."}<//>`}`)}
+      ${net.vpns.length > 0 && html`<h2>VPN</h2>${rows(net.vpns, "\ue1a8")}`}
+      <h2>More<button onClick=${() => sendAction("network-settings")}>Settings…</button></h2>
+    <//>`;
+}
+
 function AudioDevices({ title, direction, devices }) {
   const current = devices.find((d) => d.default) ?? devices[0];
   if (!current) return html`<h2>${title}</h2><${Empty}>No device.<//>`;
@@ -195,7 +284,7 @@ function Battery() {
     <//>`;
 }
 
-const panels = { bluetooth: Bluetooth, audio: Audio, brightness: Brightness, battery: Battery };
+const panels = { network: Network, bluetooth: Bluetooth, audio: Audio, brightness: Brightness, battery: Battery };
 // These open while the pointer rests on their readout in the bar.
 for (const kind of ["cpu", "memory", "vram"]) panels[kind] = () => html`<${Stats} kind=${kind} />`;
 

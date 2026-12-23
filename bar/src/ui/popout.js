@@ -8,6 +8,7 @@ import { rpc } from "./common.js";
 const BAR = 34;
 const GAP = 6;
 export const sizes = {
+  network: [360, 440],
   bluetooth: [360, 440],
   audio: [360, 420],
   brightness: [300, 84],
@@ -65,9 +66,12 @@ const current = () => (leaving.peek() ? null : shown.peek());
 
 export const closePanel = () => show(null);
 
+/** A password is half typed: the pointer may wander off. */
+const typing = () => document.activeElement?.matches(".panel input[type=password]");
+
 function closeSoon() {
   clearTimeout(closeTimer);
-  if (shown.peek() && !dragging) closeTimer = setTimeout(closePanel, CLOSE_MS);
+  if (shown.peek() && !dragging && !typing()) closeTimer = setTimeout(closePanel, CLOSE_MS);
 }
 
 /** Where a panel sits: centred under its readout, so the pointer can go straight down into it. */

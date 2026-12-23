@@ -14,6 +14,7 @@ export const state = {
   audio: signal(undefined),
   backlight: signal(undefined),
   bluetooth: signal(undefined),
+  network: signal(undefined),
   system: signal(undefined),
   power: signal(undefined),
   tray: signal(undefined),
@@ -81,6 +82,8 @@ export function volumeIcon(device) {
   if (device.muted) return "\ue202";
   return device.headphone ? "\ue04d" : ["\ue204", "\ue050", "\ue203"][Math.min(2, Math.floor(device.volume / 33))];
 }
+
+export const wifiIcon = (signal) => (signal >= 66 ? "\ue21a" : signal >= 33 ? "\ue219" : "\ue218");
 
 export function deviceIcon(icon) {
   if (icon.startsWith("audio")) return "\ue04d";

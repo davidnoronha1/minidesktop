@@ -25,6 +25,7 @@ so opening one costs no new window.
 | Bar readout | Opens | Panel |
 |---|---|---|
 | CPU, memory, VRAM | on hover | two minutes of history and the five largest applications |
+| Network | on hover | Wi-Fi on/off, scan, join (with password), disconnect, forget; VPN and wired; replaces nm-applet's tray icon |
 | Bluetooth (with each connected device's battery) | on hover | power, connect, disconnect, pair, forget, scan |
 | Volume | on hover | output and input: volume, mute, default device (scroll: volume, right-click: mute) |
 | Brightness | on hover | slider |
@@ -51,8 +52,11 @@ rewrites: nothing, and the panel background, solid unless `background_alpha` is 
   30 s. A part they can't currently see shows as "not seen".
 - VRAM comes from `nvidia-smi` (run every 4 s, about 1% of one core); without it that readout
   is hidden. Loading NVIDIA's library instead would add about 25 MB to md-bar.
+- Wi-Fi passwords go to `nmcli` on its standard input, not its arguments. Enterprise (802.1X)
+  and new VPN profiles are set up in `nm-connection-editor`, which the panel's Settings opens.
 - Pairing uses a "just works" agent: devices that need a passkey have to be paired elsewhere.
-- Also needs `pactl`, `wpctl`, `brightnessctl`, `bluetoothctl`, `busctl` and `gdbus`.
+- Also needs `pactl`, `wpctl`, `brightnessctl`, `bluetoothctl`, `busctl`, `gdbus` and
+  `nmcli`.
 - md-layer-proxy and its rules are loaded when the daemon's browser starts. After updating, run
   `aerogel-prod daemon shutdown` once. An older md-layer-proxy rejects the rules, so update both
   (`make install` does).
@@ -85,6 +89,7 @@ Environment variables:
   - niri workspaces and windows via `$NIRI_SOCKET` `EventStream`
   - audio devices via `pactl -f json`, triggered by `pactl subscribe`
   - Bluetooth devices via `busctl`, triggered by `gdbus monitor`
+  - network state via `nmcli`, triggered by `nmcli monitor` (signal strength every 30 s)
   - backlight percentage from `/sys/class/backlight`, triggered by kernel netlink uevents (fallback: `udevadm monitor`)
   - system tray via D-Bus signals (`tray.zig`)
 - Coalesces changes and pushes JSON patches containing only the top-level keys that changed.
