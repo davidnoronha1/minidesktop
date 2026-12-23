@@ -9,7 +9,8 @@ const mod = @This();
 // Public API (matches bar-common.md contract)
 // ---------------------------------------------------------------------------
 
-pub const Kind = enum { activate, secondary, menu, scroll };
+/// `menu` opens the item's menu, which then appears in its JSON until `menu_close`.
+pub const Kind = enum { activate, secondary, menu, menu_close, scroll };
 
 pub const Status = enum {
     active,
@@ -47,9 +48,6 @@ pub const Tray = struct {
     cmds: std.ArrayList(Command) = .empty,
     stop_requested: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 
-    menu_mutex: std.Io.Mutex = std.Io.Mutex.init,
-    menu_workers: std.ArrayList(*MenuWorker) = .empty,
-
     thread: ?std.Thread = null,
 
     pub const create = mod.create;
@@ -60,6 +58,10 @@ pub const Tray = struct {
 
     pub fn action(self: *Tray, kind: Kind, id: []const u8, delta: i32) void {
         mod.action(self, kind, id, delta);
+    }
+
+    pub fn click(self: *Tray, id: []const u8, menu_id: i32, label_path: []const u8) void {
+        mod.click(self, id, menu_id, label_path);
     }
 
     pub fn destroy(self: *Tray) void {
@@ -118,26 +120,41 @@ pub fn writeJson(self: *Tray, s: *std.json.Stringify) !void {
         try s.write(item.status.toString());
         try s.objectField("menuOnly");
         try s.write(item.menu_only);
+        try s.objectField("hasMenu");
+        try s.write(item.has_menu);
+        try s.objectField("menu");
+        if (item.menu) |json| {
+            try s.beginWriteRaw();
+            try s.writer.writeAll(json);
+            s.endWriteRaw();
+        } else {
+            try s.write(null);
+        }
         try s.endObject();
     }
     try s.endArray();
 }
 
 pub fn action(self: *Tray, kind: Kind, id: []const u8, delta: i32) void {
-    if (self.stop_requested.load(.acquire)) return;
     const id_copy = self.allocator.dupe(u8, id) catch return;
-    self.cmd_mutex.lock(self.io) catch {
-        self.allocator.free(id_copy);
-        return;
-    };
-    self.cmds.append(self.allocator, .{ .user = .{
-        .kind = kind,
-        .id = id_copy,
-        .delta = delta,
-    } }) catch {
+    send(self, .{ .user = .{ .kind = kind, .id = id_copy, .delta = delta } });
+}
+
+/// Choose an entry of an item's menu, as given in its JSON.
+pub fn click(self: *Tray, id: []const u8, menu_id: i32, label_path: []const u8) void {
+    const id_copy = self.allocator.dupe(u8, id) catch return;
+    const path_copy = self.allocator.dupe(u8, label_path) catch return self.allocator.free(id_copy);
+    send(self, .{ .menu_click = .{ .id = id_copy, .menu_id = menu_id, .label_path = path_copy } });
+}
+
+/// Hand `command`, which it takes over, to the D-Bus thread.
+fn send(self: *Tray, command: Command) void {
+    var owned = command;
+    if (self.stop_requested.load(.acquire)) return owned.deinit(self.allocator);
+    self.cmd_mutex.lock(self.io) catch return owned.deinit(self.allocator);
+    self.cmds.append(self.allocator, owned) catch {
         self.cmd_mutex.unlock(self.io);
-        self.allocator.free(id_copy);
-        return;
+        return owned.deinit(self.allocator);
     };
     self.cmd_mutex.unlock(self.io);
     wakeLoop(self.wake_w);
@@ -151,22 +168,6 @@ pub fn destroy(self: *Tray) void {
         t.join();
         self.thread = null;
     }
-
-    // Terminate any fuzzel menu processes we spawned and join their worker threads.
-    while (true) {
-        self.menu_mutex.lock(self.io) catch break;
-        const worker = self.menu_workers.pop();
-        if (worker) |w| {
-            const pid = w.child_pid.load(.acquire);
-            if (pid > 0) _ = std.c.kill(pid, @fromBackingInt(@intCast(15))); // SIGTERM
-        }
-        self.menu_mutex.unlock(self.io);
-        const w = worker orelse break;
-        if (w.thread) |t| t.join();
-        w.deinit(self.allocator);
-        self.allocator.destroy(w);
-    }
-    self.menu_workers.deinit(self.allocator);
 
     freeSnapshot(self.allocator, self.snapshot);
     self.snapshot = &.{};
@@ -190,9 +191,6 @@ const POLLERR: i16 = 0x0008;
 const POLLHUP: i16 = 0x0010;
 
 extern "c" fn pipe2(fds: *[2]std.posix.fd_t, flags: c_int) c_int;
-extern "c" fn dup2(oldfd: c_int, newfd: c_int) c_int;
-extern "c" fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
-extern "c" fn _exit(status: c_int) noreturn;
 extern "c" fn getpid() std.posix.pid_t;
 
 fn c_pipe2(fds: *[2]std.posix.fd_t, flags: c_int) c_int {
@@ -223,12 +221,16 @@ const SnapshotItem = struct {
     icon: ?[]u8,
     status: Status,
     menu_only: bool,
+    has_menu: bool = false,
+    /// The open menu's entries, as JSON.
+    menu: ?[]u8 = null,
 
     fn deinit(self: *SnapshotItem, allocator: Allocator) void {
         allocator.free(self.id);
         allocator.free(self.title);
         allocator.free(self.tooltip);
         if (self.icon) |ic| allocator.free(ic);
+        if (self.menu) |m| allocator.free(m);
     }
 };
 
@@ -244,8 +246,7 @@ const Command = union(enum) {
         delta: i32,
     },
     menu_click: struct {
-        service: []u8,
-        menu_path: []u8,
+        id: []u8,
         menu_id: i32,
         label_path: []u8,
     },
@@ -254,8 +255,7 @@ const Command = union(enum) {
         switch (self.*) {
             .user => |u| allocator.free(u.id),
             .menu_click => |m| {
-                allocator.free(m.service);
-                allocator.free(m.menu_path);
+                allocator.free(m.id);
                 allocator.free(m.label_path);
             },
         }
@@ -263,19 +263,26 @@ const Command = union(enum) {
 };
 
 const MenuEntry = struct {
-    menu_id: i32,
-    line: []u8,
+    id: i32,
+    label: []const u8 = "",
     /// Labels from the top of the menu down to this entry; empty if choosing it does nothing.
-    label_path: []u8,
+    path: []const u8 = "",
+    /// 0 at the top level, 1 in a submenu, and so on.
+    depth: u8 = 0,
+    enabled: bool = true,
     separator: bool = false,
+    submenu: bool = false,
+    toggle: ?enum { checkmark, radio } = null,
+    checked: bool = false,
+    /// A data URL.
+    icon: ?[]const u8 = null,
 
     fn deinit(self: *MenuEntry, allocator: Allocator) void {
-        allocator.free(self.line);
-        allocator.free(self.label_path);
+        allocator.free(self.label);
+        allocator.free(self.path);
+        if (self.icon) |ic| allocator.free(ic);
     }
 };
-
-const separator_line = "────────";
 
 fn freeEntries(allocator: Allocator, entries: *std.ArrayList(MenuEntry)) void {
     for (entries.items) |*e| e.deinit(allocator);
@@ -305,31 +312,12 @@ fn tidySeparators(allocator: Allocator, entries: *std.ArrayList(MenuEntry)) void
 fn resolveMenuId(entries: []const MenuEntry, menu_id: i32, label_path: []const u8) ?i32 {
     var found: ?i32 = null;
     for (entries) |e| {
-        if (!std.mem.eql(u8, e.label_path, label_path)) continue;
-        if (e.menu_id == menu_id) return menu_id;
-        if (found == null) found = e.menu_id;
+        if (!std.mem.eql(u8, e.path, label_path)) continue;
+        if (e.id == menu_id) return menu_id;
+        if (found == null) found = e.id;
     }
     return found;
 }
-
-const MenuWorker = struct {
-    tray: *Tray,
-    service: []u8,
-    menu_path: []u8,
-    prompt: []u8,
-    entries: []MenuEntry,
-    child_pid: std.atomic.Value(std.posix.pid_t) = std.atomic.Value(std.posix.pid_t).init(0),
-    done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    thread: ?std.Thread = null,
-
-    fn deinit(self: *MenuWorker, allocator: Allocator) void {
-        allocator.free(self.service);
-        allocator.free(self.menu_path);
-        allocator.free(self.prompt);
-        for (self.entries) |*e| e.deinit(allocator);
-        if (self.entries.len > 0) allocator.free(self.entries);
-    }
-};
 
 // ---------------------------------------------------------------------------
 // Runtime libdbus-1.so.3 bindings
@@ -570,39 +558,6 @@ fn cleanMenuLabel(allocator: Allocator, raw: []const u8) ![]u8 {
     const res = try allocator.dupe(u8, trimmed);
     out.deinit(allocator);
     return res;
-}
-
-fn formatMenuLine(
-    allocator: Allocator,
-    depth: usize,
-    label: []const u8,
-    toggle_type: []const u8,
-    toggle_state: i32,
-    enabled: bool,
-    submenu: bool,
-) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
-
-    var d: usize = 0;
-    while (d < depth) : (d += 1) {
-        try out.appendSlice(allocator, "  ");
-    }
-
-    // fuzzel cannot grey a line out, so disabled entries get a leading dot.
-    if (!enabled) try out.appendSlice(allocator, "· ");
-
-    if (std.mem.eql(u8, toggle_type, "checkmark")) {
-        const mark: []const u8 = if (toggle_state == 1) "[x] " else if (toggle_state == 0) "[ ] " else "[-] ";
-        try out.appendSlice(allocator, mark);
-    } else if (std.mem.eql(u8, toggle_type, "radio")) {
-        const mark: []const u8 = if (toggle_state == 1) "(*) " else if (toggle_state == 0) "( ) " else "(-) ";
-        try out.appendSlice(allocator, mark);
-    }
-
-    try out.appendSlice(allocator, label);
-    if (submenu) try out.appendSlice(allocator, " ▸");
-    return out.toOwnedSlice(allocator);
 }
 
 const Pixmap = struct {
@@ -968,8 +923,17 @@ const LoopState = struct {
 
     items: std.ArrayList(TrackedItem) = .empty,
     snapshot_dirty: bool = false,
+    open_menu: ?OpenMenu = null,
+
+    const OpenMenu = struct {
+        item_id: []u8,
+        json: []u8,
+        /// The application announced a change.
+        stale: bool = false,
+    };
 
     fn deinit(self: *LoopState) void {
+        self.closeMenu();
         self.allocator.free(self.host_name);
         for (self.watcher_items.items) |it| self.allocator.free(it);
         self.watcher_items.deinit(self.allocator);
@@ -1521,7 +1485,13 @@ const LoopState = struct {
                 continue;
             };
             const icon: ?[]u8 = if (it.icon) |ic| self.allocator.dupe(u8, ic) catch null else null;
+            const menu: ?[]u8 = if (self.open_menu) |open|
+                (if (std.mem.eql(u8, open.item_id, it.id)) self.allocator.dupe(u8, open.json) catch null else null)
+            else
+                null;
             new_snap.append(self.allocator, .{
+                .has_menu = it.menu_path.len > 0,
+                .menu = menu,
                 .id = id,
                 .title = title,
                 .tooltip = tooltip,
@@ -1533,6 +1503,7 @@ const LoopState = struct {
                 self.allocator.free(title);
                 self.allocator.free(tooltip);
                 if (icon) |ic| self.allocator.free(ic);
+                if (menu) |m| self.allocator.free(m);
             };
         }
 
@@ -1785,6 +1756,13 @@ const LoopState = struct {
 
         if (self.d.dbus_message_get_interface(msg)) |iface_z| {
             const iface = std.mem.span(iface_z);
+            if (std.mem.eql(u8, iface, std.mem.span(menu_iface))) {
+                if (self.open_menu) |*open| {
+                    const idx = self.findItemById(open.item_id) orelse return;
+                    const it = &self.items.items[idx];
+                    if (std.mem.eql(u8, it.owner, sender) and std.mem.eql(u8, it.menu_path, path)) open.stale = true;
+                }
+            }
             if (std.mem.eql(u8, iface, "org.kde.StatusNotifierItem")) {
                 const member = if (self.d.dbus_message_get_member(msg)) |m| std.mem.span(m) else "";
                 if (std.mem.eql(u8, member, "NewIcon") or
@@ -1861,25 +1839,23 @@ const LoopState = struct {
         }
     }
 
-    fn sendMenuClick(
-        self: *LoopState,
-        service: []const u8,
-        menu_path: []const u8,
-        chosen_id: i32,
-        label_path: []const u8,
-    ) void {
-        const dest_z = dupeZ(self.allocator, service) catch return;
+    fn sendMenuClick(self: *LoopState, idx: usize, chosen_id: i32, label_path: []const u8) void {
+        const it = &self.items.items[idx];
+        if (it.menu_path.len == 0 or label_path.len == 0) return;
+        const dest_z = dupeZ(self.allocator, it.service) catch return;
         defer self.allocator.free(dest_z);
-        const path_z = dupeZ(self.allocator, menu_path) catch return;
+        const path_z = dupeZ(self.allocator, it.menu_path) catch return;
         defer self.allocator.free(path_z);
 
-        var menu_id = chosen_id;
         var entries: std.ArrayList(MenuEntry) = .empty;
         defer freeEntries(self.allocator, &entries);
         var submenus: std.ArrayList(i32) = .empty;
         defer submenus.deinit(self.allocator);
         self.fetchMenu(dest_z.ptr, path_z.ptr, &entries, &submenus);
-        if (entries.items.len > 0) menu_id = resolveMenuId(entries.items, chosen_id, label_path) orelse return;
+        const menu_id = if (entries.items.len > 0)
+            resolveMenuId(entries.items, chosen_id, label_path) orelse return
+        else
+            chosen_id;
 
         const msg = self.d.dbus_message_new_method_call(dest_z.ptr, path_z.ptr, menu_iface, "Event") orelse return;
         defer self.d.dbus_message_unref(msg);
@@ -1920,6 +1896,8 @@ const LoopState = struct {
         var is_submenu = false;
         var toggle_type: []const u8 = "";
         var toggle_state: i32 = -1;
+        var icon_name: []const u8 = "";
+        var icon_data: []const u8 = "";
 
         if (self.d.dbus_message_iter_get_arg_type(&st) == DBUS_TYPE_ARRAY) {
             var dict: DBusMessageIter = .{};
@@ -1943,11 +1921,15 @@ const LoopState = struct {
                             const tp = iterReadString(self.d, &v) orelse "";
                             if (std.mem.eql(u8, tp, "separator")) is_separator = true;
                         } else if (std.mem.eql(u8, key, "icon-name")) {
+                            icon_name = iterReadString(self.d, &v) orelse "";
                             // blueman marks the active audio profile with an icon, not a toggle.
-                            if (std.mem.eql(u8, iterReadString(self.d, &v) orelse "", "dialog-ok")) {
+                            if (std.mem.eql(u8, icon_name, "dialog-ok")) {
                                 toggle_type = "radio";
                                 toggle_state = 1;
+                                icon_name = "";
                             }
+                        } else if (std.mem.eql(u8, key, "icon-data")) {
+                            icon_data = self.readBytes(&v);
                         } else if (std.mem.eql(u8, key, "children-display")) {
                             const cd = iterReadString(self.d, &v) orelse "";
                             is_submenu = std.mem.eql(u8, cd, "submenu");
@@ -1966,18 +1948,33 @@ const LoopState = struct {
         defer self.allocator.free(label_path);
         if (depth > 0) {
             if (!visible) return;
+            const level: u8 = @intCast(depth - 1);
             if (is_separator) {
-                self.appendEntry(entries, menu_id, separator_line, "", true);
+                self.appendEntry(entries, .{ .id = menu_id, .depth = level, .separator = true });
                 return;
             }
             const cleaned = cleanMenuLabel(self.allocator, label_raw) catch return;
             defer self.allocator.free(cleaned);
             if (cleaned.len == 0) return;
             label_path = std.fmt.allocPrint(self.allocator, "{s}\x1f{s}", .{ parent_path, cleaned }) catch return;
-            const line = formatMenuLine(self.allocator, depth - 1, cleaned, toggle_type, toggle_state, enabled, is_submenu) catch return;
-            defer self.allocator.free(line);
-            const clickable = enabled and !is_submenu;
-            self.appendEntry(entries, menu_id, line, if (clickable) label_path else "", false);
+            const icon: ?[]u8 = if (icon_data.len > 0)
+                encodeBase64DataUrl(self.allocator, "image/png", icon_data) catch null
+            else
+                resolveIconDataUrl(self.allocator, self.tray.io, icon_name, "", self.home, self.xdg_data_home) catch null;
+            defer if (icon) |ic| self.allocator.free(ic);
+            self.appendEntry(entries, .{
+                .id = menu_id,
+                .label = cleaned,
+                .path = if (enabled and !is_submenu) label_path else "",
+                .depth = level,
+                .enabled = enabled,
+                .submenu = is_submenu,
+                .toggle = if (std.mem.eql(u8, toggle_type, "checkmark"))
+                    .checkmark
+                else if (std.mem.eql(u8, toggle_type, "radio")) .radio else null,
+                .checked = toggle_state == 1,
+                .icon = icon,
+            });
             if (!enabled) return;
             if (is_submenu) submenus.append(self.allocator, menu_id) catch {};
         }
@@ -1995,21 +1992,26 @@ const LoopState = struct {
         }
     }
 
-    fn appendEntry(
-        self: *LoopState,
-        entries: *std.ArrayList(MenuEntry),
-        menu_id: i32,
-        line: []const u8,
-        label_path: []const u8,
-        separator: bool,
-    ) void {
-        const line_copy = self.allocator.dupe(u8, line) catch return;
-        const path_copy = self.allocator.dupe(u8, label_path) catch {
-            self.allocator.free(line_copy);
-            return;
-        };
-        var entry = MenuEntry{ .menu_id = menu_id, .line = line_copy, .label_path = path_copy, .separator = separator };
-        entries.append(self.allocator, entry) catch entry.deinit(self.allocator);
+    /// Copies what `entry` points to.
+    fn appendEntry(self: *LoopState, entries: *std.ArrayList(MenuEntry), entry: MenuEntry) void {
+        var owned = entry;
+        owned.label = self.allocator.dupe(u8, entry.label) catch return;
+        owned.path = self.allocator.dupe(u8, entry.path) catch return self.allocator.free(owned.label);
+        owned.icon = if (entry.icon) |ic| self.allocator.dupe(u8, ic) catch null else null;
+        entries.append(self.allocator, owned) catch owned.deinit(self.allocator);
+    }
+
+    /// The bytes of an `ay`, borrowed from the message.
+    fn readBytes(self: *LoopState, iter: *DBusMessageIter) []const u8 {
+        if (self.d.dbus_message_iter_get_arg_type(iter) != DBUS_TYPE_ARRAY) return "";
+        var bytes: DBusMessageIter = .{};
+        self.d.dbus_message_iter_recurse(iter, &bytes);
+        if (self.d.dbus_message_iter_get_arg_type(&bytes) != 'y') return "";
+        var ptr: ?[*]const u8 = null;
+        var len: c_int = 0;
+        self.d.dbus_message_iter_get_fixed_array(&bytes, @ptrCast(&ptr), &len);
+        if (ptr == null or len <= 0 or len > 64 * 1024) return "";
+        return ptr.?[0..@intCast(len)];
     }
 
     /// Tell the application a (sub)menu is about to open; some only fill it in then.
@@ -2051,113 +2053,63 @@ const LoopState = struct {
         tidySeparators(self.allocator, entries);
     }
 
-    fn openMenu(self: *LoopState, item_idx: usize) void {
-        const it = &self.items.items[item_idx];
-        if (it.menu_path.len == 0) return;
+    fn closeMenu(self: *LoopState) void {
+        const open = self.open_menu orelse return;
+        self.allocator.free(open.item_id);
+        self.allocator.free(open.json);
+        self.open_menu = null;
+        self.snapshot_dirty = true;
+    }
 
-        const dest_z = dupeZ(self.allocator, it.service) catch return;
+    /// The item's menu as JSON, or null if it has none.
+    fn menuJson(self: *LoopState, it: *const TrackedItem, about_to_show: bool) ?[]u8 {
+        if (it.menu_path.len == 0) return null;
+        const dest_z = dupeZ(self.allocator, it.service) catch return null;
         defer self.allocator.free(dest_z);
-        const path_z = dupeZ(self.allocator, it.menu_path) catch return;
+        const path_z = dupeZ(self.allocator, it.menu_path) catch return null;
         defer self.allocator.free(path_z);
 
-        self.aboutToShow(dest_z.ptr, path_z.ptr, 0);
+        if (about_to_show) self.aboutToShow(dest_z.ptr, path_z.ptr, 0);
 
         var entries: std.ArrayList(MenuEntry) = .empty;
         defer freeEntries(self.allocator, &entries);
         var submenus: std.ArrayList(i32) = .empty;
         defer submenus.deinit(self.allocator);
         self.fetchMenu(dest_z.ptr, path_z.ptr, &entries, &submenus);
-        if (submenus.items.len > 0) {
+        if (about_to_show and submenus.items.len > 0) {
             for (submenus.items) |id| self.aboutToShow(dest_z.ptr, path_z.ptr, id);
             freeEntries(self.allocator, &entries);
             entries = .empty;
             submenus.clearRetainingCapacity();
             self.fetchMenu(dest_z.ptr, path_z.ptr, &entries, &submenus);
         }
-        if (entries.items.len == 0) return;
-
-        const owned_entries = entries.toOwnedSlice(self.allocator) catch return;
-        const service_copy = self.allocator.dupe(u8, it.service) catch {
-            for (owned_entries) |*e| e.deinit(self.allocator);
-            self.allocator.free(owned_entries);
-            return;
-        };
-        const menu_path_copy = self.allocator.dupe(u8, it.menu_path) catch {
-            self.allocator.free(service_copy);
-            for (owned_entries) |*e| e.deinit(self.allocator);
-            self.allocator.free(owned_entries);
-            return;
-        };
-        const prompt_base = if (it.title.len > 0) it.title else "Menu";
-        const prompt = std.fmt.allocPrint(self.allocator, "{s}: ", .{prompt_base}) catch {
-            self.allocator.free(service_copy);
-            self.allocator.free(menu_path_copy);
-            for (owned_entries) |*e| e.deinit(self.allocator);
-            self.allocator.free(owned_entries);
-            return;
-        };
-
-        const worker = self.allocator.create(MenuWorker) catch {
-            self.allocator.free(service_copy);
-            self.allocator.free(menu_path_copy);
-            self.allocator.free(prompt);
-            for (owned_entries) |*e| e.deinit(self.allocator);
-            self.allocator.free(owned_entries);
-            return;
-        };
-        worker.* = .{
-            .tray = self.tray,
-            .service = service_copy,
-            .menu_path = menu_path_copy,
-            .prompt = prompt,
-            .entries = owned_entries,
-        };
-
-        self.tray.menu_mutex.lock(self.tray.io) catch {
-            worker.deinit(self.allocator);
-            self.allocator.destroy(worker);
-            return;
-        };
-        self.tray.menu_workers.append(self.allocator, worker) catch {
-            self.tray.menu_mutex.unlock(self.tray.io);
-            worker.deinit(self.allocator);
-            self.allocator.destroy(worker);
-            return;
-        };
-        worker.thread = std.Thread.spawn(.{}, menuWorkerMain, .{worker}) catch {
-            _ = self.tray.menu_workers.pop();
-            self.tray.menu_mutex.unlock(self.tray.io);
-            worker.deinit(self.allocator);
-            self.allocator.destroy(worker);
-            return;
-        };
-        self.tray.menu_mutex.unlock(self.tray.io);
+        if (entries.items.len == 0) return null;
+        return std.json.Stringify.valueAlloc(self.allocator, entries.items, .{}) catch null;
     }
 
-    fn reapFinishedMenus(self: *LoopState) void {
-        self.tray.menu_mutex.lock(self.tray.io) catch return;
-        var finished: std.ArrayList(*MenuWorker) = .empty;
-        defer finished.deinit(self.allocator);
-        var i: usize = 0;
-        while (i < self.tray.menu_workers.items.len) {
-            if (self.tray.menu_workers.items[i].done.load(.acquire)) {
-                finished.append(self.allocator, self.tray.menu_workers.orderedRemove(i)) catch break;
-            } else {
-                i += 1;
-            }
-        }
-        self.tray.menu_mutex.unlock(self.tray.io);
+    fn openMenu(self: *LoopState, item_idx: usize) void {
+        const it = &self.items.items[item_idx];
+        const json = self.menuJson(it, true) orelse return;
+        const id = self.allocator.dupe(u8, it.id) catch return self.allocator.free(json);
+        self.closeMenu();
+        self.open_menu = .{ .item_id = id, .json = json };
+        self.snapshot_dirty = true;
+    }
 
-        for (finished.items) |w| {
-            if (w.thread) |t| t.join();
-            w.deinit(self.allocator);
-            self.allocator.destroy(w);
-        }
+    fn refreshMenuIfStale(self: *LoopState) void {
+        if (self.open_menu == null or !self.open_menu.?.stale) return;
+        self.open_menu.?.stale = false;
+        const idx = self.findItemById(self.open_menu.?.item_id) orelse return self.closeMenu();
+        const json = self.menuJson(&self.items.items[idx], false) orelse return;
+        self.allocator.free(self.open_menu.?.json);
+        self.open_menu.?.json = json;
+        self.snapshot_dirty = true;
     }
 
     fn handleCommand(self: *LoopState, cmd: Command) void {
         switch (cmd) {
             .user => |u| {
+                if (u.kind == .menu_close) return self.closeMenu();
                 const idx = self.findItemById(u.id) orelse return;
                 const it = &self.items.items[idx];
                 switch (u.kind) {
@@ -2171,140 +2123,16 @@ const LoopState = struct {
                     .secondary => self.sendSniSimpleAction(it.service, it.path, "SecondaryActivate", null),
                     .scroll => self.sendSniSimpleAction(it.service, it.path, "Scroll", u.delta),
                     .menu => self.openMenu(idx),
+                    .menu_close => unreachable,
                 }
             },
             .menu_click => |m| {
-                self.sendMenuClick(m.service, m.menu_path, m.menu_id, m.label_path);
+                const idx = self.findItemById(m.id) orelse return;
+                self.sendMenuClick(idx, m.menu_id, m.label_path);
             },
         }
     }
 };
-
-fn menuWorkerMain(worker: *MenuWorker) void {
-    defer worker.done.store(true, .release);
-    const tray = worker.tray;
-    const alloc = tray.allocator;
-
-    var in_pipe: [2]std.posix.fd_t = .{ -1, -1 };
-    var out_pipe: [2]std.posix.fd_t = .{ -1, -1 };
-    if (c_pipe2(&in_pipe, O_CLOEXEC) != 0) return;
-    if (c_pipe2(&out_pipe, O_CLOEXEC) != 0) {
-        _ = std.c.close(in_pipe[0]);
-        _ = std.c.close(in_pipe[1]);
-        return;
-    }
-
-    const prompt_z = dupeZ(alloc, worker.prompt) catch {
-        _ = std.c.close(in_pipe[0]);
-        _ = std.c.close(in_pipe[1]);
-        _ = std.c.close(out_pipe[0]);
-        _ = std.c.close(out_pipe[1]);
-        return;
-    };
-    defer alloc.free(prompt_z);
-
-    const pid = std.c.fork();
-    if (pid < 0) {
-        _ = std.c.close(in_pipe[0]);
-        _ = std.c.close(in_pipe[1]);
-        _ = std.c.close(out_pipe[0]);
-        _ = std.c.close(out_pipe[1]);
-        return;
-    }
-    if (pid == 0) {
-        _ = dup2(in_pipe[0], 0);
-        _ = dup2(out_pipe[1], 1);
-        _ = std.c.close(in_pipe[0]);
-        _ = std.c.close(in_pipe[1]);
-        _ = std.c.close(out_pipe[0]);
-        _ = std.c.close(out_pipe[1]);
-        const argv = [_:null]?[*:0]const u8{
-            "fuzzel",
-            "--dmenu",
-            "--index",
-            "--only-match",
-            "--no-run-if-empty",
-            "--minimal-lines",
-            "--lines=30",
-            "--prompt",
-            prompt_z.ptr,
-        };
-        _ = execvp("fuzzel", &argv);
-        _exit(127);
-    }
-
-    worker.child_pid.store(pid, .release);
-    _ = std.c.close(in_pipe[0]);
-    _ = std.c.close(out_pipe[1]);
-
-    // Write menu lines to fuzzel stdin.
-    var input: std.ArrayList(u8) = .empty;
-    defer input.deinit(alloc);
-    for (worker.entries) |e| {
-        input.appendSlice(alloc, e.line) catch break;
-        input.append(alloc, '\n') catch break;
-    }
-    var written: usize = 0;
-    while (written < input.items.len) {
-        const n = std.c.write(in_pipe[1], input.items.ptr + written, input.items.len - written);
-        if (n <= 0) break;
-        written += @intCast(n);
-    }
-    _ = std.c.close(in_pipe[1]);
-
-    // Read selected index from fuzzel stdout.
-    var out_buf: [64]u8 = undefined;
-    var out_len: usize = 0;
-    while (out_len < out_buf.len) {
-        const n = std.c.read(out_pipe[0], out_buf[out_len..].ptr, out_buf.len - out_len);
-        if (n <= 0) break;
-        out_len += @intCast(n);
-    }
-    _ = std.c.close(out_pipe[0]);
-
-    var status: c_int = 0;
-    _ = std.c.waitpid(pid, &status, 0);
-    tray.menu_mutex.lock(tray.io) catch {};
-    worker.child_pid.store(0, .release);
-    tray.menu_mutex.unlock(tray.io);
-
-    const exited_ok = (status & 0x7f) == 0 and ((status >> 8) & 0xff) == 0;
-    if (!exited_ok or tray.stop_requested.load(.acquire)) return;
-
-    const trimmed = std.mem.trim(u8, out_buf[0..out_len], " \t\r\n");
-    const sel_idx = std.fmt.parseInt(usize, trimmed, 10) catch return;
-    if (sel_idx >= worker.entries.len) return;
-
-    const entry = worker.entries[sel_idx];
-    if (entry.label_path.len == 0) return;
-
-    const svc_copy = alloc.dupe(u8, worker.service) catch return;
-    const mp_copy = alloc.dupe(u8, worker.menu_path) catch {
-        alloc.free(svc_copy);
-        return;
-    };
-    var cmd = Command{ .menu_click = .{
-        .service = svc_copy,
-        .menu_path = mp_copy,
-        .menu_id = entry.menu_id,
-        .label_path = alloc.dupe(u8, entry.label_path) catch {
-            alloc.free(svc_copy);
-            alloc.free(mp_copy);
-            return;
-        },
-    } };
-    tray.cmd_mutex.lock(tray.io) catch {
-        cmd.deinit(alloc);
-        return;
-    };
-    tray.cmds.append(alloc, cmd) catch {
-        tray.cmd_mutex.unlock(tray.io);
-        cmd.deinit(alloc);
-        return;
-    };
-    tray.cmd_mutex.unlock(tray.io);
-    wakeLoop(tray.wake_w);
-}
 
 fn dbusThreadMain(tray: *Tray) void {
     var lib = DbusLib.load() orelse return;
@@ -2355,6 +2183,7 @@ fn dbusThreadMain(tray: *Tray) void {
     const matches = [_][*:0]const u8{
         "type='signal',interface='org.kde.StatusNotifierWatcher'",
         "type='signal',interface='org.kde.StatusNotifierItem'",
+        "type='signal',interface='com.canonical.dbusmenu'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameAcquired'",
         "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameLost'",
@@ -2413,12 +2242,13 @@ fn dbusThreadMain(tray: *Tray) void {
             }
         }
 
+        state.refreshMenuIfStale();
+
         // 4. Publish updated snapshot if anything changed.
         state.publishSnapshot();
 
-        // 5. Flush outgoing messages and reap finished menu worker threads.
+        // 5. Flush outgoing messages.
         d.dbus_connection_flush(conn);
-        state.reapFinishedMenus();
 
         if (tray.stop_requested.load(.acquire)) break;
         if (d.dbus_connection_get_is_connected(conn) == 0) break;
@@ -2496,44 +2326,8 @@ test "cleanMenuLabel strips mnemonics and normalizes whitespace" {
     try std.testing.expectEqualStrings("Save _As...", s2);
 }
 
-test "formatMenuLine indents submenus and marks toggles" {
-    const alloc = std.testing.allocator;
-    const plain = try formatMenuLine(alloc, 0, "Quit", "", -1, true, false);
-    defer alloc.free(plain);
-    try std.testing.expectEqualStrings("Quit", plain);
-
-    const chk_on = try formatMenuLine(alloc, 1, "Enable Wi-Fi", "checkmark", 1, true, false);
-    defer alloc.free(chk_on);
-    try std.testing.expectEqualStrings("  [x] Enable Wi-Fi", chk_on);
-
-    const chk_off = try formatMenuLine(alloc, 1, "Auto", "checkmark", 0, true, false);
-    defer alloc.free(chk_off);
-    try std.testing.expectEqualStrings("  [ ] Auto", chk_off);
-
-    const rad_on = try formatMenuLine(alloc, 2, "High", "radio", 1, true, false);
-    defer alloc.free(rad_on);
-    try std.testing.expectEqualStrings("    (*) High", rad_on);
-}
-
-test "formatMenuLine marks disabled entries and submenus" {
-    const alloc = std.testing.allocator;
-    const header = try formatMenuLine(alloc, 0, "Wi-Fi Network", "", -1, false, false);
-    defer alloc.free(header);
-    try std.testing.expectEqualStrings("· Wi-Fi Network", header);
-
-    const sub = try formatMenuLine(alloc, 0, "VPN Connections", "", -1, true, true);
-    defer alloc.free(sub);
-    try std.testing.expectEqualStrings("VPN Connections ▸", sub);
-}
-
 fn testEntry(menu_id: i32, label_path: []const u8, separator: bool) !MenuEntry {
-    const alloc = std.testing.allocator;
-    return .{
-        .menu_id = menu_id,
-        .line = try alloc.dupe(u8, ""),
-        .label_path = try alloc.dupe(u8, label_path),
-        .separator = separator,
-    };
+    return .{ .id = menu_id, .path = try std.testing.allocator.dupe(u8, label_path), .separator = separator };
 }
 
 test "tidySeparators drops leading, repeated and trailing separators" {
@@ -2545,9 +2339,9 @@ test "tidySeparators drops leading, repeated and trailing separators" {
     }
     tidySeparators(alloc, &entries);
     try std.testing.expectEqual(3, entries.items.len);
-    try std.testing.expectEqual(1, entries.items[0].menu_id);
-    try std.testing.expectEqual(2, entries.items[1].menu_id);
-    try std.testing.expectEqual(4, entries.items[2].menu_id);
+    try std.testing.expectEqual(1, entries.items[0].id);
+    try std.testing.expectEqual(2, entries.items[1].id);
+    try std.testing.expectEqual(4, entries.items[2].id);
 }
 
 test "resolveMenuId follows an entry to its new id" {
@@ -2668,7 +2462,7 @@ test "writeJson emits expected state schema" {
     try writeJson(&fake_tray, &s);
 
     const expected =
-        \\[{"id":":1.42/org/example/sni","title":"Example","tooltip":"Example — Ready","icon":"data:image/svg+xml;base64,PHN2Zy8+","status":"NeedsAttention","menuOnly":true}]
+        \\[{"id":":1.42/org/example/sni","title":"Example","tooltip":"Example — Ready","icon":"data:image/svg+xml;base64,PHN2Zy8+","status":"NeedsAttention","menuOnly":true,"hasMenu":false,"menu":null}]
     ;
     try std.testing.expectEqualStrings(expected, out.written());
 }

@@ -72,10 +72,12 @@ function Tray() {
   const items = state.tray.value?.filter((item) => item.status !== "Passive") ?? [];
   return items.map((item) => {
     const send = (action, more) => sendAction(action, { id: item.id, ...more });
-    return html`<button key=${item.id} title=${item.tooltip || item.title}
-      onClick=${() => send("tray-activate")}
+    // An application's menu opens like any other panel; its tooltip would only cover it.
+    const panel = item.hasMenu ? readout(`tray:${item.id}`) : null;
+    return html`<button key=${item.id} title=${panel ? null : item.tooltip || item.title} ...${panel}
+      onClick=${(e) => { panel?.onClick(e); send("tray-activate"); }}
       onMouseDown=${onMiddle(() => send("tray-secondary"))}
-      onContextMenu=${() => send("tray-menu")}
+      onContextMenu=${(e) => panel?.onClick(e)}
       onWheel=${onWheel((delta) => send("tray-scroll", { delta }))}><${Icon} item=${item} /></button>`;
   });
 }

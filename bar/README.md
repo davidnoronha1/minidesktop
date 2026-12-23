@@ -25,6 +25,7 @@ so opening one costs no new window.
 | Bar readout | Opens | Panel |
 |---|---|---|
 | CPU, memory, VRAM | on hover | two minutes of history and the five largest applications |
+| Tray icon | on hover | the application's own menu (D-Bus `com.canonical.dbusmenu`): checkboxes, icons, submenus; kept up to date while open |
 | Bluetooth (with each connected device's battery) | on hover | power, connect, disconnect, pair, forget, scan |
 | Volume | on hover | output and input: volume, mute, default device (scroll: volume, right-click: mute) |
 | Brightness | on hover | slider |
@@ -86,6 +87,6 @@ Environment variables:
   - audio devices via `pactl -f json`, triggered by `pactl subscribe`
   - Bluetooth devices via `busctl`, triggered by `gdbus monitor`
   - backlight percentage from `/sys/class/backlight`, triggered by kernel netlink uevents (fallback: `udevadm monitor`)
-  - system tray via D-Bus signals (`tray.zig`)
+  - system tray and its menus via D-Bus signals (`tray.zig`)
 - Coalesces changes and pushes JSON patches containing only the top-level keys that changed.
 - Exits cleanly when the bar browser window exits.

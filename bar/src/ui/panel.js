@@ -2,7 +2,9 @@
 
 import { html, useRef, useState } from "./ui/index.js";
 import { batteryIcon, batteryLevel, deviceIcon, earbudParts, sendAction, state, volumeIcon } from "./common.js";
-import { closePanel, panelEvents, leaving, shown, sizes } from "./popout.js";
+import {
+  closePanel, panelEvents, leaving, shown, sizeOf, submenuKey, trayItem, unfolded, visibleEntries,
+} from "./popout.js";
 import { Stats } from "./stats.js";
 
 /**
@@ -195,6 +197,35 @@ function Battery() {
     <//>`;
 }
 
+function MenuRow({ item, entry }) {
+  const { id: menu, path, label, depth, enabled, separator, submenu, toggle, checked, icon } = entry;
+  if (separator) return html`<hr />`;
+  const open = submenu && unfolded.value.has(submenuKey(entry));
+  const choose = () => {
+    if (!submenu) {
+      sendAction("tray-menu-click", { id: item, menu, path });
+      return closePanel();
+    }
+    const next = new Set(unfolded.value);
+    if (!next.delete(submenuKey(entry))) next.add(submenuKey(entry));
+    unfolded.value = next;
+  };
+  const mark = !toggle || !checked ? "" : toggle === "radio" ? "\ue191" : "\ue1ef";
+  return html`
+    <button role="menuitem" class=${toggle === "checkmark" && "check"} disabled=${!enabled}
+      aria-checked=${toggle ? checked : undefined} style=${`padding-left: ${8 + depth * 16}px`} onClick=${choose}>
+      <span class="glyph">${toggle === "checkmark" ? html`<i class=${checked && "on"}></i>` : icon ? html`<img src=${icon} alt="" />` : mark}</span>
+      <span class="grow name">${label}</span>
+      ${submenu && html`<span class="arrow">${open ? "▾" : "▸"}</span>`}
+    </button>`;
+}
+
+/** A tray application's own menu. */
+function TrayMenu({ item, menu }) {
+  return html`<div class="menu" role="menu">${visibleEntries(menu).map((entry) =>
+    html`<${MenuRow} key=${entry.id} item=${item} entry=${entry} />`)}</div>`;
+}
+
 const panels = { bluetooth: Bluetooth, audio: Audio, brightness: Brightness, battery: Battery };
 // These open while the pointer rests on their readout in the bar.
 for (const kind of ["cpu", "memory", "vram"]) panels[kind] = () => html`<${Stats} kind=${kind} />`;
@@ -202,11 +233,14 @@ for (const kind of ["cpu", "memory", "vram"]) panels[kind] = () => html`<${Stats
 export function Popout() {
   const open = shown.value;
   if (!open) return null;
+  const size = sizeOf(open.name);
+  if (!size) return null;
+  const [width, height] = size;
+  const item = trayItem(open.name);
   const Shown = panels[open.name];
-  const [width, height] = sizes[open.name];
   // The key makes switching panels start afresh.
   const motion = leaving.value ? "leaving" : open.slide ? "entering" : "";
   return html`<div key=${open.name} class=${`panel ${motion}`} style=${`left: ${open.x}px; width: ${width}px; height: ${height}px`} ...${panelEvents}>
-    <${Shown} />
+    ${item ? html`<${TrayMenu} item=${item.id} menu=${item.menu} />` : html`<${Shown} />`}
   </div>`;
 }

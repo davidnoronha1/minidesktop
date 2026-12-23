@@ -67,6 +67,17 @@
     background: linear-gradient(to right, color-mix(in srgb, var(--series) 18%, transparent) var(--share), transparent var(--share)); }
   .stats i { color: #9399b2; font-style: normal; }
 
+  /* A tray application's menu. Row heights are in popout.js too. */
+  .menu { flex: 1; overflow-y: auto; padding: 6px; scrollbar-width: thin; scrollbar-color: #45475a transparent; }
+  .menu button { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; background: none; text-align: left; white-space: nowrap; }
+  .menu button:hover:not(:disabled) { background: #313244; }
+  .menu button:disabled { opacity: 1; color: #9399b2; }
+  .menu img { width: 16px; height: 16px; vertical-align: middle; filter: brightness(0) invert(0.85); }
+  .menu i { display: inline-block; width: 12px; height: 12px; border: 1px solid #9399b2; border-radius: 3px; vertical-align: middle; }
+  .menu i.on { border-color: #89b4fa; background: #89b4fa; box-shadow: inset 0 0 0 2px var(--surface); }
+  .menu hr { height: 1px; margin: 4px 8px; border: 0; background: #45475a; }
+  .arrow { color: #9399b2; }
+
   li.parts, li.parts:hover { background: none; align-items: stretch; }
   .part { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; background: #313244; white-space: nowrap; }
   .part.absent { opacity: 0.45; }

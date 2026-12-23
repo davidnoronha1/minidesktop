@@ -212,6 +212,15 @@ const BarHost = struct {
             if (self.tray) |tr| {
                 if (id_str) |sid| tray_mod.action(tr, .menu, sid, 0);
             }
+        } else if (std.mem.eql(u8, act, "tray-menu-close")) {
+            if (self.tray) |tr| tray_mod.action(tr, .menu_close, "", 0);
+        } else if (std.mem.eql(u8, act, "tray-menu-click")) {
+            const menu = obj.get("menu") orelse return error.InvalidAction;
+            if (menu != .integer) return error.InvalidAction;
+            const menu_id = std.math.cast(i32, menu.integer) orelse return error.InvalidAction;
+            if (self.tray) |tr| {
+                if (id_str) |sid| tray_mod.click(tr, sid, menu_id, str(obj, "path") orelse return error.InvalidAction);
+            }
         } else if (std.mem.eql(u8, act, "tray-scroll")) {
             if (self.tray) |tr| {
                 if (id_str) |sid| tray_mod.action(tr, .scroll, sid, delta);

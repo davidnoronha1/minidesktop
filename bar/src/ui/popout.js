@@ -3,7 +3,7 @@
 // input.
 
 import { effect, signal } from "./ui/signals.js";
-import { rpc } from "./common.js";
+import { rpc, sendAction, state } from "./common.js";
 
 const BAR = 34;
 const GAP = 6;
@@ -22,8 +22,41 @@ const OPEN_MS = 30;
 const CLOSE_MS = 400;
 /** How long the panel takes to slide back up; the same as in panel.css. */
 const LEAVE_MS = 110;
+/** The tallest a tray menu gets before it scrolls. */
+const MENU_MAX = 520;
+/** Heights of a menu's rows; the same as in panel.css. */
+const ROW = 28;
+const RULE = 9;
+
+/** Submenus that are unfolded, by their label and depth. */
+export const unfolded = signal(new Set());
+export const submenuKey = (entry) => `${entry.depth} ${entry.label}`;
+
+/** A menu's entries without what is inside folded submenus. */
+export function visibleEntries(menu) {
+  let hidden = Infinity;
+  return menu.filter((entry) => {
+    if (entry.depth > hidden) return false;
+    hidden = entry.submenu && !unfolded.value.has(submenuKey(entry)) ? entry.depth : Infinity;
+    return true;
+  });
+}
+
+/** A tray menu's panel is named "tray:" and the item's id. */
+export const trayItem = (name) => name.startsWith("tray:") ? state.tray.value?.find((item) => `tray:${item.id}` === name) : null;
+
+/** [width, height], or null while a tray menu hasn't arrived. */
+export function sizeOf(name) {
+  if (!name.startsWith("tray:")) return sizes[name];
+  const menu = trayItem(name)?.menu;
+  if (!menu) return null;
+  // 6 px of padding and a 1 px border, top and bottom.
+  const rows = visibleEntries(menu).reduce((sum, entry) => sum + (entry.separator ? RULE : ROW), 14);
+  return [300, Math.min(rows, MENU_MAX)];
+}
+
 /** The surface grows to this as the pointer arrives, so opening doesn't wait for a resize. */
-const TALLEST = Math.max(...Object.values(sizes).map(([, height]) => height));
+const TALLEST = Math.max(MENU_MAX, ...Object.values(sizes).map(([, height]) => height));
 
 /** {name, x, slide} or null. `slide` is set for a panel that comes out of the bar rather than
     replacing another. */
@@ -73,7 +106,7 @@ function closeSoon() {
 /** Where a panel sits: centred under its readout, so the pointer can go straight down into it. */
 function place(name, element) {
   const box = element.getBoundingClientRect();
-  const [width] = sizes[name];
+  const width = name.startsWith("tray:") ? 300 : sizes[name][0];
   const x = Math.round(box.left + box.width / 2 - width / 2);
   return { name, x: Math.max(GAP, Math.min(x, window.innerWidth - GAP - width)) };
 }
@@ -132,6 +165,18 @@ export function watchPanels() {
   // Clicking anywhere else takes the keyboard away.
   window.addEventListener("blur", () => closePanel());
 
+  // md-bar fetches a tray menu while its panel is wanted.
+  let menu = "";
+  effect(() => {
+    const name = shown.value?.name ?? "";
+    const next = name.startsWith("tray:") ? name.slice(5) : "";
+    if (next === menu) return;
+    menu = next;
+    unfolded.value = new Set();
+    if (next) sendAction("tray-menu", { id: next });
+    else sendAction("tray-menu-close");
+  });
+
   // One request at a time, so a quick close can't overtake the open before it.
   let sent = Promise.resolve();
   let last = "";
@@ -141,8 +186,9 @@ export function watchPanels() {
     // it, Esc and a click elsewhere close the panel.
     const wanted = armed.value || open !== null;
     let surface = { height: wanted ? BAR + GAP + TALLEST : BAR, keyboard: wanted ? 1 : 0 };
-    if (open) {
-      const [w, h] = sizes[open.name];
+    const size = open && sizeOf(open.name);
+    if (size) {
+      const [w, h] = size;
       surface = { ...surface, x: open.x, y: BAR, w, h: GAP + h };
     }
     const body = JSON.stringify(surface);
