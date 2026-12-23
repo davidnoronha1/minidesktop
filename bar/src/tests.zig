@@ -4,6 +4,7 @@ test {
     _ = @import("niri.zig");
     _ = @import("audio.zig");
     _ = @import("backlight.zig");
+    _ = @import("display.zig");
     _ = @import("icons.zig");
     _ = @import("proxy_cfg.zig");
     _ = @import("bluetooth.zig");

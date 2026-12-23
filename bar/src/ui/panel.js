@@ -1,6 +1,6 @@
 // The contents of the popout panels, rendered inside the bar's page (see popout.js).
 
-import { html, useLayoutEffect, useRef, useState } from "./ui/index.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "./ui/index.js";
 import { batteryIcon, batteryLevel, deviceIcon, earbudParts, sendAction, state, volumeIcon } from "./common.js";
 import {
   closePanel, contentHeight, leaving, panelEvents, placed, shown, submenuKey, trayItem, unfolded,
@@ -9,10 +9,11 @@ import {
 import { Stats } from "./stats.js";
 
 /**
- * A range input that sends while being dragged (at most every 60 ms, plus the final value) and
- * ignores pushed values until the drag is over, so the thumb doesn't jump back.
+ * A range input's value and handlers: it sends while being dragged (at most every 60 ms, plus
+ * the final value) and ignores pushed values until the drag is over, so the thumb doesn't
+ * jump back.
  */
-function Slider({ value, min = 0, max = 100, onChange }) {
+function useSlider(value, min, max, onChange) {
   const [drag, setDrag] = useState(null);
   const pending = useRef({ timer: 0, value: 0 });
   const send = (v) => {
@@ -22,15 +23,51 @@ function Slider({ value, min = 0, max = 100, onChange }) {
       onChange(pending.current.value);
     }, 60);
   };
-  const shown = drag ?? value;
-  return html`<input type="range" min=${min} max=${max} value=${shown}
-    style=${`--fill: ${((shown - min) / (max - min)) * 100}%`}
-    onInput=${(e) => { const v = Number(e.target.value); setDrag(v); send(v); }}
-    onChange=${() => setTimeout(() => setDrag(null), 400)}
-    onWheel=${(e) => {
+  const at = drag ?? value;
+  return [at, {
+    type: "range", min, max, value: at,
+    onInput: (e) => { const v = Number(e.target.value); setDrag(v); send(v); },
+    onChange: () => setTimeout(() => setDrag(null), 400),
+    onWheel: (e) => {
       e.preventDefault();
-      onChange(Math.min(max, Math.max(min, shown + (e.deltaY < 0 ? 5 : -5))));
-    }} />`;
+      onChange(Math.min(max, Math.max(min, at + (e.deltaY < 0 ? 5 : -5))));
+    },
+  }];
+}
+
+function Slider({ value, min = 0, max = 100, onChange }) {
+  const [at, input] = useSlider(value, min, max, onChange);
+  return html`<input ...${input} style=${`--fill: ${((at - min) / (max - min)) * 100}%`} />`;
+}
+
+/** PulseAudio's volume scale is cubic in amplitude, so this is what it plays at. */
+const decibels = (percent) => 60 * Math.log10(percent / 100);
+/** The bottom of the graph; 10% and below sit on it. */
+const FLOOR_DB = -60;
+
+/** The volume slider, lying along its own loudness curve. */
+function VolumeCurve({ value, max, onChange }) {
+  const [at, input] = useSlider(value, 0, max, onChange);
+  const top = decibels(max);
+  /** 0 at the top of the graph, 1 at the bottom. */
+  const depth = (percent) => (top - Math.max(FLOOR_DB, decibels(percent))) / (top - FLOOR_DB);
+  const points = [...Array(61).keys()].map((i) => (i * max) / 60);
+  const path = (upTo) => [...points.filter((p) => p < upTo), upTo]
+    .map((p, i) => `${i ? "L" : "M"}${(p / max) * 100} ${depth(p) * 100}`).join(" ");
+  const db = at === 0 ? "-∞" : `${decibels(at) > 0.05 ? "+" : ""}${decibels(at).toFixed(1)}`;
+  return html`
+    <div class="curve">
+      <div class="plot">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+          <line class="unity" x1="0" x2="100" y1=${depth(100) * 100} y2=${depth(100) * 100} />
+          <path class="rest" d=${path(max)} />
+          <path class="done" d=${path(at)} />
+        </svg>
+        <i style=${`left: ${(at / max) * 100}%; top: ${depth(at) * 100}%`}></i>
+      </div>
+      <input ...${input} />
+    </div>
+    <output class="reading">${at}% · ${db} dB</output>`;
 }
 
 function Panel({ title, action, children }) {
@@ -109,14 +146,13 @@ function AudioDevices({ title, direction, devices }) {
   const send = (verb, more) => sendAction(`audio-${verb}`, { direction, name: current.name, ...more });
   const mic = direction === "input";
   return html`
-    <h2>${title}</h2>
-    <div class="level">
-      <button class="glyph" title="Mute" aria-pressed=${current.muted} onClick=${() => send("mute")}>
+    <h2>
+      ${title}
+      <button class="mute" title="Mute" aria-pressed=${current.muted} onClick=${() => send("mute")}>
         ${mic ? "\ue04c" : volumeIcon(current)}</button>
-      <${Slider} value=${current.volume} max=${Math.min(150, Math.max(100, current.volume))}
-        onChange=${(v) => send("volume", { delta: v })} />
-      <output>${current.volume}%</output>
-    </div>
+    </h2>
+    <${VolumeCurve} key=${current.name} value=${current.volume}
+      max=${Math.min(160, Math.max(150, current.volume))} onChange=${(v) => send("volume", { delta: v })} />
     <ul>${devices.map((d) => html`
       <li key=${d.name} class=${["choice", d.default && "active"].filter(Boolean).join(" ")}
         onClick=${() => sendAction("audio-default", { direction, name: d.name })}>
@@ -136,18 +172,67 @@ function Audio() {
     <//>`;
 }
 
+const LEVELS = ["Off", "Low", "Medium", "High"];
+const EFFECTS = ["static", "breathing", "cycle", "strobe"];
+const COLORS = [0xffffff, 0xff0000, 0xff8000, 0xffff00, 0x00ff00, 0x00ffff, 0x0040ff, 0xa000ff];
+
+function KeyboardBacklight({ keyboard: k }) {
+  const effect = Math.max(0, EFFECTS.indexOf(k.effect));
+  const set = (mode, color) => sendAction("keyboard-effect", { delta: mode, color });
+  return html`
+    <h2>Keyboard</h2>
+    <div class="segments">${LEVELS.slice(0, k.max + 1).map((name, level) => html`
+      <button key=${name} class=${k.level === level && "primary"}
+        onClick=${() => sendAction("keyboard-level", { delta: level })}>${name}</button>`)}</div>
+    ${k.rgb === "ready" && html`
+      <div class="segments">${EFFECTS.map((name, mode) => html`
+        <button key=${name} class=${k.effect === name && "primary"}
+          onClick=${() => set(mode, k.color)}>${name[0].toUpperCase() + name.slice(1)}</button>`)}</div>
+      <div class="swatches">${COLORS.map((color) => {
+        const css = `#${color.toString(16).padStart(6, "0")}`;
+        return html`<button key=${color} title=${css} aria-pressed=${k.effect !== null && k.color === color}
+          style=${`background: ${css}`} onClick=${() => set(effect, color)}></button>`;
+      })}</div>`}
+    ${k.rgb === "locked" && html`<p class="empty notice">Effects and colour need a one-time permission:
+      run <b>sudo make kbd-rules</b> in minidesktop/bar.</p>`}`;
+}
+
+function ScreenDetails({ screen: s }) {
+  const rows = [
+    ["Panel", s.panel],
+    ["Mode", s.width && `${s.width}×${s.height} @ ${Math.round(s.hertz)} Hz`],
+    ["Size", s.inches && `${s.inches.toFixed(1)}″ · ${Math.round(s.ppi)} ppi`],
+    ["Scale", s.scale && `${s.scale}×`],
+    ["Variable refresh", s.vrr_supported ? (s.vrr ? "On" : "Off") : null],
+    ["Colour area", s.srgb && `${s.srgb}% of sRGB`],
+    ["Gamma", s.gamma && s.gamma.toFixed(2)],
+    ["Backlight step", s.level === null ? null : `${s.level} of ${s.levels}`],
+    ["Driver", s.driver],
+  ];
+  return html`<h2>Screen</h2>
+    <dl>${rows.filter(([, v]) => v).map(([name, v]) => html`<dt>${name}</dt><dd>${v}</dd>`)}</dl>`;
+}
+
 function Brightness() {
   const backlight = state.backlight.value;
-  if (backlight === undefined) return html`<${Panel} title="Brightness" />`;
-  if (!backlight) return html`<${Panel} title="Brightness"><${Empty}>No backlight.<//><//>`;
+  const display = state.display.value;
+  // Read afresh on each opening, and after the slider moves.
+  useEffect(() => {
+    const timer = setTimeout(() => sendAction("display-info"), 150);
+    return () => clearTimeout(timer);
+  }, [backlight?.percent]);
+  if (backlight === undefined) return html`<${Panel} title="Display" />`;
   return html`
-    <${Panel} title="Brightness">
-      <div class="level">
-        <span class="glyph">${"\ue1c3"}</span>
-        <${Slider} value=${backlight.percent} min=${1}
-          onChange=${(v) => sendAction("brightness-set", { delta: v })} />
-        <output>${backlight.percent}%</output>
-      </div>
+    <${Panel} title="Display">
+      ${backlight ? html`
+        <div class="level">
+          <span class="glyph">${"\ue1c3"}</span>
+          <${Slider} value=${backlight.percent} min=${1}
+            onChange=${(v) => sendAction("brightness-set", { delta: v })} />
+          <output>${backlight.percent}%</output>
+        </div>` : html`<${Empty}>No backlight.<//>`}
+      ${display?.screen && html`<${ScreenDetails} screen=${display.screen} />`}
+      ${display?.keyboard && html`<${KeyboardBacklight} keyboard=${display.keyboard} />`}
     <//>`;
 }
 

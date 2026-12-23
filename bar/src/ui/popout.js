@@ -8,7 +8,7 @@ import { rpc, sendAction, state } from "./common.js";
 const BAR = 34;
 const GAP = 6;
 /** Panel widths. Heights follow the content, up to MAX_HEIGHT, past which it scrolls. */
-const widths = { bluetooth: 360, audio: 360, brightness: 300, battery: 340, cpu: 340, memory: 340, vram: 340 };
+const widths = { bluetooth: 360, audio: 360, brightness: 340, battery: 340, cpu: 340, memory: 340, vram: 340 };
 /** The same as in panel.css. */
 const MAX_HEIGHT = 520;
 /** A tray menu's panel is named "tray:" and the item's id. */

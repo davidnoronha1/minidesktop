@@ -1,0 +1,2 @@
+# md-bar: keyboard effects and colour for the input group, which already sets its brightness.
+ACTION=="add", SUBSYSTEM=="leds", KERNEL=="asus::kbd_backlight", RUN+="/bin/chgrp input /sys%p/kbd_rgb_mode", RUN+="/bin/chmod 0220 /sys%p/kbd_rgb_mode"

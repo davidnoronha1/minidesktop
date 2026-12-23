@@ -26,7 +26,7 @@ pub fn isBacklightUevent(payload: []const u8) bool {
     return false;
 }
 
-fn findBacklightDevice(allocator: Allocator, io: std.Io) ?[]u8 {
+pub fn findDevice(allocator: Allocator, io: std.Io) ?[]u8 {
     var dir = std.Io.Dir.openDirAbsolute(io, backlight_root, .{ .iterate = true }) catch return null;
     defer dir.close(io);
 
@@ -123,7 +123,7 @@ pub const Watcher = struct {
             .allocator = allocator,
             .io = io,
             .store = store,
-            .dev_dir = findBacklightDevice(allocator, io),
+            .dev_dir = findDevice(allocator, io),
         };
         if (self.dev_dir == null) {
             store.setBacklight(null) catch {};

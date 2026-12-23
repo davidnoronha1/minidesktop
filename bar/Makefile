@@ -11,7 +11,7 @@ PROXY_DIR := $(CURDIR)/../wlproxy
 # The page files are read from here, so saving one reloads the bar.
 UI ?= $(CURDIR)/src/ui
 
-.PHONY: all build test run install reload uninstall clean
+.PHONY: all build test run install reload uninstall clean kbd-rules
 
 all: build
 
@@ -38,6 +38,12 @@ reload: install
 	-$(BINDIR)/aerogel-prod daemon shutdown
 	sleep 1
 	niri msg action spawn -- $(BINDIR)/md-bar --ui $(UI)
+
+# Lets members of the input group set the ASUS keyboard's effects and colour. Run with sudo.
+kbd-rules:
+	install -Dm644 udev/99-md-bar-kbd.rules /etc/udev/rules.d/99-md-bar-kbd.rules
+	udevadm control --reload
+	udevadm trigger --action=add /sys/class/leds/asus::kbd_backlight
 
 uninstall:
 	rm -f $(BINDIR)/md-bar

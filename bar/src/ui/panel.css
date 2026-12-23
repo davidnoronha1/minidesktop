@@ -25,7 +25,9 @@
   button.quiet, button.close, .level button { background: none; }
   button.quiet:hover, button.close:hover, .level button:hover { background: #45475a; }
   .level button { width: 30px; height: 28px; padding: 0; }
-  .level button[aria-pressed="true"] { color: #f38ba8; }
+  button.mute { background: none; }
+  button.mute:hover { background: #45475a; }
+  button.mute[aria-pressed="true"] { color: #f38ba8; }
   .switch { width: 34px; height: 18px; border-radius: 9px; padding: 0; position: relative; }
   .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #cdd6f4; }
   .switch[aria-checked="true"] { background: #89b4fa; }
@@ -79,6 +81,28 @@
   .menu i.on { border-color: #89b4fa; background: #89b4fa; box-shadow: inset 0 0 0 2px var(--surface); }
   .menu hr { height: 1px; margin: 4px 8px; border: 0; background: #45475a; }
   .arrow { color: #9399b2; }
+
+  /* The volume curve: the knob is drawn, the range input on top of it is invisible. */
+  .curve { position: relative; height: 74px; margin: 0 2px; }
+  .plot { position: absolute; inset: 7px; }
+  .plot svg { width: 100%; height: 100%; overflow: visible; }
+  .plot * { vector-effect: non-scaling-stroke; }
+  .plot path { fill: none; stroke-width: 4px; stroke-linecap: round; stroke-linejoin: round; }
+  .plot .rest { stroke: #45475a; }
+  .plot .done { stroke: #89b4fa; }
+  .plot .unity { stroke: #45475a; stroke-width: 1px; stroke-dasharray: 3 4; }
+  .plot i { position: absolute; width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: #cdd6f4; }
+  .curve input[type="range"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+  .curve input[type="range"]::-webkit-slider-thumb { width: 14px; height: 74px; margin: 0; }
+  output.reading { display: block; width: auto; padding: 0 8px 4px; color: #9399b2; }
+
+  .segments { display: flex; gap: 4px; padding: 3px 4px; }
+  .segments button { flex: 1; padding: 4px 2px; }
+  .segments button.primary { background: #89b4fa; color: #1e1e2e; }
+  .swatches { display: flex; justify-content: space-between; padding: 6px 6px 2px; }
+  .swatches button { width: 24px; height: 24px; padding: 0; border-radius: 50%; }
+  .swatches button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px #cdd6f4; }
+  .notice b { display: block; color: #cdd6f4; font-weight: normal; user-select: text; }
 
   li.parts, li.parts:hover { background: none; align-items: stretch; }
   .part { flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; background: #313244; white-space: nowrap; }
