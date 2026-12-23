@@ -1,4 +1,5 @@
-/* md-dialog layout. Tokens, buttons and the title bar are in ui/ui.css. */
+/* md-dialog layout. Tokens, buttons, inputs, progress bar and title bar are in @md/ui. */
+
 html, body {
   margin: 0;
   padding: 0;
@@ -9,15 +10,18 @@ html, body {
   font: 14px/1.4 var(--font);
   user-select: none;
 }
+
 body {
   display: flex;
   flex-direction: column;
 }
+
 #app {
   display: flex;
   flex-direction: column;
   height: 100%;
 }
+
 #content {
   flex: 1 1 auto;
   display: flex;
@@ -26,6 +30,7 @@ body {
   padding: 16px;
   min-height: 0;
 }
+
 #main {
   flex: 1 1 auto;
   display: flex;
@@ -33,11 +38,13 @@ body {
   gap: 12px;
   min-height: 0;
 }
+
 .msg-row {
   display: flex;
   align-items: flex-start;
   gap: 14px;
 }
+
 .icon {
   flex: 0 0 32px;
   width: 32px;
@@ -51,8 +58,10 @@ body {
   color: #fff;
   background: var(--accent);
 }
+
 .icon.warn { background: var(--warn); }
 .icon.error { background: var(--danger); }
+
 .msg-text {
   white-space: pre-wrap;
   word-break: break-word;
@@ -60,11 +69,13 @@ body {
   margin: 0;
   padding-top: 4px;
 }
+
 .label {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
 }
+
 input[type="text"],
 input[type="password"],
 select {
@@ -79,57 +90,41 @@ select {
   font: inherit;
   outline: none;
 }
+
 input:focus, select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+
 .form-grid {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 8px 12px;
   align-items: center;
 }
+
 .form-grid label {
   white-space: nowrap;
 }
-.progress-track {
-  width: 100%;
-  height: 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  overflow: hidden;
-  position: relative;
-}
-.progress-fill {
-  height: 100%;
-  background: var(--accent);
-  transition: width 120ms ease-out;
-}
-.progress-track.pulsate .progress-fill {
-  width: 35% !important;
-  position: absolute;
-  animation: pulse 1.2s ease-in-out infinite;
-}
-@keyframes pulse {
-  0% { left: -35%; }
-  100% { left: 100%; }
-}
+
 .buttons {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   flex: 0 0 auto;
 }
+
 /* File browser */
 .fb-toolbar {
   display: flex;
   gap: 6px;
   align-items: center;
 }
+
 .fb-toolbar input[type="text"] {
   flex: 1 1 auto;
 }
+
 .fb-subbar {
   display: flex;
   gap: 10px;
@@ -137,11 +132,13 @@ input:focus, select:focus {
   font-size: 13px;
   color: var(--muted);
 }
+
 .fb-subbar input[type="text"] {
   flex: 1 1 auto;
   padding: 5px 8px;
   font-size: 13px;
 }
+
 .fb-subbar label {
   display: inline-flex;
   align-items: center;
@@ -149,6 +146,7 @@ input:focus, select:focus {
   white-space: nowrap;
   cursor: pointer;
 }
+
 .fb-list {
   flex: 1 1 auto;
   min-height: 160px;
@@ -158,6 +156,7 @@ input:focus, select:focus {
   overflow-y: auto;
   font-size: 13px;
 }
+
 .fb-row {
   display: grid;
   grid-template-columns: 20px 1fr auto;
@@ -166,36 +165,46 @@ input:focus, select:focus {
   align-items: center;
   cursor: pointer;
 }
+
 .fb-row:hover { background: var(--surface-2); }
-.fb-row.selected {
-  background: var(--accent-soft);
-}
+.fb-row.selected { background: var(--accent-soft); }
+
 .fb-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .fb-size {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
+
 .fb-save-row {
   display: flex;
   gap: 8px;
   align-items: center;
 }
-.fb-save-row label { white-space: nowrap; font-size: 13px; color: var(--muted); }
+
+.fb-save-row label {
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .fb-error {
   color: var(--danger);
   font-size: 12px;
   min-height: 1em;
 }
+
 .confirm-bar {
   padding: 8px 10px;
   border-radius: var(--radius);
-  border: 1px solid var(--warn);
-  background: var(--accent-soft);
+  border: 1px solid var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-text);
   display: flex;
   align-items: center;
   justify-content: space-between;

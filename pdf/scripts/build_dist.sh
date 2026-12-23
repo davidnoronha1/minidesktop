@@ -1,12 +1,13 @@
 #!/bin/sh
-# Assemble the static web app in dist/: vendored pdf.js + web/ + a generated service worker.
-# POSIX sh and awk; nothing is compiled. dist/ is the whole app: `aerogel install-pwa` serves it
-# once to fill the service worker cache, and after that the installed app runs from that cache.
+# Assemble the static web app in dist/: vendored pdf.js + Vite-built md-pdf overlay + generated sw.js.
+# dist/ is the whole app: `aerogel install-pwa` serves it once to fill the service worker cache,
+# and after that the installed app runs from that cache.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VENDOR="$ROOT/vendor/pdfjs"
 WEB="$ROOT/web"
+DIST_UI="$ROOT/dist-ui"
 DIST="$ROOT/dist"
 
 die() { echo "md-pdf: build: $*" >&2; exit 1; }
@@ -38,8 +39,7 @@ NEW_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 's
 VIEWER_MARKER='<script src="viewer.mjs" type="module"></script>'
 HEAD_INJECT='    <link rel="manifest" href="/manifest.json" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <meta name="theme-color" content="#1e1f22" />
-    <link rel="stylesheet" href="/ui/ui.css" />
+    <meta name="theme-color" content="#09090b" />
     <link rel="stylesheet" href="/md-pdf.css" />
     <script src="/md-pdf.js" type="module"></script>
 '
@@ -69,13 +69,15 @@ for item in "$VENDOR/build"/*; do
   cp -p "$item" "$DIST/build/"
 done
 
-for name in md-pdf.js md-pdf.css manifest.json icon.svg; do
+(cd "$ROOT" && bun run build)
+
+for name in manifest.json icon.svg; do
   cp -p "$WEB/$name" "$DIST/$name"
 done
+for name in md-pdf.js md-pdf.css; do
+  cp -p "$DIST_UI/$name" "$DIST/$name"
+done
 cp -p "$VENDOR/LICENSE" "$DIST/PDFJS_LICENSE"
-# The shared component system (Preact), from the monorepo's ui/ folder.
-cp -Rp "$ROOT/../ui" "$DIST/ui"
-rm -rf "$DIST/ui/pwa" "$DIST/ui/.gitignore" # build and test files, not part of the app
 
 # index.html: pdf.js's viewer with md-pdf's CSP, title and head entries.
 replace_text "$VENDOR/web/viewer.html" "../build/pdf.mjs" "./build/pdf.mjs" > "$TMP/index.1" || die "viewer.html changed"

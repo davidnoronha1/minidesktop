@@ -11,7 +11,7 @@ const spawn_mod = sysinfo.spawn;
 const tray_mod = @import("tray.zig");
 const live_mod = @import("live.zig");
 
-const bar_html = @embedFile("ui/bar.html");
+const bar_html = @embedFile("bar_html");
 
 const js_mime = "text/javascript; charset=utf-8";
 const css_mime = "text/css; charset=utf-8";
@@ -19,23 +19,10 @@ const font_mime = "font/woff2";
 const Asset = struct { path: []const u8, mime: []const u8, body: []const u8 };
 
 const assets = [_]Asset{
-    .{ .path = "/bar.js", .mime = js_mime, .body = @embedFile("ui/bar.js") },
-    .{ .path = "/bar.css", .mime = css_mime, .body = @embedFile("ui/bar.css") },
-    .{ .path = "/panel.js", .mime = js_mime, .body = @embedFile("ui/panel.js") },
-    .{ .path = "/panel.css", .mime = css_mime, .body = @embedFile("ui/panel.css") },
-    .{ .path = "/popout.js", .mime = js_mime, .body = @embedFile("ui/popout.js") },
-    .{ .path = "/stats.js", .mime = js_mime, .body = @embedFile("ui/stats.js") },
-    .{ .path = "/fonts.css", .mime = css_mime, .body = @embedFile("ui/fonts.css") },
+    .{ .path = "/app.js", .mime = js_mime, .body = @embedFile("bar_js") },
+    .{ .path = "/app.css", .mime = css_mime, .body = @embedFile("bar_css") },
     .{ .path = "/gohu-14.woff2", .mime = font_mime, .body = @embedFile("ui/fonts/gohu-14.woff2") },
     .{ .path = "/siji.woff2", .mime = font_mime, .body = @embedFile("ui/fonts/siji.woff2") },
-    .{ .path = "/common.js", .mime = js_mime, .body = @embedFile("ui/common.js") },
-    .{ .path = "/ui/index.js", .mime = js_mime, .body = @embedFile("ui_index") },
-    .{ .path = "/ui/signals.js", .mime = js_mime, .body = @embedFile("ui_signals") },
-    .{ .path = "/ui/vendor/preact.mjs", .mime = js_mime, .body = @embedFile("ui_preact") },
-    .{ .path = "/ui/vendor/hooks.mjs", .mime = js_mime, .body = @embedFile("ui_hooks") },
-    .{ .path = "/ui/vendor/htm.mjs", .mime = js_mime, .body = @embedFile("ui_htm") },
-    .{ .path = "/ui/vendor/signals.mjs", .mime = js_mime, .body = @embedFile("ui_signals_mjs") },
-    .{ .path = "/ui/vendor/signals-core.mjs", .mime = js_mime, .body = @embedFile("ui_signals_core_mjs") },
 };
 
 /// The page's actions on a tray item.

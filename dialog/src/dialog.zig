@@ -11,22 +11,16 @@ const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
 const spec = @import("spec.zig");
 
-const page_html = @embedFile("ui/dialog.html");
+const page_html = @embedFile("dialog_html");
 
 const js_mime = "text/javascript; charset=utf-8";
 const css_mime = "text/css; charset=utf-8";
 const Asset = struct { path: []const u8, mime: []const u8, body: []const u8 };
 
-/// The page's scripts and styles. The "ui_*" names are the monorepo's shared components (ui/),
-/// added as imports in build.zig.
+/// Built frontend assets (Vite outputs index.html, app.js, app.css into dist/).
 const assets = [_]Asset{
-    .{ .path = "/dialog.js", .mime = js_mime, .body = @embedFile("ui/dialog.js") },
-    .{ .path = "/dialog.css", .mime = css_mime, .body = @embedFile("ui/dialog.css") },
-    .{ .path = "/ui/index.js", .mime = js_mime, .body = @embedFile("ui_index") },
-    .{ .path = "/ui/ui.css", .mime = css_mime, .body = @embedFile("ui_css") },
-    .{ .path = "/ui/vendor/preact.mjs", .mime = js_mime, .body = @embedFile("ui_preact") },
-    .{ .path = "/ui/vendor/hooks.mjs", .mime = js_mime, .body = @embedFile("ui_hooks") },
-    .{ .path = "/ui/vendor/htm.mjs", .mime = js_mime, .body = @embedFile("ui_htm") },
+    .{ .path = "/app.js", .mime = js_mime, .body = @embedFile("dialog_js") },
+    .{ .path = "/app.css", .mime = css_mime, .body = @embedFile("dialog_css") },
 };
 
 /// The file chooser browses the whole filesystem through aerogel's built-in fs functions.

@@ -1,4 +1,28 @@
+# Zig build outputs & caches
 zig-out/
 .zig-cache/
-.agents/logs/
+zig-pkg/
+
+# Node / Bun / Vite
+node_modules/
+dist/
+dist-ui/
+*.tsbuildinfo
+
+# Python
 __pycache__/
+*.pyc
+
+# Logs, agent scratch & local state
+*.log
+.agents/logs/
+.claude/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/

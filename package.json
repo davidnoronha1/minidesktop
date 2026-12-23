@@ -1,0 +1,32 @@
+{
+  "name": "minidesktop",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "ui",
+    "bar",
+    "dialog",
+    "pdf",
+    "wallpaper"
+  ],
+  "scripts": {
+    "dev:ui": "bun --cwd ui run dev",
+    "build": "bun --cwd bar run build && bun --cwd dialog run build && bun --cwd pdf run build && bun --cwd wallpaper run build",
+    "typecheck": "bun --cwd ui run typecheck && bun --cwd bar run typecheck && bun --cwd dialog run typecheck && bun --cwd pdf run typecheck && bun --cwd wallpaper run typecheck"
+  },
+  "dependencies": {
+    "@preact/signals": "^2.9.0",
+    "@radix-ui/react-dialog": "^1.1.15",
+    "@radix-ui/react-popover": "^1.1.15",
+    "@radix-ui/react-select": "^2.2.6",
+    "@radix-ui/react-switch": "^1.2.6",
+    "preact": "^11.3.0",
+    "react": "npm:@preact/compat@^18.3.2",
+    "react-dom": "npm:@preact/compat@^18.3.2"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.4"
+  }
+}

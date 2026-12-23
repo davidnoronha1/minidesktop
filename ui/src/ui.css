@@ -1,0 +1,596 @@
+/* Shared component styles for @md/ui primitives and layout patterns. */
+
+/* ── Title bar ──────────────────────────────────────────────────────── */
+
+.ui-titlebar {
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--ui-titlebar-h);
+  padding: 4px 6px 4px 12px;
+  background: var(--surface);
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  font: 13px/1.3 var(--font);
+  user-select: none;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.ui-titlebar :is(button, input, select, label, a) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.ui-title {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ui-title-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.ui-title-sub {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ui-titlebar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (display-mode: window-controls-overlay) {
+  .ui-titlebar {
+    padding-left: calc(env(titlebar-area-x, 0px) + 12px);
+    padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 6px);
+  }
+  .ui-window-close {
+    display: none;
+  }
+}
+
+/* ── Toolbar ────────────────────────────────────────────────────────── */
+
+.ui-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  flex: none;
+  z-index: 5;
+}
+
+/* ── Buttons ────────────────────────────────────────────────────────── */
+
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.ui-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.ui-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ui-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ui-btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.ui-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.ui-btn-danger {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.ui-btn-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+
+.ui-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.ui-btn-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.ui-btn-icon {
+  min-width: 30px;
+  padding: 4px 8px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.ui-btn-active {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.ui-window-close {
+  min-width: 30px;
+  padding: 3px 8px;
+}
+
+.ui-window-close:hover:not(:disabled) {
+  border-color: var(--danger) !important;
+  color: var(--danger);
+}
+
+/* ── Inputs & native selects ────────────────────────────────────────── */
+
+.ui-input,
+.ui-select {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.ui-input::placeholder {
+  color: var(--subtle);
+}
+
+.ui-input:focus,
+.ui-select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.ui-select option {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* ── Switch (Radix Switch) ──────────────────────────────────────────── */
+
+.ui-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 34px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-hover);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ui-switch[data-state="checked"] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.ui-switch-thumb {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  transform: translateX(2px);
+  transition: transform 0.15s ease;
+}
+
+.ui-switch[data-state="checked"] .ui-switch-thumb {
+  transform: translateX(18px);
+}
+
+/* ── Dialog / Modal (Radix Dialog) ──────────────────────────────────── */
+
+.ui-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+}
+
+.ui-modal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 9501;
+  width: min(460px, 92vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 20px 22px;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font);
+  outline: none;
+}
+
+.ui-modal h3,
+.ui-modal-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ui-modal p,
+.ui-modal-desc {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.ui-modal-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ── Popover (Radix Popover) ────────────────────────────────────────── */
+
+.ui-popover {
+  z-index: 1000;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-family: var(--font);
+  outline: none;
+  overflow: hidden;
+  animation: ui-popup-in 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes ui-popup-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ── Listbox / CommandPalette ───────────────────────────────────────── */
+
+.ui-listbox-title {
+  padding: 6px 10px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--subtle);
+}
+
+.ui-listbox-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.ui-listbox-item:hover,
+.ui-listbox-item[data-highlighted],
+.ui-listbox-item--active {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.ui-listbox-item[aria-selected="true"],
+.ui-listbox-item[data-state="checked"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.ui-cmd-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.ui-cmd-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.ui-cmd-input::placeholder {
+  color: var(--subtle);
+}
+
+.ui-kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: var(--surface-2);
+  color: var(--muted);
+  user-select: none;
+}
+
+.ui-cmd-results {
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.ui-cmd-empty {
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--subtle);
+  font-size: 12px;
+  font-style: italic;
+}
+
+/* ── Toast ──────────────────────────────────────────────────────────── */
+
+.ui-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 9900;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  font: 13px var(--font);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  pointer-events: none;
+}
+
+.ui-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ui-toast.ok {
+  border-color: var(--ok);
+}
+
+.ui-toast.err {
+  border-color: var(--danger);
+}
+
+/* ── ProgressBar ────────────────────────────────────────────────────── */
+
+.ui-progress-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.ui-progress-track--thin {
+  height: 2px;
+  border: none;
+  border-radius: 0;
+  background: var(--surface-2);
+}
+
+.ui-progress-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms ease-out;
+}
+
+.ui-progress-track.pulsate .ui-progress-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 35% !important;
+  animation: ui-progress-pulse 1.25s ease-in-out infinite;
+}
+
+.ui-progress-track--thin.pulsate .ui-progress-fill {
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+}
+
+@keyframes ui-progress-pulse {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(320%); }
+}
+
+/* ── StartCard ──────────────────────────────────────────────────────── */
+
+.ui-start-card {
+  width: min(520px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 28px 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+}
+
+.ui-start-card__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ui-start-card__title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.ui-start-card__subtitle {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ui-start-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.ui-start-card__recents {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.ui-start-card__recents-title {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--subtle);
+}
+
+/* ── TreeView ───────────────────────────────────────────────────────── */
+
+.ui-tree-branch {
+  display: flex;
+  flex-direction: column;
+}
+
+.ui-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 25px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.1s ease, color 0.1s ease;
+}
+
+.ui-tree-row:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.ui-tree-row--selected {
+  background: var(--surface-hover);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.ui-tree-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  font-size: 9px;
+  color: var(--subtle);
+  transition: transform 0.15s ease;
+}
+
+.ui-tree-chevron--open {
+  transform: rotate(90deg);
+}
+
+.ui-tree-children {
+  padding-left: 8px;
+  margin-left: 8px;
+  border-left: 1px solid var(--border);
+}

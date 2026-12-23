@@ -8,14 +8,17 @@ AEROGEL_SRC := $(CURDIR)/../aerogel
 DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 
 PROXY_DIR := $(CURDIR)/../wlproxy
-# The page files are read from here, so saving one reloads the bar.
-UI ?= $(CURDIR)/src/ui
+# The built page files are read from here for live reload.
+UI ?= $(CURDIR)/dist
 
-.PHONY: all build test run install reload uninstall clean kbd-rules
+.PHONY: all build build-ui test run install reload uninstall clean kbd-rules
 
 all: build
 
-build:
+build-ui:
+	bun run build
+
+build: build-ui
 	$(ZIG) build -Doptimize=$(OPTIMIZE)
 	cd $(AEROGEL_SRC) && $(ZIG) build -Doptimize=ReleaseSafe
 
@@ -49,4 +52,4 @@ uninstall:
 	rm -f $(BINDIR)/md-bar
 
 clean:
-	rm -rf zig-out .zig-cache
+	rm -rf zig-out .zig-cache dist

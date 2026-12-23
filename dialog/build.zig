@@ -34,15 +34,12 @@ fn dialogModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarge
     const aerogel = b.dependency("aerogel", .{ .target = target, .optimize = optimize });
     module.addImport("aerogel", aerogel.module("aerogel"));
 
-    // The shared web components live outside this package, so each file is an import that
-    // dialog.zig embeds by name.
-    const shared_ui = [_][2][]const u8{
-        .{ "ui_index", "../ui/index.js" },
-        .{ "ui_css", "../ui/ui.css" },
-        .{ "ui_preact", "../ui/vendor/preact.mjs" },
-        .{ "ui_hooks", "../ui/vendor/hooks.mjs" },
-        .{ "ui_htm", "../ui/vendor/htm.mjs" },
+    // Vite builds the frontend (TSX + @md/ui) into dist/; Zig stays pure and embeds those 3 files.
+    const dist_ui = [_][2][]const u8{
+        .{ "dialog_html", "dist/index.html" },
+        .{ "dialog_js", "dist/app.js" },
+        .{ "dialog_css", "dist/app.css" },
     };
-    for (shared_ui) |file| module.addAnonymousImport(file[0], .{ .root_source_file = b.path(file[1]) });
+    for (dist_ui) |file| module.addAnonymousImport(file[0], .{ .root_source_file = b.path(file[1]) });
     return module;
 }

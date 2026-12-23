@@ -79,16 +79,12 @@ fn addProxySchema(b: *std.Build, module: *std.Build.Module) void {
     module.addAnonymousImport("proxy_schema", .{ .root_source_file = b.path("../wlproxy/src/schema.zig") });
 }
 
-/// Shared web UI files live outside this package; embed them by import name.
+/// Vite builds the frontend (TSX + @md/ui + signals) into dist/; Zig stays pure and embeds those files.
 fn addSharedUi(b: *std.Build, module: *std.Build.Module) void {
     const files = [_][2][]const u8{
-        .{ "ui_index", "../ui/index.js" },
-        .{ "ui_signals", "../ui/signals.js" },
-        .{ "ui_preact", "../ui/vendor/preact.mjs" },
-        .{ "ui_hooks", "../ui/vendor/hooks.mjs" },
-        .{ "ui_htm", "../ui/vendor/htm.mjs" },
-        .{ "ui_signals_mjs", "../ui/vendor/signals.mjs" },
-        .{ "ui_signals_core_mjs", "../ui/vendor/signals-core.mjs" },
+        .{ "bar_html", "dist/index.html" },
+        .{ "bar_js", "dist/app.js" },
+        .{ "bar_css", "dist/app.css" },
     };
     for (files) |file| {
         module.addAnonymousImport(file[0], .{ .root_source_file = b.path(file[1]) });

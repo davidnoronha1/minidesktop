@@ -1,13 +1,13 @@
 # md-wallpaper: a front-end-only installed web app (image viewer + wallpaper layout previews).
-# No compiler and no server at run time. The only native piece is aerogel's `app` and
-# `install-pwa` commands, used by `make run` and `make install`.
+# No compiler and no server at run time. Built with bun + Vite; the only native piece is
+# aerogel's `app` and `install-pwa` commands, used by `make run` and `make install`.
 
 NAME := md-wallpaper
 ENV_PREFIX := MD_WALLPAPER
 # The installed app's identity is its origin, so this port must stay fixed.
 PORT ?= 5190
 
-WEB_FILES := index.html md-wallpaper.css md-wallpaper.js library.js screen.js imageinfo.js tiff.js tiff-worker.js swaybg-math.js backends.js manifest.json icon.svg
+WEB_FILES := screen.js imageinfo.js tiff.js tiff-worker.js swaybg-math.js backends.js manifest.json icon.svg
 
 .PHONY: all build dist testdata test e2e clean
 
@@ -15,14 +15,12 @@ all: build
 
 build: dist
 
-# dist/ is the whole app. sw.js (from ui/pwa) gets the list of every file (with a hash of their contents as the
-# cache name), so an installed copy runs offline from its cache alone.
+# dist/ is the whole app. Vite builds the Preact/TSX UI and shared @md/ui tokens; static pure-JS
+# helpers/worker are copied alongside so workers and unit_test.py resolve them directly.
 dist:
-	rm -rf dist
-	mkdir -p dist
+	bun run build
 	cp $(addprefix web/,$(WEB_FILES)) dist/
-	cp -Rp web/components web/vendor ../ui dist/
-	rm -rf dist/ui/pwa dist/ui/.gitignore
+	cp -Rp web/vendor dist/
 	cd dist && \
 	files=$$(find . -type f | LC_ALL=C sort | sed 's|^\./||') && \
 	cache="md-wallpaper-$$(for f in $$files; do printf '%s\n' "$$f"; cat "$$f"; done | sha256sum | cut -c1-16)" && \

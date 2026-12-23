@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>md-bar</title>
+</head>
+<body>
+  <div id="app"></div>
+  <!-- Here, not in the module, so that saving a fix reloads a page whose script is broken. -->
+  <script>window.aerogel?.onMessage?.("md-bar-reload", () => location.reload());</script>
+  <script type="module" src="/src/ui/bar.tsx"></script>
+</body>
+</html>

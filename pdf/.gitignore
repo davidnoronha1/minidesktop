@@ -1,4 +1,8 @@
+node_modules/
 dist/
+dist-ui/
+*.tsbuildinfo
 # Large PDFs generated for measurements.
 testdata/large/
 __pycache__/
+*.pyc

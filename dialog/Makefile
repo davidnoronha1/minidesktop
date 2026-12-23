@@ -7,11 +7,14 @@ AEROGEL_SRC := $(CURDIR)/../aerogel
 # The shared daemon that opens the windows.
 DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 
-.PHONY: all build install uninstall run test test-unit test-integration clean
+.PHONY: all build build-ui install uninstall run test test-unit test-integration clean
 
 all: build
 
-build:
+build-ui:
+	bun run build
+
+build: build-ui
 	$(ZIG) build -Doptimize=$(OPTIMIZE)
 	cd $(AEROGEL_SRC) && $(ZIG) build -Doptimize=ReleaseSafe
 
@@ -39,4 +42,4 @@ test-integration: build
 test: test-unit test-integration
 
 clean:
-	rm -rf zig-out .zig-cache
+	rm -rf zig-out .zig-cache dist
