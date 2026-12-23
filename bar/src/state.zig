@@ -41,25 +41,6 @@ pub const Backlight = struct {
     percent: u32,
 };
 
-pub const Screen = struct {
-    output: []const u8,
-    panel: ?[]const u8 = null,
-    width: ?u32 = null,
-    height: ?u32 = null,
-    hertz: ?f64 = null,
-    scale: ?f64 = null,
-    inches: ?f64 = null,
-    ppi: ?f64 = null,
-    vrr_supported: bool = false,
-    vrr: bool = false,
-    gamma: ?f64 = null,
-    /// Area of the colour triangle as a percentage of sRGB's.
-    srgb: ?u8 = null,
-    driver: ?[]const u8 = null,
-    level: ?u64 = null,
-    levels: ?u64 = null,
-};
-
 pub const Keyboard = struct {
     level: u64,
     max: u64,
@@ -67,11 +48,6 @@ pub const Keyboard = struct {
     rgb: enum { none, locked, ready },
     effect: ?[]const u8 = null,
     color: u24 = 0xffffff,
-};
-
-pub const Display = struct {
-    screen: ?Screen = null,
-    keyboard: ?Keyboard = null,
 };
 
 pub const BluetoothDevice = struct {
@@ -103,8 +79,8 @@ pub const System = struct {
     vram: ?u8,
 };
 
-pub const Key = enum { workspaces, windows, audio, backlight, bluetooth, system, power, tray, display };
-const keys = [_][]const u8{ "workspaces", "windows", "audio", "backlight", "bluetooth", "system", "power", "tray", "display" };
+pub const Key = enum { workspaces, windows, audio, backlight, bluetooth, system, power, tray, keyboard };
+const keys = [_][]const u8{ "workspaces", "windows", "audio", "backlight", "bluetooth", "system", "power", "tray", "keyboard" };
 const empty_values = [keys.len][]const u8{ "[]", "[]", "null", "null", "null", "null", "null", "[]", "null" };
 
 pub fn writeWorkspacesJson(s: *std.json.Stringify, workspaces: []const Workspace) !void {
@@ -284,8 +260,8 @@ pub const Store = struct {
         self.replace(.bluetooth, try stringify(self.allocator, bluetooth));
     }
 
-    pub fn setDisplay(self: *Store, display: ?Display) !void {
-        self.replace(.display, try stringify(self.allocator, display));
+    pub fn setKeyboard(self: *Store, keyboard: ?Keyboard) !void {
+        self.replace(.keyboard, try stringify(self.allocator, keyboard));
     }
 
     pub fn setSystem(self: *Store, system: ?System) !void {
@@ -450,7 +426,7 @@ test "Store emits only changed keys and suppresses unchanged" {
     const full = try store.fullStateJson(alloc);
     defer alloc.free(full);
     try std.testing.expectEqualStrings(
-        "{\"workspaces\":[],\"windows\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"system\":null,\"power\":null,\"tray\":[],\"display\":null}",
+        "{\"workspaces\":[],\"windows\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"system\":null,\"power\":null,\"tray\":[],\"keyboard\":null}",
         full,
     );
 }

@@ -3,7 +3,7 @@
 
   /* MAX_HEIGHT in popout.js, less the border. */
   .body { display: flex; flex-direction: column; max-height: 518px; }
-  header { display: flex; align-items: center; gap: 8px; padding: 8px 8px 4px 14px; }
+  header { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 8px 10px 4px 14px; }
   h1, h2, strong { font-size: 14px; font-weight: normal; }
   h1 { flex: 1; }
   main { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 4px 10px 10px; scrollbar-width: thin; scrollbar-color: #45475a transparent; }
@@ -22,8 +22,8 @@
   button:hover { background: #585b70; }
   button:disabled { opacity: 0.5; cursor: default; }
   button.primary { background: #89b4fa; color: #1e1e2e; }
-  button.quiet, button.close, .level button { background: none; }
-  button.quiet:hover, button.close:hover, .level button:hover { background: #45475a; }
+  button.quiet, .level button { background: none; }
+  button.quiet:hover, .level button:hover { background: #45475a; }
   .level button { width: 30px; height: 28px; padding: 0; }
   button.mute { background: none; }
   button.mute:hover { background: #45475a; }

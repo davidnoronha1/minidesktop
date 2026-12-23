@@ -75,7 +75,6 @@ function Panel({ title, action, children }) {
     <header>
       <h1>${title}</h1>
       ${action}
-      <button class="close" title="Close (Esc)" onClick=${closePanel}>✕</button>
     </header>
     <main>${children}</main>`;
 }
@@ -197,33 +196,14 @@ function KeyboardBacklight({ keyboard: k }) {
       run <b>sudo make kbd-rules</b> in minidesktop/bar.</p>`}`;
 }
 
-function ScreenDetails({ screen: s }) {
-  const rows = [
-    ["Panel", s.panel],
-    ["Mode", s.width && `${s.width}×${s.height} @ ${Math.round(s.hertz)} Hz`],
-    ["Size", s.inches && `${s.inches.toFixed(1)}″ · ${Math.round(s.ppi)} ppi`],
-    ["Scale", s.scale && `${s.scale}×`],
-    ["Variable refresh", s.vrr_supported ? (s.vrr ? "On" : "Off") : null],
-    ["Colour area", s.srgb && `${s.srgb}% of sRGB`],
-    ["Gamma", s.gamma && s.gamma.toFixed(2)],
-    ["Backlight step", s.level === null ? null : `${s.level} of ${s.levels}`],
-    ["Driver", s.driver],
-  ];
-  return html`<h2>Screen</h2>
-    <dl>${rows.filter(([, v]) => v).map(([name, v]) => html`<dt>${name}</dt><dd>${v}</dd>`)}</dl>`;
-}
-
 function Brightness() {
   const backlight = state.backlight.value;
-  const display = state.display.value;
-  // Read afresh on each opening, and after the slider moves.
-  useEffect(() => {
-    const timer = setTimeout(() => sendAction("display-info"), 150);
-    return () => clearTimeout(timer);
-  }, [backlight?.percent]);
-  if (backlight === undefined) return html`<${Panel} title="Display" />`;
+  const keyboard = state.keyboard.value;
+  // Fn keys change the keyboard's light without telling anyone, so read it on each opening.
+  useEffect(() => sendAction("keyboard-read"), []);
+  if (backlight === undefined) return html`<${Panel} title="Brightness" />`;
   return html`
-    <${Panel} title="Display">
+    <${Panel} title="Brightness">
       ${backlight ? html`
         <div class="level">
           <span class="glyph">${"\ue1c3"}</span>
@@ -231,8 +211,7 @@ function Brightness() {
             onChange=${(v) => sendAction("brightness-set", { delta: v })} />
           <output>${backlight.percent}%</output>
         </div>` : html`<${Empty}>No backlight.<//>`}
-      ${display?.screen && html`<${ScreenDetails} screen=${display.screen} />`}
-      ${display?.keyboard && html`<${KeyboardBacklight} keyboard=${display.keyboard} />`}
+      ${keyboard && html`<${KeyboardBacklight} keyboard=${keyboard} />`}
     <//>`;
 }
 

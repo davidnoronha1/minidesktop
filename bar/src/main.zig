@@ -6,7 +6,7 @@ const state_mod = @import("state.zig");
 const niri_mod = @import("niri.zig");
 const audio_mod = @import("audio.zig");
 const backlight_mod = @import("backlight.zig");
-const display_mod = @import("display.zig");
+const keyboard_mod = @import("keyboard.zig");
 const icons_mod = @import("icons.zig");
 const proxy_cfg = @import("proxy_cfg.zig");
 const spawn_mod = @import("spawn.zig");
@@ -51,7 +51,7 @@ const BarHost = struct {
     niri_socket: ?[]const u8,
     tray: ?*tray_mod.Tray = null,
     bluetooth: ?*bluetooth_mod.Watcher = null,
-    display: *display_mod.Display,
+    keyboard: *keyboard_mod.Keyboard,
     monitor: ?*monitor_mod.Monitor = null,
     /// From `--ui`: where to look for page files before using the built-in ones.
     ui_dir: ?[]const u8 = null,
@@ -191,15 +191,15 @@ const BarHost = struct {
             backlight_mod.stepBrightness(self.allocator, delta);
         } else if (std.mem.eql(u8, act, "brightness-set")) {
             backlight_mod.setBrightness(self.allocator, delta);
-        } else if (std.mem.eql(u8, act, "display-info")) {
-            self.display.refresh();
+        } else if (std.mem.eql(u8, act, "keyboard-read")) {
+            self.keyboard.refresh();
         } else if (std.mem.eql(u8, act, "keyboard-level")) {
-            self.display.setKeyboardLevel(delta);
+            self.keyboard.setLevel(delta);
         } else if (std.mem.eql(u8, act, "keyboard-effect")) {
-            const effect = std.enums.fromInt(display_mod.Effect, delta) orelse return error.InvalidAction;
+            const effect = std.enums.fromInt(keyboard_mod.Effect, delta) orelse return error.InvalidAction;
             const color = obj.get("color") orelse return error.InvalidAction;
             if (color != .integer) return error.InvalidAction;
-            self.display.setEffect(effect, std.math.cast(u24, color.integer) orelse return error.InvalidAction);
+            self.keyboard.setEffect(effect, std.math.cast(u24, color.integer) orelse return error.InvalidAction);
         } else if (std.mem.startsWith(u8, act, "bluetooth-")) {
             const bt = self.bluetooth orelse return error.InvalidAction;
             const verb = act["bluetooth-".len..];
@@ -463,10 +463,10 @@ pub fn main(init: std.process.Init) u8 {
 
     const niri_socket = env.get("NIRI_SOCKET");
 
-    var display = display_mod.Display{ .allocator = allocator, .io = io, .store = store };
+    var keyboard = keyboard_mod.Keyboard{ .allocator = allocator, .io = io, .store = store };
 
     var host = BarHost{
-        .display = &display,
+        .keyboard = &keyboard,
         .allocator = allocator,
         .io = io,
         .app = app,

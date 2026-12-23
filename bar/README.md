@@ -28,14 +28,14 @@ so opening one costs no new window.
 | Tray icon | on hover | the application's own menu (D-Bus `com.canonical.dbusmenu`): checkboxes, icons, submenus; kept up to date while open |
 | Bluetooth (with each connected device's battery) | on hover | power, connect, disconnect, pair, forget, scan |
 | Volume | on hover | output and input: volume along its dB curve, mute, default device (scroll: volume, right-click: mute) |
-| Brightness | on hover | slider, screen details, keyboard backlight level, effect and colour |
+| Brightness | on hover | slider; keyboard backlight level, effect and colour |
 | Battery | on hover | health, capacity, power draw, time left, Bluetooth device batteries |
 
 A panel is as tall as its content (scrolling past 520px) and eases to its new size and place as
 you move between readouts.
 
 Every panel opens on hover, under its readout, and closes 400 ms after the pointer leaves both
-(not while a slider is being dragged), or at once on Esc, ✕ or a click elsewhere.
+(not while a slider is being dragged), or at once on Esc or a click elsewhere.
 
 To show a panel the page posts its size to md-bar, which sends it to md-layer-proxy's control
 socket (`$XDG_RUNTIME_DIR/md-bar-layer.sock`). The proxy grows the bar's surface; the space
@@ -57,7 +57,6 @@ rewrites: nothing, and the panel background, solid unless `background_alpha` is 
   is hidden. Loading NVIDIA's library instead would add about 25 MB to md-bar.
 - ASUS keyboard effects and colour are root-only until `sudo make kbd-rules` is run once. The
   keyboard can't be asked which is set, so the panel shows what was last chosen in it.
-- Screen details need `niri` and `edid-decode`.
 - Pairing uses a "just works" agent: devices that need a passkey have to be paired elsewhere.
 - Also needs `pactl`, `wpctl`, `brightnessctl`, `bluetoothctl`, `busctl` and `gdbus`.
 - md-layer-proxy and its rules are loaded when the daemon's browser starts. After updating, run

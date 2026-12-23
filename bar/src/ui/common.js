@@ -17,7 +17,7 @@ export const state = {
   system: signal(undefined),
   power: signal(undefined),
   tray: signal(undefined),
-  display: signal(undefined),
+  keyboard: signal(undefined),
 };
 
 // A pushed message holds only the keys that changed; a null value hides the module.
