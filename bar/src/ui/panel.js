@@ -1,7 +1,7 @@
 // The contents of the popout panels, rendered inside the bar's page (see popout.js).
 
 import { html, useLayoutEffect, useRef, useState } from "./ui/index.js";
-import { batteryIcon, batteryLevel, command, deviceIcon, earbudParts, sendAction, state, volumeIcon } from "./common.js";
+import { batteryIcon, batteryLevel, command, deviceIcon, earbudParts, keyboardLevels, sendAction, state, volumeIcon } from "./common.js";
 import {
   closePanel, contentHeight, leaving, panelEvents, placed, shown, submenuKey, trayItem, unfolded,
   visibleEntries, widthOf,
@@ -170,16 +170,18 @@ function Audio() {
     <//>`;
 }
 
-const LEVELS = ["Off", "Low", "Medium", "High"];
 const EFFECTS = ["static", "breathing", "cycle", "strobe"];
 const COLORS = [0xffffff, 0xff0000, 0xff8000, 0xffff00, 0x00ff00, 0x00ffff, 0x0040ff, 0xa000ff];
 
 function KeyboardBacklight({ keyboard: k }) {
+  const levels = keyboardLevels(k.max);
+  const distance = ([, level]) => Math.abs(level - k.level);
+  const nearest = levels.reduce((a, b) => (distance(b) < distance(a) ? b : a));
   const set = (effect, color) => command("keyboard_effect", { effect, color });
   return html`
     <h2>Keyboard</h2>
-    <div class="segments">${LEVELS.slice(0, k.max + 1).map((name, level) => html`
-      <button key=${name} class=${k.level === level && "primary"}
+    <div class="segments">${levels.map(([name, level]) => html`
+      <button key=${name} class=${nearest[1] === level && "primary"}
         onClick=${() => command("keyboard_level", level)}>${name}</button>`)}</div>
     ${k.rgb === "ready" && html`
       <div class="segments">${EFFECTS.map((name) => html`

@@ -69,6 +69,25 @@ export function batteryIcon(percent, charging) {
   return charging ? "\ue23a" : ["\ue242", "\ue244", "\ue246", "\ue248", "\ue24a"][Math.min(4, Math.floor(percent / 20))];
 }
 
+/** Several batteries as one, each counting for its capacity; null without any. */
+export function wholeBattery(batteries) {
+  const known = batteries?.filter((b) => b.percent !== null) ?? [];
+  if (!known.length) return null;
+  const size = (b) => (known.every((k) => k.full_wh) ? b.full_wh : 1);
+  const total = known.reduce((sum, b) => sum + size(b), 0);
+  return {
+    percent: Math.round(known.reduce((sum, b) => sum + b.percent * size(b), 0) / total),
+    charging: known.some((b) => b.status === "Charging"),
+  };
+}
+
+/** Up to four levels of a keyboard's light as [name, level]; some keyboards have hundreds. */
+export function keyboardLevels(max) {
+  if (max === 1) return [["Off", 0], ["On", 1]];
+  const names = ["Off", "Low", "Medium", "High"].slice(0, max + 1);
+  return names.map((name, i) => [name, max > 3 ? Math.round((max * i) / 3) : i]);
+}
+
 export const batteryLevel = (percent) => (percent <= 10 ? "critical" : percent <= 25 ? "warning" : "");
 
 /** Earbud parts as [label, part or null], or null for devices that don't report them. */

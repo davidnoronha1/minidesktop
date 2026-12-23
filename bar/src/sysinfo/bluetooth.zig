@@ -43,6 +43,9 @@ const earbuds_ready_ms = 2_000;
 const max_earbuds = 4;
 const Earbuds = struct { mac: [17]u8, battery: ?u8, parts: ?earbuds.Parts = null };
 
+/// Before listening again, should the listener end: D-Bus was restarted, say.
+const retry_ms = 5_000;
+
 /// BlueZ sends a burst of signals for one change; refresh once it has been quiet this long.
 const quiet_ms = 250;
 /// ...but never wait longer than this while signals keep coming (RSSI during a scan).
@@ -147,7 +150,8 @@ pub const Watcher = struct {
     io: std.Io,
     listener: Listener,
     stopping: std.atomic.Value(bool) = .init(false),
-    child_pid: std.atomic.Value(c.pid_t) = .init(-1),
+    /// Interrupts the listening thread to stop it.
+    wake: wake.Wake,
     thread: ?std.Thread = null,
 
     /// Orders publishing: held while BlueZ is read, so never taken by the HTTP server.
@@ -169,7 +173,10 @@ pub const Watcher = struct {
     pub fn start(allocator: Allocator, io: std.Io, listener: Listener) !*Watcher {
         const self = try allocator.create(Watcher);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .io = io, .listener = listener, .buds_wake = try .init() };
+        self.* = .{ .allocator = allocator, .io = io, .listener = listener, .wake = undefined, .buds_wake = undefined };
+        self.wake = try .init();
+        errdefer self.wake.deinit();
+        self.buds_wake = try .init();
         errdefer self.buds_wake.deinit();
         self.buds_thread = try std.Thread.spawn(.{}, budsLoop, .{self});
         self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
@@ -178,8 +185,7 @@ pub const Watcher = struct {
 
     pub fn stop(self: *Watcher) void {
         self.stopping.store(true, .release);
-        const pid = self.child_pid.load(.acquire);
-        if (pid > 0) _ = c.kill(pid, .TERM);
+        self.wake.signal();
         if (self.thread) |t| t.join();
         // Bounded by the `timeout` around bluetoothctl.
         while (self.actions_running.load(.acquire) != 0) {
@@ -188,6 +194,7 @@ pub const Watcher = struct {
         self.buds_wake.signal();
         if (self.buds_thread) |t| t.join();
         self.buds_wake.deinit();
+        self.wake.deinit();
         self.allocator.destroy(self);
     }
 
@@ -356,30 +363,38 @@ pub const Watcher = struct {
     }
 
     fn runLoop(self: *Watcher) void {
-        self.refresh();
+        while (!self.stopping.load(.acquire)) {
+            self.follow() catch return;
+            self.refresh();
+            if (self.wake.wait(retry_ms)) return;
+        }
+    }
 
+    /// Refresh on every change until the listener ends. Fails if there is no such program.
+    fn follow(self: *Watcher) !void {
         var child = std.process.spawn(self.io, .{
             .argv = &.{ "gdbus", "monitor", "--system", "--dest", "org.bluez" },
             .stdin = .ignore,
             .stdout = .pipe,
             .stderr = .ignore,
-        }) catch return;
-        if (child.id) |id| self.child_pid.store(id, .release);
-        defer {
-            self.child_pid.store(-1, .release);
-            child.kill(self.io);
-        }
+        }) catch |err| {
+            self.refresh();
+            return err;
+        };
+        defer child.kill(self.io);
         const stdout = child.stdout orelse return;
+        self.refresh();
 
-        var fds = [1]std.posix.pollfd{.{ .fd = stdout.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+        var fds = [_]std.posix.pollfd{ wake.readable(stdout.handle), self.wake.pollfd() };
         var buf: [4096]u8 = undefined;
         var waited: u32 = 0;
         var dirty = false;
-        while (!self.stopping.load(.acquire)) {
+        while (true) {
             const ready = c.poll(&fds, fds.len, if (dirty) quiet_ms else -1);
+            if (self.stopping.load(.acquire)) return;
             if (ready < 0) continue;
             if (ready > 0) {
-                if (c.read(stdout.handle, &buf, buf.len) <= 0) break;
+                if (c.read(stdout.handle, &buf, buf.len) <= 0) return;
                 dirty = true;
                 // Each read counts as one slice of the wait, so a steady stream can't starve us.
                 waited += 50;

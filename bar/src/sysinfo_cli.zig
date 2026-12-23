@@ -1,5 +1,6 @@
 //! Prints what sysinfo reports, one JSON object per line: `zig build sysinfo -- power activity`
-//! also watches those topics. For looking at sources without a bar.
+//! also watches those topics. Each line of input is a command, like `{"brightness":50}`, and the
+//! end of input stops it. For trying sources without a bar.
 
 const std = @import("std");
 const sysinfo = @import("sysinfo");
@@ -30,8 +31,15 @@ pub fn main(init: std.process.Init) !u8 {
     defer system.stop();
     system.watch(topics);
 
-    // Until stdin closes, or a line is entered.
-    var byte: [1]u8 = undefined;
-    _ = std.c.read(0, &byte, 1);
+    var buffer: [4096]u8 = undefined;
+    var stdin = std.Io.File.stdin().reader(init.io, &buffer);
+    while (try stdin.interface.takeDelimiter('\n')) |line| {
+        const command = std.json.parseFromSlice(sysinfo.Command, init.gpa, line, .{}) catch |err| {
+            std.debug.print("not a command: {t}\n", .{err});
+            continue;
+        };
+        defer command.deinit();
+        system.run(command.value) catch |err| std.debug.print("failed: {t}\n", .{err});
+    }
     return 0;
 }

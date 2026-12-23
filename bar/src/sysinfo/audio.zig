@@ -79,6 +79,9 @@ pub fn parseDevices(arena: Allocator, json: []const u8, default_name: []const u8
     return list.items;
 }
 
+/// pactl translates its events, and some versions write JSON numbers with a decimal comma.
+const plain = [_][]const u8{ "env", "LC_ALL=C.UTF-8", "LANGUAGE=", "pactl" };
+
 /// True if a `pactl subscribe` event line might change a device's volume, mute, port or the defaults.
 pub fn isRelevantPactlEvent(line: []const u8) bool {
     for ([_][]const u8{ "on sink #", "on source #", "on server #", "on card #" }) |needle| {
@@ -88,8 +91,8 @@ pub fn isRelevantPactlEvent(line: []const u8) bool {
 }
 
 fn readDevices(arena: Allocator, io: std.Io, kind: []const u8, default_cmd: []const u8) ![]Device {
-    const default = try spawn.runCapture(arena, io, &.{ "pactl", default_cmd }, 1024);
-    const json = try spawn.runCapture(arena, io, &.{ "pactl", "-f", "json", "list", kind }, 1024 * 1024);
+    const default = try spawn.runCapture(arena, io, &(plain ++ .{default_cmd}), 1024);
+    const json = try spawn.runCapture(arena, io, &(plain ++ .{ "-f", "json", "list", kind }), 1024 * 1024);
     return parseDevices(arena, json, default);
 }
 
@@ -130,9 +133,11 @@ pub fn setDefault(allocator: Allocator, direction: Direction, name: []const u8) 
     pactl(allocator, "default", direction, name, null);
 }
 
-/// Up or down a little. wpctl stops at 100%, which `pactl set-sink-volume +5%` would not.
+/// Up or down a little. wpctl stops at 100%, which `pactl set-sink-volume +5%` does not, but it
+/// only comes with WirePlumber.
 pub fn stepVolume(allocator: Allocator, delta: i32) void {
     if (delta == 0) return;
+    if (!spawn.exists("wpctl")) return pactl(allocator, "volume", .output, null, if (delta > 0) "+5%" else "-5%");
     const step = if (delta > 0) "5%+" else "5%-";
     spawn.spawnDetached(allocator, &.{ "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", step }) catch {};
 }
@@ -243,7 +248,7 @@ pub const Watcher = struct {
     /// Refresh on every relevant event until `pactl subscribe` ends.
     fn follow(self: *Watcher) void {
         var child = std.process.spawn(self.io, .{
-            .argv = &.{ "pactl", "subscribe" },
+            .argv = &(plain ++ .{"subscribe"}),
             .stdin = .ignore,
             .stdout = .pipe,
             .stderr = .ignore,

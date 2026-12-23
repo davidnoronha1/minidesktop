@@ -101,6 +101,7 @@ A separate Zig module that knows nothing about the bar and can't import from it.
 
 ```sh
 zig build sysinfo -- power activity   # print events as JSON lines, watching these topics
+                                      # each line typed is a command: {"brightness":50}
 ```
 
 A command returns nothing: its effect comes back as an event, the same as a change made by any
@@ -113,11 +114,19 @@ an event are kept fresh only for those topics. The page sends it as panels open 
 | `backlight` | kernel uevent | `/sys/class/backlight` | none |
 | `keyboard` | inotify on its `brightness` file, being watched | `/sys/class/leds/*kbd_backlight` | none |
 | `power` | kernel uevent (charger, battery), read again 1.5 s later because the first figures can be old | `/sys/class/power_supply` | 5 s while watched, for the power draw; else after 60 s of silence, for firmware that doesn't report |
-| `bluetooth` | BlueZ's D-Bus signals (`gdbus monitor`) | `busctl` | none |
+| `bluetooth` | BlueZ's D-Bus signals (`gdbus monitor`) | `busctl` | none; 5 s to listen again if `gdbus` ends |
 | earbud parts | connecting, a new BlueZ battery figure, being watched | the earbuds, over RFCOMM | 5 min while connected; after a failure, 30 s up to three times |
 | `usage`: CPU, memory | nothing: the kernel only has counters | `/proc/stat`, `/proc/meminfo` | 2 s |
-| `usage`: VRAM | inotify on `/dev/nvidia0` and `/dev/nvidiactl`: programs opening or closing the GPU | `nvidia-smi` | 4 s for 10 s after such a change or while watched, else 60 s |
+| `usage`: VRAM | inotify on `/dev/nvidia0` and `/dev/nvidiactl`: programs opening or closing the GPU | `nvidia-smi` | 4 s for 10 s after such a change or while watched, else 60 s; never while the GPU is switched off |
 | `activity`: history and applications | being watched | `/proc/*`, `nvidia-smi pmon` | 2 s while watched, else none |
 
 Some firmware changes the keyboard's light on Fn keys without telling the kernel's LED files, so
 a level changed that way shows when the panel is next opened.
+
+On other computers:
+
+- What a computer lacks is null (or an empty list for batteries), and the bar hides it.
+- With a backlight per GPU, the one whose screen connector is in use is read and set.
+- `pactl` needs PulseAudio 16 or later, or PipeWire with `pipewire-pulse`. `wpctl` is optional.
+- `busctl` comes with systemd or elogind (or basu, as `basuctl`, which isn't looked for).
+- VRAM is for NVIDIA only. Earbud parts are for Nothing and CMF only, on RFCOMM channel 15.

@@ -2,7 +2,7 @@
 // State arrives from GET /_md/state and as key patches over the aerogel bridge.
 
 import { html, render, useEffect, useState } from "./ui/index.js";
-import { batteryIcon, batteryLevel, command, connect, deviceIcon, lowestBattery, sendAction, state, volumeIcon } from "./common.js";
+import { batteryIcon, batteryLevel, command, connect, deviceIcon, lowestBattery, sendAction, state, volumeIcon, wholeBattery } from "./common.js";
 import { Popout } from "./panel.js";
 import { readout, watchPanels } from "./popout.js";
 
@@ -131,10 +131,9 @@ function Backlight() {
 
 function Battery() {
   // Not navigator.getBattery(): without UPower running, Chromium reports a full battery.
-  const battery = state.power.value?.find((b) => b.percent !== null);
+  const battery = wholeBattery(state.power.value);
   if (!battery) return null;
-  const { percent } = battery;
-  const charging = battery.status === "Charging";
+  const { percent, charging } = battery;
   return html`<button class=${`battery ${batteryLevel(percent)}`}
     ...${readout("battery")}>${batteryIcon(percent, charging)} ${percent}%</button>`;
 }

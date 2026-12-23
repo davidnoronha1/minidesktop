@@ -54,7 +54,11 @@ pub fn derive(info: *Battery, raw: Raw) void {
     const now = raw.energy_now orelse raw.charge_now;
     const full = raw.energy_full orelse raw.charge_full;
     const design = raw.energy_full_design orelse raw.charge_full_design;
-    const rate = if (raw.energy_now != null) raw.power_now else raw.current_now;
+    // In the unit of `now`: some firmware mixes charge with power.
+    const rate = if (raw.energy_now != null) raw.power_now else raw.current_now orelse if (raw.power_now != null and (raw.voltage_now orelse 0) > 0)
+        @as(u64, @trunc(micro(raw.power_now.?) / micro(raw.voltage_now.?) * 1e6))
+    else
+        null;
 
     if (full) |f| {
         if (design) |d| {
@@ -88,6 +92,11 @@ pub fn derive(info: *Battery, raw: Raw) void {
     info.minutes = left * 60 / r;
 }
 
+/// Firmware puts 0 for what it doesn't know.
+fn nonZero(value: ?u64) ?u64 {
+    return if (value == 0) null else value;
+}
+
 /// Every system battery (batteries of mice and the like have scope "Device" and are left to
 /// the Bluetooth list). Everything returned lives in `arena`.
 pub fn read(arena: Allocator, io: std.Io) ![]Battery {
@@ -115,21 +124,18 @@ pub fn read(arena: Allocator, io: std.Io) ![]Battery {
             .manufacturer = sysfs.text(arena, io, path, "manufacturer"),
             .technology = sysfs.text(arena, io, path, "technology"),
             .status = sysfs.text(arena, io, path, "status"),
-            .percent = sysfs.number(arena, io, path, "capacity"),
+            .percent = if (sysfs.number(arena, io, path, "capacity")) |n| @min(n, 100) else null,
             .charge_limit = sysfs.number(arena, io, path, "charge_control_end_threshold"),
         };
-        // 0 means the firmware doesn't count cycles.
-        if (sysfs.number(arena, io, path, "cycle_count")) |n| {
-            if (n > 0) info.cycles = n;
-        }
+        info.cycles = nonZero(sysfs.number(arena, io, path, "cycle_count"));
         const raw: Raw = .{
             .energy_now = sysfs.number(arena, io, path, "energy_now"),
             .energy_full = sysfs.number(arena, io, path, "energy_full"),
-            .energy_full_design = sysfs.number(arena, io, path, "energy_full_design"),
+            .energy_full_design = nonZero(sysfs.number(arena, io, path, "energy_full_design")),
             .power_now = sysfs.number(arena, io, path, "power_now"),
             .charge_now = sysfs.number(arena, io, path, "charge_now"),
             .charge_full = sysfs.number(arena, io, path, "charge_full"),
-            .charge_full_design = sysfs.number(arena, io, path, "charge_full_design"),
+            .charge_full_design = nonZero(sysfs.number(arena, io, path, "charge_full_design")),
             .current_now = sysfs.number(arena, io, path, "current_now"),
             .voltage_now = sysfs.number(arena, io, path, "voltage_now"),
             .voltage_min_design = sysfs.number(arena, io, path, "voltage_min_design"),
@@ -160,6 +166,12 @@ test "derive computes health, power and time left from charge values" {
     try std.testing.expectApproxEqAbs(@as(f64, 60), info.full_wh.?, 0.01);
     try std.testing.expectApproxEqAbs(@as(f64, 16), info.watts.?, 0.01);
     try std.testing.expectEqual(@as(?u64, 120), info.minutes);
+}
+
+test "derive mixes charge with power" {
+    var info: Battery = .{ .name = "BAT0", .status = "Charging" };
+    derive(&info, .{ .charge_now = 2_000_000, .charge_full = 4_000_000, .power_now = 30_000_000, .voltage_now = 15_000_000 });
+    try std.testing.expectEqual(@as(?u64, 60), info.minutes);
 }
 
 test "derive gives no time left when full" {

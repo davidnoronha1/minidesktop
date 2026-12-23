@@ -10,6 +10,7 @@ const c = std.c;
 const linux = std.os.linux;
 const Listener = @import("sysinfo.zig").Listener;
 const spawn = @import("spawn.zig");
+const sysfs = @import("sysfs.zig");
 const groups_mod = @import("groups.zig");
 const wake = @import("wake.zig");
 
@@ -257,6 +258,7 @@ pub const Monitor = struct {
             .top_arena = .init(allocator),
         };
         errdefer self.close();
+        self.watchGpu();
         self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
         return self;
     }
@@ -337,7 +339,7 @@ pub const Monitor = struct {
     }
 
     fn gpuDue(self: *Monitor) bool {
-        if (!self.has_gpu) return false;
+        if (!self.has_gpu or self.gpuAsleep()) return false;
         if (wake.drain(self.gpu_opened)) self.gpu_until = self.tick + gpu_busy_for;
         defer self.gpu_wanted = false;
         if (self.gpu_wanted) return true;
@@ -361,9 +363,32 @@ pub const Monitor = struct {
         self.ignoreOwnGpuUse();
     }
 
+    /// Laptops switch off a GPU that nothing uses, and asking it anything switches it on again.
+    fn gpuAsleep(self: *Monitor) bool {
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const driver = "/sys/bus/pci/drivers/nvidia";
+        const a = arena.allocator();
+        var dir = std.Io.Dir.openDirAbsolute(self.io, driver, .{ .iterate = true }) catch return false;
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        while (it.next(self.io) catch null) |entry| {
+            // The devices are links named by address, like 0000:01:00.0.
+            if (std.mem.indexOfScalar(u8, entry.name, ':') == null) continue;
+            const path = std.fs.path.join(a, &.{ driver, entry.name }) catch return false;
+            const status = sysfs.text(a, self.io, path, "power/runtime_status") orelse continue;
+            if (std.mem.eql(u8, status, "suspended")) return true;
+        }
+        return false;
+    }
+
+    fn watchGpu(self: *Monitor) void {
+        for (gpu_nodes) |node| _ = wake.addWatch(self.gpu_opened, node, linux.IN.OPEN | linux.IN.CLOSE);
+    }
+
     /// nvidia-smi opens the GPU too. After its first run, the files to watch are sure to exist.
     fn ignoreOwnGpuUse(self: *Monitor) void {
-        for (gpu_nodes) |node| _ = wake.addWatch(self.gpu_opened, node, linux.IN.OPEN | linux.IN.CLOSE);
+        self.watchGpu();
         _ = wake.drain(self.gpu_opened);
     }
 
@@ -423,7 +448,7 @@ pub const Monitor = struct {
         if (self.seen_at == 0 or self.milliseconds() - self.seen_at > 10_000) try self.baseline();
         const page_size: u64 = std.heap.pageSize();
         var vram_by_pid: std.AutoArrayHashMapUnmanaged(u32, u64) = .empty;
-        if (!self.has_gpu) {} else if (spawn.runCapture(arena, self.io, &.{ "nvidia-smi", "pmon", "-c", "1", "-s", "m" }, 64 * 1024)) |text| {
+        if (!self.has_gpu or self.gpuAsleep()) {} else if (spawn.runCapture(arena, self.io, &.{ "nvidia-smi", "pmon", "-c", "1", "-s", "m" }, 64 * 1024)) |text| {
             vram_by_pid = try parsePmon(arena, text);
             self.ignoreOwnGpuUse();
         } else |_| {}

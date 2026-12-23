@@ -17,27 +17,24 @@ pub fn number(arena: Allocator, io: std.Io, dir: []const u8, file: []const u8) ?
     return @abs(value);
 }
 
-/// The path of the first device in `class` that `accept` takes; one named in `preferred` wins.
+/// The path of the device in `class` that `score` rates highest; null leaves one out.
 pub fn findDevice(
     arena: Allocator,
     io: std.Io,
     class: []const u8,
-    preferred: []const []const u8,
-    accept: *const fn (name: []const u8) bool,
+    score: *const fn (arena: Allocator, io: std.Io, path: []const u8) ?u32,
 ) ?[:0]const u8 {
     var dir = std.Io.Dir.openDirAbsolute(io, class, .{ .iterate = true }) catch return null;
     defer dir.close(io);
-    var found: ?[:0]const u8 = null;
+    var best: ?[:0]const u8 = null;
+    var best_score: u32 = 0;
     var it = dir.iterate();
     while (it.next(io) catch null) |entry| {
-        if (!accept(entry.name)) continue;
-        const wanted = for (preferred) |name| {
-            if (std.mem.eql(u8, name, entry.name)) break true;
-        } else false;
-        if (found == null or wanted) {
-            found = std.fmt.allocPrintSentinel(arena, "{s}/{s}", .{ class, entry.name }, 0) catch return found;
-        }
-        if (wanted) break;
+        const path = std.fmt.allocPrintSentinel(arena, "{s}/{s}", .{ class, entry.name }, 0) catch return best;
+        const rating = score(arena, io, path) orelse continue;
+        if (best != null and rating <= best_score) continue;
+        best = path;
+        best_score = rating;
     }
-    return found;
+    return best;
 }

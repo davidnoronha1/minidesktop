@@ -66,6 +66,7 @@ pub const Command = union(enum) {
 
 pub const System = struct {
     allocator: Allocator,
+    io: std.Io,
     audio: ?*audio.Watcher,
     bluetooth: ?*bluetooth.Watcher,
     devices: ?*devices.Watcher,
@@ -75,6 +76,7 @@ pub const System = struct {
     pub fn start(allocator: Allocator, io: std.Io, listener: Listener) System {
         return .{
             .allocator = allocator,
+            .io = io,
             .audio = audio.Watcher.start(allocator, io, listener) catch null,
             .bluetooth = bluetooth.Watcher.start(allocator, io, listener) catch null,
             .devices = devices.Watcher.start(allocator, io, listener) catch null,
@@ -100,8 +102,8 @@ pub const System = struct {
             .volume_step => |delta| audio.stepVolume(a, delta),
             .mute => |m| audio.toggleMute(a, m.direction, m.name),
             .default_device => |d| audio.setDefault(a, d.direction, d.name),
-            .brightness => |percent| backlight.set(a, percent),
-            .brightness_step => |delta| backlight.step(a, delta),
+            .brightness => |percent| backlight.set(a, self.io, percent),
+            .brightness_step => |delta| backlight.step(a, self.io, delta),
             .keyboard_level => |level| if (self.devices) |s| s.keyboard.setLevel(level),
             .keyboard_effect => |e| if (self.devices) |s| s.keyboard.setEffect(e.effect, e.color),
             .bluetooth_power => |on| bluetooth.setPower(a, on),

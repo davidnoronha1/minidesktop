@@ -19,12 +19,12 @@ pub const State = struct {
 };
 
 /// `asus::kbd_backlight`, `tpacpi::kbd_backlight`, ...
-fn isKeyboard(name: []const u8) bool {
-    return std.mem.endsWith(u8, name, "kbd_backlight");
+fn isKeyboard(_: Allocator, _: std.Io, path: []const u8) ?u32 {
+    return if (std.mem.endsWith(u8, path, "kbd_backlight")) 1 else null;
 }
 
 pub fn findDevice(arena: Allocator, io: std.Io) ?[:0]const u8 {
-    return sysfs.findDevice(arena, io, "/sys/class/leds", &.{}, isKeyboard);
+    return sysfs.findDevice(arena, io, "/sys/class/leds", isKeyboard);
 }
 
 pub const Keyboard = struct {
