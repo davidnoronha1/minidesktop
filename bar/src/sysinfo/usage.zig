@@ -1,25 +1,65 @@
-//! CPU, memory and VRAM use. A thread samples the totals every 2 s and keeps two minutes of
-//! them; processes are only scanned when the stats panel asks.
+//! CPU, memory and VRAM use.
+//!
+//! The kernel keeps counters for CPU time and memory and has no event for them changing, so one
+//! thread samples the totals every 2 s (two small reads). VRAM costs a program run, so it is
+//! only read while programs open or close the GPU. Processes are only scanned while watched.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const c = std.c;
-const state_mod = @import("state.zig");
-const spawn_mod = @import("spawn.zig");
+const linux = std.os.linux;
+const Listener = @import("sysinfo.zig").Listener;
+const spawn = @import("spawn.zig");
 const groups_mod = @import("groups.zig");
-const power_mod = @import("power.zig");
+const wake = @import("wake.zig");
 
 pub const interval_ms = 2000;
 pub const history_len = 60;
-/// Rows per list in the panel.
+/// Rows per list of applications.
 const top_count = 5;
 
-// ---------------------------------------------------------------------------
-// NVIDIA figures come from short runs of nvidia-smi. Its library would hold about 25 MB in
-// md-bar for as long as the bar runs.
+pub const Now = struct {
+    cpu: u8,
+    mem: u8,
+    vram: ?u8,
+};
 
-/// Ticks of `interval_ms` between queries for the totals; the history repeats in between.
+pub const Row = struct { name: []const u8, count: u32, value: f64 };
+pub const Top = struct { cpu: []const Row, mem: []const Row, vram: []const Row };
+
+pub const Totals = struct {
+    mem_used: u64 = 0,
+    mem_total: u64 = 0,
+    vram_used: u64 = 0,
+    vram_total: u64 = 0,
+};
+
+/// Percentages are oldest first, at most `points` of them covering `seconds`.
+pub const Activity = struct {
+    seconds: u32 = history_len * interval_ms / 1000,
+    points: u32 = history_len,
+    cores: u32,
+    cpu: []const u16,
+    mem: []const u16,
+    vram: []const u16,
+    gpu: []const u16,
+    totals: Totals,
+    /// Null until the first scan of processes is done.
+    top: ?Top,
+};
+
+// ---------------------------------------------------------------------------
+// NVIDIA figures come from short runs of nvidia-smi. Its library would hold about 25 MB for as
+// long as this runs, and has no event for memory use either.
+
+/// Opened by every program that uses the GPU, and closed when it exits.
+const gpu_nodes = [_][*:0]const u8{ "/dev/nvidia0", "/dev/nvidiactl" };
+/// Ticks between queries while the GPU's users change; the history repeats in between.
 const gpu_every = 2;
+/// Ticks to go on querying after a change, since programs allocate memory after opening the GPU.
+const gpu_busy_for = 5;
+/// Ticks between queries otherwise, for running programs that grow or shrink.
+const gpu_idle_every = 30;
 
 const GpuTotals = struct { used: u64, total: u64, busy: u8 };
 
@@ -157,88 +197,107 @@ fn processMemory(pid: u32, page_size: u64, previous: ?Memory, now: i64) Memory {
 
 const Sample = struct { cpu: u8, mem: u8, vram: u8, gpu: u8 };
 
-const Totals = struct {
-    mem_used: u64 = 0,
-    mem_total: u64 = 0,
-    vram_used: u64 = 0,
-    vram_total: u64 = 0,
-};
-
 const Seen = struct { start: u64, ticks: u64, memory: Memory = .{} };
 
-/// A scan this recent is not repeated.
-const fresh_ms = 1500;
-/// An older result than this is not worth showing while the next scan runs.
+/// An older list than this is not worth showing while the next scan runs.
 const stale_ms = 30_000;
-/// Ticks of `interval_ms` between battery readings.
-const battery_every = 3;
 /// Shortest span CPU use is measured over.
 const min_span_ms = 250;
-
-pub const Row = struct { name: []const u8, count: u32, value: f64 };
 
 fn share(part: u64, whole: u64) u8 {
     if (whole == 0) return 0;
     return @intCast(@min(100, (part * 100 + whole / 2) / whole));
 }
 
+/// Everything but the atomics belongs to the thread.
 pub const Monitor = struct {
     allocator: Allocator,
     io: std.Io,
-    store: *state_mod.Store,
-    /// Cleared when nvidia-smi can't be run or understood. Sampler thread only.
-    has_gpu: bool = true,
-    gpu: ?GpuTotals = null,
-    tick: u64 = 0,
+    listener: Listener,
     cores: u32,
 
-    thread: ?std.Thread = null,
-    wake: [2]c_int = .{ -1, -1 },
+    thread: std.Thread = undefined,
+    wake: wake.Wake,
+    watched: std.atomic.Value(bool) = .init(false),
+    stopping: std.atomic.Value(bool) = .init(false),
 
-    /// Guards the history and totals.
-    mutex: std.Io.Mutex = .init,
+    /// Cleared when nvidia-smi can't be run or understood.
+    has_gpu: bool = true,
+    gpu: ?GpuTotals = null,
+    gpu_opened: c_int,
+    /// Query until this tick, because the GPU's users have changed.
+    gpu_until: u64 = 0,
+    /// Someone has just started looking, so don't wait for the next turn.
+    gpu_wanted: bool = false,
+    tick: u64 = 0,
+
     history: [history_len]Sample = undefined,
     filled: usize = 0,
     next: usize = 0,
     totals: Totals = .{},
     last_cpu: ?CpuTimes = null,
 
-    /// Guards the last scan's result, which requests read while the next scan runs.
-    top_mutex: std.Io.Mutex = .init,
     top: ?Top = null,
     top_arena: std.heap.ArenaAllocator,
     top_at: i64 = 0,
-
-    /// What each process had used at the previous scan. The scanner thread's alone.
+    /// What each process had used at the previous scan.
     seen: std.AutoArrayHashMapUnmanaged(u32, Seen) = .empty,
     seen_at: i64 = 0,
-    /// The handle is the HTTP server thread's alone.
-    scanner: ?std.Thread = null,
-    scanning: std.atomic.Value(bool) = .init(false),
 
-    pub fn start(allocator: Allocator, io: std.Io, store: *state_mod.Store) !*Monitor {
+    pub fn start(allocator: Allocator, io: std.Io, listener: Listener) !*Monitor {
         const self = try allocator.create(Monitor);
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
             .io = io,
-            .store = store,
-            .top_arena = .init(allocator),
+            .listener = listener,
             .cores = @intCast(std.Thread.getCpuCount() catch 1),
+            .wake = try .init(),
+            .gpu_opened = wake.inotify(),
+            .top_arena = .init(allocator),
         };
-        if (c.pipe(&self.wake) != 0) return error.PipeFailed;
+        errdefer self.close();
         self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
         return self;
     }
 
     pub fn stop(self: *Monitor) void {
-        _ = c.write(self.wake[1], "x", 1);
-        if (self.thread) |t| t.join();
-        if (self.scanner) |t| t.join();
+        self.stopping.store(true, .release);
+        self.wake.signal();
+        self.thread.join();
+        self.close();
         self.top_arena.deinit();
-        for (self.wake) |fd| _ = c.close(fd);
         self.seen.deinit(self.allocator);
         self.allocator.destroy(self);
+    }
+
+    fn close(self: *Monitor) void {
+        self.wake.deinit();
+        if (self.gpu_opened >= 0) _ = c.close(self.gpu_opened);
+    }
+
+    /// Send `activity` now and with every sample, until turned off.
+    pub fn watch(self: *Monitor, watched: bool) void {
+        // Only the start is worth waking up for.
+        if (!self.watched.swap(watched, .acq_rel) and watched) self.wake.signal();
+    }
+
+    fn runLoop(self: *Monitor) void {
+        var next = self.milliseconds();
+        while (!self.stopping.load(.acquire)) {
+            const now = self.milliseconds();
+            if (now >= next) {
+                self.sample();
+                // Not one for each missed after the computer was busy or asleep.
+                next = @max(next + interval_ms, now);
+                if (self.watched.load(.acquire)) self.scanAndSend();
+            } else if (self.wake.wait(@intCast(next - now)) and self.watched.load(.acquire)) {
+                self.gpu_wanted = true;
+                // What there is, before the scan it takes to complete it.
+                self.sendActivity();
+                self.scanAndSend();
+            }
+        }
     }
 
     fn sample(self: *Monitor) void {
@@ -257,8 +316,7 @@ pub const Monitor = struct {
             totals.mem_used = totals.mem_total -| (parseKb(text, "MemAvailable:") orelse 0);
             out.mem = share(totals.mem_used, totals.mem_total);
         }
-        if (self.has_gpu and self.tick % gpu_every == 0) self.queryGpu();
-        if (self.tick % battery_every == 0) self.readBatteries();
+        if (self.gpuDue()) self.queryGpu();
         self.tick += 1;
         if (self.gpu) |gpu| {
             totals.vram_total = gpu.total;
@@ -267,31 +325,28 @@ pub const Monitor = struct {
             out.gpu = gpu.busy;
         }
 
-        {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
-            self.totals = totals;
-            self.history[self.next] = out;
-            self.next = (self.next + 1) % history_len;
-            self.filled = @min(self.filled + 1, history_len);
-        }
-        self.store.setSystem(.{
+        self.totals = totals;
+        self.history[self.next] = out;
+        self.next = (self.next + 1) % history_len;
+        self.filled = @min(self.filled + 1, history_len);
+        self.listener.send(.{ .usage = .{
             .cpu = out.cpu,
             .mem = out.mem,
             .vram = if (totals.vram_total > 0) out.vram else null,
-        }) catch {};
+        } });
     }
 
-    /// Read ahead of time: firmware can be slow to answer, and the panel shouldn't wait.
-    fn readBatteries(self: *Monitor) void {
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const list = power_mod.read(arena.allocator(), self.io) catch return;
-        self.store.setPower(list) catch {};
+    fn gpuDue(self: *Monitor) bool {
+        if (!self.has_gpu) return false;
+        if (wake.drain(self.gpu_opened)) self.gpu_until = self.tick + gpu_busy_for;
+        defer self.gpu_wanted = false;
+        if (self.gpu_wanted) return true;
+        const every: u64 = if (self.tick < self.gpu_until or self.watched.load(.acquire)) gpu_every else gpu_idle_every;
+        return self.tick % every == 0;
     }
 
     fn queryGpu(self: *Monitor) void {
-        const text = spawn_mod.runCapture(self.allocator, self.io, &.{
+        const text = spawn.runCapture(self.allocator, self.io, &.{
             "nvidia-smi",
             "--query-gpu=memory.used,memory.total,utilization.gpu",
             "--format=csv,noheader,nounits",
@@ -303,100 +358,47 @@ pub const Monitor = struct {
         defer self.allocator.free(text);
         self.gpu = parseGpuQuery(text);
         if (self.gpu == null) self.has_gpu = false;
+        self.ignoreOwnGpuUse();
     }
 
-    fn runLoop(self: *Monitor) void {
-        var fds = [1]std.posix.pollfd{.{ .fd = self.wake[0], .events = std.posix.POLL.IN, .revents = 0 }};
-        while (true) {
-            self.sample();
-            if (c.poll(&fds, fds.len, interval_ms) > 0) return;
-        }
-    }
-
-    /// Start a scan in the background unless one is running or has just finished. HTTP server
-    /// thread only, and it never waits for a scan.
-    pub fn prefetch(self: *Monitor) void {
-        if (self.scanning.load(.acquire)) return;
-        {
-            self.top_mutex.lockUncancelable(self.io);
-            defer self.top_mutex.unlock(self.io);
-            if (self.top != null and self.milliseconds() - self.top_at < fresh_ms) return;
-        }
-        if (self.scanner) |t| t.join();
-        self.scanning.store(true, .release);
-        self.scanner = std.Thread.spawn(.{}, scanInBackground, .{self}) catch null;
-        if (self.scanner == null) self.scanning.store(false, .release);
-    }
-
-    fn scanInBackground(self: *Monitor) void {
-        defer self.scanning.store(false, .release);
-        var arena: std.heap.ArenaAllocator = .init(self.allocator);
-        const top = self.scan(arena.allocator()) catch {
-            arena.deinit();
-            return;
-        };
-        self.top_mutex.lockUncancelable(self.io);
-        defer self.top_mutex.unlock(self.io);
-        self.top_arena.deinit();
-        self.top_arena = arena;
-        self.top = top;
-        self.top_at = self.milliseconds();
+    /// nvidia-smi opens the GPU too. After its first run, the files to watch are sure to exist.
+    fn ignoreOwnGpuUse(self: *Monitor) void {
+        for (gpu_nodes) |node| _ = wake.addWatch(self.gpu_opened, node, linux.IN.OPEN | linux.IN.CLOSE);
+        _ = wake.drain(self.gpu_opened);
     }
 
     fn milliseconds(self: *const Monitor) i64 {
         return std.Io.Timestamp.now(self.io, .awake).toMilliseconds();
     }
 
-    /// The panel's data, without waiting for anything: history (oldest first), totals and the
-    /// last scan's groups. `top` is null before there is a usable scan, and `pending` says a
-    /// newer one is on its way.
-    pub fn statsJson(self: *Monitor, arena: Allocator) ![]u8 {
-        self.prefetch();
-        var cpu: [history_len]u8 = undefined;
-        var mem: [history_len]u8 = undefined;
-        var vram: [history_len]u8 = undefined;
-        var gpu_busy: [history_len]u8 = undefined;
-        var n: usize = 0;
-        var totals: Totals = undefined;
-        {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
-            totals = self.totals;
-            n = self.filled;
-            for (0..n) |i| {
-                const s = self.history[(self.next + history_len - n + i) % history_len];
-                cpu[i] = s.cpu;
-                mem[i] = s.mem;
-                vram[i] = s.vram;
-                gpu_busy[i] = s.gpu;
-            }
+    fn scanAndSend(self: *Monitor) void {
+        var arena: std.heap.ArenaAllocator = .init(self.allocator);
+        const top = self.scan(arena.allocator()) catch return arena.deinit();
+        self.top_arena.deinit();
+        self.top_arena = arena;
+        self.top = top;
+        self.top_at = self.milliseconds();
+        self.sendActivity();
+    }
+
+    fn sendActivity(self: *Monitor) void {
+        // Wider than the figures need: std.json writes bytes as a string.
+        var series: [4][history_len]u16 = undefined;
+        const n = self.filled;
+        for (0..n) |i| {
+            const s = self.history[(self.next + history_len - n + i) % history_len];
+            for (&series, [_]u8{ s.cpu, s.mem, s.vram, s.gpu }) |*values, value| values[i] = value;
         }
-        // Held while serializing: the next scan frees these rows when it finishes.
-        self.top_mutex.lockUncancelable(self.io);
-        defer self.top_mutex.unlock(self.io);
-        const age = self.milliseconds() - self.top_at;
-        // std.json writes a []u8 as a string, so widen the series.
-        return std.json.Stringify.valueAlloc(arena, .{
-            .seconds = history_len * interval_ms / 1000,
-            .points = history_len,
+        self.listener.send(.{ .activity = .{
             .cores = self.cores,
-            .cpu = try widen(arena, cpu[0..n]),
-            .mem = try widen(arena, mem[0..n]),
-            .vram = try widen(arena, vram[0..n]),
-            .gpu = try widen(arena, gpu_busy[0..n]),
-            .totals = totals,
-            .top = if (age < stale_ms) self.top else null,
-            .pending = self.scanning.load(.acquire),
-        }, .{});
+            .cpu = series[0][0..n],
+            .mem = series[1][0..n],
+            .vram = series[2][0..n],
+            .gpu = series[3][0..n],
+            .totals = self.totals,
+            .top = if (self.milliseconds() - self.top_at < stale_ms) self.top else null,
+        } });
     }
-
-    fn widen(arena: Allocator, values: []const u8) ![]u16 {
-        const out = try arena.alloc(u16, values.len);
-        for (values, out) |v, *o| o.* = v;
-        return out;
-    }
-
-    const Top = struct { cpu: []Row, mem: []Row, vram: []Row };
 
     /// Ticks only, to have something to measure CPU use against.
     fn baseline(self: *Monitor) !void {
@@ -421,8 +423,9 @@ pub const Monitor = struct {
         if (self.seen_at == 0 or self.milliseconds() - self.seen_at > 10_000) try self.baseline();
         const page_size: u64 = std.heap.pageSize();
         var vram_by_pid: std.AutoArrayHashMapUnmanaged(u32, u64) = .empty;
-        if (spawn_mod.runCapture(arena, self.io, &.{ "nvidia-smi", "pmon", "-c", "1", "-s", "m" }, 64 * 1024)) |text| {
+        if (!self.has_gpu) {} else if (spawn.runCapture(arena, self.io, &.{ "nvidia-smi", "pmon", "-c", "1", "-s", "m" }, 64 * 1024)) |text| {
             vram_by_pid = try parsePmon(arena, text);
+            self.ignoreOwnGpuUse();
         } else |_| {}
 
         // Memory first: it takes longest, and the time counts towards the CPU measurement.

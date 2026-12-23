@@ -1,18 +1,14 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
+const sysinfo = @import("sysinfo");
 
 const state_mod = @import("state.zig");
 const niri_mod = @import("niri.zig");
-const audio_mod = @import("audio.zig");
-const backlight_mod = @import("backlight.zig");
-const keyboard_mod = @import("keyboard.zig");
 const icons_mod = @import("icons.zig");
 const proxy_cfg = @import("proxy_cfg.zig");
-const spawn_mod = @import("spawn.zig");
+const spawn_mod = sysinfo.spawn;
 const tray_mod = @import("tray.zig");
-const bluetooth_mod = @import("bluetooth.zig");
-const monitor_mod = @import("monitor.zig");
 const live_mod = @import("live.zig");
 
 const bar_html = @embedFile("ui/bar.html");
@@ -50,9 +46,7 @@ const BarHost = struct {
     store: *state_mod.Store,
     niri_socket: ?[]const u8,
     tray: ?*tray_mod.Tray = null,
-    bluetooth: ?*bluetooth_mod.Watcher = null,
-    keyboard: *keyboard_mod.Keyboard,
-    monitor: ?*monitor_mod.Monitor = null,
+    system: *sysinfo.System,
     /// From `--ui`: where to look for page files before using the built-in ones.
     ui_dir: ?[]const u8 = null,
 
@@ -150,8 +144,9 @@ const BarHost = struct {
             }
         } else if (std.mem.eql(u8, act, "power")) {
             spawn_mod.spawnDetached(self.allocator, &.{ "wlogout", "-b", "5" }) catch {};
-        } else if (std.mem.eql(u8, act, "stats-prefetch")) {
-            if (self.monitor) |m| m.prefetch();
+        } else if (std.mem.eql(u8, act, "system")) {
+            const command = obj.get("command") orelse return error.InvalidAction;
+            try self.system.run(try std.json.parseFromValueLeaky(sysinfo.Command, arena, command, .{}));
         } else if (std.mem.eql(u8, act, "surface")) {
             try self.resizeSurface(obj);
         } else if (std.mem.eql(u8, act, "workspace")) {
@@ -173,43 +168,6 @@ const BarHost = struct {
             const id = id_u64 orelse return error.InvalidAction;
             if (self.niri_socket) |sock| {
                 niri_mod.maximizeWindow(self.allocator, sock, id) catch {};
-            }
-        } else if (std.mem.startsWith(u8, act, "audio-")) {
-            const direction = std.meta.stringToEnum(audio_mod.Direction, str(obj, "direction") orelse "output") orelse
-                return error.InvalidAction;
-            const name = str(obj, "name") orelse if (direction == .output) "@DEFAULT_SINK@" else "@DEFAULT_SOURCE@";
-            if (std.mem.eql(u8, act, "audio-volume")) {
-                audio_mod.setVolume(self.allocator, direction, name, delta);
-            } else if (std.mem.eql(u8, act, "audio-mute")) {
-                audio_mod.toggleMute(self.allocator, direction, name);
-            } else if (std.mem.eql(u8, act, "audio-default")) {
-                audio_mod.setDefault(self.allocator, direction, name);
-            } else return error.UnknownAction;
-        } else if (std.mem.eql(u8, act, "volume-step")) {
-            audio_mod.stepVolume(self.allocator, delta);
-        } else if (std.mem.eql(u8, act, "brightness-step")) {
-            backlight_mod.stepBrightness(self.allocator, delta);
-        } else if (std.mem.eql(u8, act, "brightness-set")) {
-            backlight_mod.setBrightness(self.allocator, delta);
-        } else if (std.mem.eql(u8, act, "keyboard-read")) {
-            self.keyboard.refresh();
-        } else if (std.mem.eql(u8, act, "keyboard-level")) {
-            self.keyboard.setLevel(delta);
-        } else if (std.mem.eql(u8, act, "keyboard-effect")) {
-            const effect = std.enums.fromInt(keyboard_mod.Effect, delta) orelse return error.InvalidAction;
-            const color = obj.get("color") orelse return error.InvalidAction;
-            if (color != .integer) return error.InvalidAction;
-            self.keyboard.setEffect(effect, std.math.cast(u24, color.integer) orelse return error.InvalidAction);
-        } else if (std.mem.startsWith(u8, act, "bluetooth-")) {
-            const bt = self.bluetooth orelse return error.InvalidAction;
-            const verb = act["bluetooth-".len..];
-            if (std.mem.eql(u8, verb, "power")) {
-                bt.setPower(delta > 0);
-            } else if (std.mem.eql(u8, verb, "scan")) {
-                bt.scan();
-            } else {
-                const action = std.meta.stringToEnum(bluetooth_mod.Action, verb) orelse return error.UnknownAction;
-                try bt.act(action, str(obj, "mac") orelse return error.InvalidAction);
             }
         } else if (std.mem.eql(u8, act, "tray-activate")) {
             if (self.tray) |tr| {
@@ -293,11 +251,6 @@ const BarHost = struct {
             try res.send(200, "application/json", body);
             return;
         }
-        if (std.mem.eql(u8, req.path, "/_md/stats") and std.mem.eql(u8, req.method, "GET")) {
-            const mon = self.monitor orelse return res.notFound("not found");
-            try res.send(200, "application/json", try mon.statsJson(req.arena));
-            return;
-        }
         if (std.mem.eql(u8, req.path, "/_md/action") and std.mem.eql(u8, req.method, "POST")) {
             self.handleAction(req.arena, req.body) catch {
                 try res.send(400, "text/plain; charset=utf-8", "invalid action");
@@ -320,6 +273,14 @@ fn pushPatch(ctx: ?*anyopaque, patch_json: []const u8) void {
     const app: *aerogel.App = @ptrCast(@alignCast(ctx.?));
     if (app.bridge) |br| {
         br.enqueueMessage("md-bar", patch_json);
+    }
+}
+
+/// Each of sysinfo's topics is a key of the page's state.
+fn onSystemEvent(ctx: ?*anyopaque, event: sysinfo.Event) void {
+    const store: *state_mod.Store = @ptrCast(@alignCast(ctx.?));
+    switch (event) {
+        inline else => |value, topic| store.set(@field(state_mod.Key, @tagName(topic)), value) catch {},
     }
 }
 
@@ -463,10 +424,11 @@ pub fn main(init: std.process.Init) u8 {
 
     const niri_socket = env.get("NIRI_SOCKET");
 
-    var keyboard = keyboard_mod.Keyboard{ .allocator = allocator, .io = io, .store = store };
+    var system = sysinfo.System.start(allocator, io, .{ .ctx = store, .on_event = onSystemEvent });
+    defer system.stop();
 
     var host = BarHost{
-        .keyboard = &keyboard,
+        .system = &system,
         .allocator = allocator,
         .io = io,
         .app = app,
@@ -507,20 +469,6 @@ pub fn main(init: std.process.Init) u8 {
     else
         null;
     defer if (niri_watcher) |nw| nw.stop();
-
-    const audio_watcher = audio_mod.Watcher.start(allocator, io, store) catch null;
-    defer if (audio_watcher) |aw| aw.stop();
-
-    const bl_watcher = backlight_mod.Watcher.start(allocator, io, store) catch null;
-    defer if (bl_watcher) |bw| bw.stop();
-
-    const bt_watcher = bluetooth_mod.Watcher.start(allocator, io, store) catch null;
-    defer if (bt_watcher) |bw| bw.stop();
-    host.bluetooth = bt_watcher;
-
-    const monitor = monitor_mod.Monitor.start(allocator, io, store) catch null;
-    defer if (monitor) |m| m.stop();
-    host.monitor = monitor;
 
     const ui_watcher = if (ui_dir) |dir| live_mod.Watcher.start(allocator, dir, reloadPages, app) catch blk: {
         writeErr("cannot watch the --ui folder; pages won't reload by themselves");

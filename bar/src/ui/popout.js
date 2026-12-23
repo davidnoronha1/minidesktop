@@ -3,12 +3,17 @@
 // input.
 
 import { effect, signal } from "./ui/signals.js";
-import { rpc, sendAction, state } from "./common.js";
+import { command, rpc, sendAction, state } from "./common.js";
 
 const BAR = 34;
 const GAP = 6;
 /** Panel widths. Heights follow the content, up to MAX_HEIGHT, past which it scrolls. */
 const widths = { bluetooth: 360, audio: 360, brightness: 300, battery: 340, cpu: 340, memory: 340, vram: 340 };
+/** The figures each panel needs that md-bar doesn't otherwise keep up to date. */
+const watches = {
+  bluetooth: ["bluetooth"], brightness: ["keyboard"], battery: ["power", "bluetooth"],
+  cpu: ["activity"], memory: ["activity"], vram: ["activity"],
+};
 /** The same as in panel.css. */
 const MAX_HEIGHT = 520;
 /** A tray menu's panel is named "tray:" and the item's id. */
@@ -44,8 +49,8 @@ export const placed = signal(null);
 /** The height of the drawn panel's content. */
 export const contentHeight = signal(0);
 
-/** The pointer is on a readout. */
-const armed = signal(false);
+/** Name of the readout the pointer is on, or "". */
+const armed = signal("");
 
 /** The panel is sliding away. */
 export const leaving = signal(false);
@@ -96,18 +101,17 @@ function place(name, element) {
 }
 
 /** Handlers for the bar readout of a panel. */
-export function readout(name, { prefetch } = {}) {
+export function readout(name) {
   return {
     "data-readout": true,
     onMouseEnter: (e) => {
-      armed.value = true;
-      prefetch?.();
+      armed.value = name;
       clearTimeout(openTimer);
       if (current()?.name === name) clearTimeout(closeTimer);
       else if (!dragging) openTimer = setTimeout(show, OPEN_MS, place(name, e.currentTarget));
     },
     onMouseLeave: () => {
-      armed.value = false;
+      armed.value = "";
       clearTimeout(openTimer);
       if (shown.peek()?.name === name) closeSoon();
     },
@@ -130,7 +134,7 @@ export const panelEvents = {
 
 export function watchPanels() {
   document.documentElement.addEventListener("mouseleave", () => {
-    armed.value = false;
+    armed.value = "";
     // The pointer can leave from the gap between bar and panel.
     closeSoon();
   });
@@ -163,12 +167,23 @@ export function watchPanels() {
 
   // One request at a time, so a quick close can't overtake the open before it.
   let sent = Promise.resolve();
+
+  // From the moment the pointer reaches a readout, so the figures are there when it opens.
+  let watched = null;
+  effect(() => {
+    const names = [shown.value?.name, armed.value];
+    const topics = [...new Set(names.flatMap((name) => watches[name] ?? []))].sort();
+    if (topics.join() === watched) return;
+    watched = topics.join();
+    sent = sent.then(() => command("watch", topics));
+  });
+
   let last = "";
   effect(() => {
     const open = shown.value;
     // niri gives the keyboard only to a surface that already accepts it when clicked; with
     // it, Esc and a click elsewhere close the panel.
-    const wanted = armed.value || open !== null;
+    const wanted = armed.value !== "" || open !== null;
     // Always the tallest, so a panel changing height needs no resize of the surface.
     let surface = { height: wanted ? BAR + GAP + MAX_HEIGHT : BAR, keyboard: wanted ? 1 : 0 };
     const at = placed.value;

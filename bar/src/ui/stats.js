@@ -1,9 +1,8 @@
 // The hover panels for CPU, memory and VRAM: two minutes of one of them, with the largest
-// groups of processes.
+// groups of processes. md-bar sends them for as long as popout.js says they are being looked at.
 
-import { html, useEffect, useState } from "./ui/index.js";
-import { signal } from "./ui/signals.js";
-import { rpc } from "./common.js";
+import { html, useState } from "./ui/index.js";
+import { state } from "./common.js";
 
 const gib = (bytes) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`);
 
@@ -58,35 +57,9 @@ function Card({ kind, title, detail, data, rows, format }) {
     </section>`;
 }
 
-// Shown until the first answer, so the panel is never blank.
+// Shown until the first figures, so the panel is never blank.
 const empty = { cpu: [], mem: [], vram: [], gpu: [], points: 60, seconds: 120, cores: 0, top: null,
   totals: { mem_used: 0, mem_total: 0, vram_used: 0, vram_total: 0 } };
-
-// The last answer, so a panel that opens again is complete on its first frame.
-const latest = signal(empty);
-
-/** Also tells md-bar to scan, so it is called as soon as the pointer reaches a readout. */
-export async function loadStats() {
-  const next = await rpc("/_md/stats").catch(() => null);
-  if (next) latest.value = next;
-  return next;
-}
-
-function useStats() {
-  useEffect(() => {
-    let timer;
-    let stopped = false;
-    const load = async () => {
-      const next = await loadStats();
-      if (stopped) return;
-      // A scan is running: its rows will be ready shortly.
-      timer = setTimeout(load, next?.pending ? 120 : 2000);
-    };
-    load();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, []);
-  return latest.value;
-}
 
 function cardProps(kind, { totals, top, cores, gpu }) {
   if (kind === "cpu") {
@@ -100,6 +73,6 @@ function cardProps(kind, { totals, top, cores, gpu }) {
 }
 
 export function Stats({ kind }) {
-  const data = useStats();
+  const data = state.activity.value ?? empty;
   return html`<main class="stats"><${Card} ...${cardProps(kind, data)} data=${data} /></main>`;
 }

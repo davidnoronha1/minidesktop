@@ -5,7 +5,7 @@ extern "c" fn setsid() c_int;
 extern "c" fn _exit(status: c_int) noreturn;
 extern "c" fn execvp(file: [*:0]const u8, argv: [*:null]const ?[*:0]const u8) c_int;
 
-/// Spawn a fixed argv detached from md-bar (no shell, no zombies).
+/// Spawn a fixed argv detached from this process (no shell, no zombies).
 /// Uses double-fork + setsid so the grandchild is reparented to init/subreaper.
 pub fn spawnDetached(allocator: std.mem.Allocator, argv: []const []const u8) !void {
     if (argv.len == 0) return error.EmptyArgv;

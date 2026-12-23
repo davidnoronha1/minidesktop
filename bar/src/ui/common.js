@@ -14,10 +14,11 @@ export const state = {
   audio: signal(undefined),
   backlight: signal(undefined),
   bluetooth: signal(undefined),
-  system: signal(undefined),
-  power: signal(undefined),
-  tray: signal(undefined),
   keyboard: signal(undefined),
+  power: signal(undefined),
+  usage: signal(undefined),
+  activity: signal(undefined),
+  tray: signal(undefined),
 };
 
 // A pushed message holds only the keys that changed; a null value hides the module.
@@ -44,8 +45,12 @@ export async function rpc(path, body) {
 }
 
 export function sendAction(action, fields = {}) {
-  rpc("/_md/action", { action, ...fields }).catch(() => {});
+  return rpc("/_md/action", { action, ...fields }).catch(() => {});
 }
+
+/** Change something about the computer: one of the commands in sysinfo.zig. The change comes
+    back as new state. */
+export const command = (name, value = {}) => sendAction("system", { command: { [name]: value } });
 
 export function connect() {
   const touched = new Set();

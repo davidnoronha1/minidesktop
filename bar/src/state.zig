@@ -1,7 +1,5 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const earbuds = @import("earbuds.zig");
-const power = @import("power.zig");
 
 pub const Workspace = struct {
     id: u64,
@@ -23,65 +21,17 @@ pub const Window = struct {
     row: u64 = std.math.maxInt(u64),
 };
 
-pub const AudioDevice = struct {
-    name: []const u8,
-    label: []const u8,
-    volume: u32,
-    muted: bool,
-    default: bool,
-    headphone: bool,
-};
+/// The page's state, one JSON value each. The names are the ones the page sees; those from
+/// `audio` on are sysinfo's topics.
+pub const Key = enum { workspaces, windows, tray, audio, backlight, bluetooth, keyboard, power, usage, activity };
+const keys = std.meta.fieldNames(Key);
 
-pub const Audio = struct {
-    outputs: []const AudioDevice = &.{},
-    inputs: []const AudioDevice = &.{},
-};
-
-pub const Backlight = struct {
-    percent: u32,
-};
-
-pub const Keyboard = struct {
-    level: u64,
-    max: u64,
-    /// `locked`: there are effects, but md-bar may not write them.
-    rgb: enum { none, locked, ready },
-    effect: ?[]const u8 = null,
-    color: u24 = 0xffffff,
-};
-
-pub const BluetoothDevice = struct {
-    mac: []const u8,
-    name: []const u8,
-    icon: []const u8 = "",
-    paired: bool = false,
-    connected: bool = false,
-    battery: ?u8 = null,
-    /// Left, right and case, for earbuds that report them.
-    parts: ?earbuds.Parts = null,
-    /// Speaks the earbud protocol. Not sent to the page.
-    has_parts: bool = false,
-};
-
-pub const Bluetooth = struct {
-    powered: bool,
-    discovering: bool,
-    devices: []const BluetoothDevice,
-    /// Address of the device an action is running for.
-    busy: ?[]const u8 = null,
-    /// Why the last action failed.
-    failure: ?[]const u8 = null,
-};
-
-pub const System = struct {
-    cpu: u8,
-    mem: u8,
-    vram: ?u8,
-};
-
-pub const Key = enum { workspaces, windows, audio, backlight, bluetooth, system, power, tray, keyboard };
-const keys = [_][]const u8{ "workspaces", "windows", "audio", "backlight", "bluetooth", "system", "power", "tray", "keyboard" };
-const empty_values = [keys.len][]const u8{ "[]", "[]", "null", "null", "null", "null", "null", "[]", "null" };
+fn emptyValue(key: Key) []const u8 {
+    return switch (key) {
+        .workspaces, .windows, .tray => "[]",
+        else => "null",
+    };
+}
 
 pub fn writeWorkspacesJson(s: *std.json.Stringify, workspaces: []const Workspace) !void {
     try s.beginArray();
@@ -141,10 +91,6 @@ fn serializeWindows(allocator: Allocator, windows: []const Window) ![]u8 {
     return out.toOwnedSlice();
 }
 
-fn stringify(allocator: Allocator, value: anytype) ![]u8 {
-    return std.json.Stringify.valueAlloc(allocator, value, .{});
-}
-
 pub const PushFn = *const fn (ctx: ?*anyopaque, patch_json: []const u8) void;
 pub const TrayWriteFn = *const fn (ctx: *anyopaque, s: *std.json.Stringify) anyerror!void;
 
@@ -184,7 +130,8 @@ pub const Store = struct {
             allocator.free(self.current[i]);
             allocator.free(self.pushed[i]);
         };
-        for (empty_values, 0..) |empty, i| {
+        for (std.enums.values(Key), 0..) |key, i| {
+            const empty = emptyValue(key);
             self.current[i] = try allocator.dupe(u8, empty);
             errdefer allocator.free(self.current[i]);
             self.pushed[i] = try allocator.dupe(u8, empty);
@@ -248,28 +195,8 @@ pub const Store = struct {
         self.replace(.windows, try serializeWindows(self.allocator, windows));
     }
 
-    pub fn setAudio(self: *Store, audio: ?Audio) !void {
-        self.replace(.audio, try stringify(self.allocator, audio));
-    }
-
-    pub fn setBacklight(self: *Store, bl: ?Backlight) !void {
-        self.replace(.backlight, try stringify(self.allocator, bl));
-    }
-
-    pub fn setBluetooth(self: *Store, bluetooth: ?Bluetooth) !void {
-        self.replace(.bluetooth, try stringify(self.allocator, bluetooth));
-    }
-
-    pub fn setKeyboard(self: *Store, keyboard: ?Keyboard) !void {
-        self.replace(.keyboard, try stringify(self.allocator, keyboard));
-    }
-
-    pub fn setSystem(self: *Store, system: ?System) !void {
-        self.replace(.system, try stringify(self.allocator, system));
-    }
-
-    pub fn setPower(self: *Store, batteries: []const power.Info) !void {
-        self.replace(.power, try stringify(self.allocator, batteries));
+    pub fn set(self: *Store, key: Key, value: anytype) !void {
+        self.replace(key, try std.json.Stringify.valueAlloc(self.allocator, value, .{}));
     }
 
     /// Non-blocking callback safe to invoke from tray.zig's thread.
@@ -404,7 +331,7 @@ test "Store emits only changed keys and suppresses unchanged" {
     try std.testing.expect((try store.takePatchJson(alloc)) == null);
 
     // Update audio -> patch contains only "audio".
-    try store.setAudio(.{});
+    try store.set(.audio, .{ .outputs = [0]bool{}, .inputs = [0]bool{} });
     const p1 = (try store.takePatchJson(alloc)).?;
     defer alloc.free(p1);
     try std.testing.expectEqualStrings(
@@ -413,11 +340,11 @@ test "Store emits only changed keys and suppresses unchanged" {
     );
 
     // Setting identical audio produces no patch.
-    try store.setAudio(.{});
+    try store.set(.audio, .{ .outputs = [0]bool{}, .inputs = [0]bool{} });
     try std.testing.expect((try store.takePatchJson(alloc)) == null);
 
     // Setting audio to null produces {"audio":null}.
-    try store.setAudio(null);
+    try store.set(.audio, null);
     const p2 = (try store.takePatchJson(alloc)).?;
     defer alloc.free(p2);
     try std.testing.expectEqualStrings("{\"audio\":null}", p2);
@@ -426,7 +353,7 @@ test "Store emits only changed keys and suppresses unchanged" {
     const full = try store.fullStateJson(alloc);
     defer alloc.free(full);
     try std.testing.expectEqualStrings(
-        "{\"workspaces\":[],\"windows\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"system\":null,\"power\":null,\"tray\":[],\"keyboard\":null}",
+        "{\"workspaces\":[],\"windows\":[],\"tray\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"keyboard\":null,\"power\":null,\"usage\":null,\"activity\":null}",
         full,
     );
 }
@@ -436,8 +363,8 @@ test "Store suppresses A->B->A within coalesce window" {
     var store = try Store.init(alloc, std.testing.io);
     defer store.deinit();
 
-    try store.setBacklight(.{ .percent = 50 });
-    try store.setBacklight(null);
+    try store.set(.backlight, .{ .percent = 50 });
+    try store.set(.backlight, null);
     try std.testing.expect((try store.takePatchJson(alloc)) == null);
 }
 

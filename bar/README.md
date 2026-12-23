@@ -24,7 +24,7 @@ so opening one costs no new window.
 
 | Bar readout | Opens | Panel |
 |---|---|---|
-| CPU, memory, VRAM | on hover | two minutes of history and the five largest applications |
+| CPU, memory, VRAM | on hover | two minutes of history and the five largest applications, sent every 2 s while open |
 | Tray icon | on hover | the application's own menu (D-Bus `com.canonical.dbusmenu`): checkboxes, icons, submenus; kept up to date while open |
 | Bluetooth (with each connected device's battery) | on hover | power, connect, disconnect, pair, forget, scan |
 | Volume | on hover | output and input: volume along its dB curve, mute, default device (scroll: volume, right-click: mute) |
@@ -48,13 +48,13 @@ rewrites: nothing, and the panel background, solid unless `background_alpha` is 
 
 - Nothing a page asks for waits on the system: requests return what background threads have
   already collected, and newer figures follow.
-- Processes are grouped by application (`src/groups.zig`): each belongs to its topmost ancestor
+- Processes are grouped by application (`src/sysinfo/groups.zig`): each belongs to its topmost ancestor
   below a shell, terminal, compositor or supervisor.
 - CPU is a share of all threads. Memory per application is proportional (PSS).
-- Nothing and CMF earbuds also report left, right and case (`src/earbuds.zig`), asked every
-  30 s. A part they can't currently see shows as "not seen".
-- VRAM comes from `nvidia-smi` (run every 4 s, about 1% of one core); without it that readout
-  is hidden. Loading NVIDIA's library instead would add about 25 MB to md-bar.
+- Nothing and CMF earbuds also report left, right and case (`src/sysinfo/earbuds.zig`). A part
+  they can't currently see shows as "not seen".
+- VRAM comes from `nvidia-smi`; without it that readout is hidden. Loading NVIDIA's library
+  instead would add about 25 MB to md-bar.
 - ASUS keyboard effects and colour are root-only until `sudo make kbd-rules` is run once. The
   keyboard can't be asked which is set, so the panel shows what was last chosen in it.
 - Pairing uses a "just works" agent: devices that need a passkey have to be paired elsewhere.
@@ -87,11 +87,37 @@ Environment variables:
 - Exits cleanly when the daemon reports the window closed or on `SIGTERM`/`SIGINT`/`SIGHUP` (disconnecting closes only the bar window). Fails with a clear error if an aerogel daemon is already running without the matching `md-layer-proxy` wrapper.
 - Serves embedded HTML/JS/CSS assets and shared `ui/` modules (including signals).
 - Protects `/_md/state` and `/_md/action` with origin validation and a per-process `X-MD-Token` header.
-- Event-driven updates (only the CPU, memory and VRAM totals are sampled: every 2 s, VRAM every 4 s):
-  - niri workspaces and windows via `$NIRI_SOCKET` `EventStream`
-  - audio devices via `pactl -f json`, triggered by `pactl subscribe`
-  - Bluetooth devices via `busctl`, triggered by `gdbus monitor`
-  - backlight percentage from `/sys/class/backlight`, triggered by kernel netlink uevents (fallback: `udevadm monitor`)
-  - system tray and its menus via D-Bus signals (`tray.zig`)
+- niri workspaces and windows come from `$NIRI_SOCKET`'s `EventStream`, the tray and its menus
+  from D-Bus signals (`tray.zig`), and everything else from `sysinfo` (below).
 - Coalesces changes and pushes JSON patches containing only the top-level keys that changed.
 - Exits cleanly when the bar browser window exits.
+
+## System information (`src/sysinfo/`)
+
+A separate Zig module that knows nothing about the bar and can't import from it. A program gives
+`System.start` a listener, gets a typed `Event` when something changes, and changes things with a
+`Command`. `md-bar` only turns events into page state and passes the page's commands on
+(`onSystemEvent` and the `system` action in `src/main.zig`).
+
+```sh
+zig build sysinfo -- power activity   # print events as JSON lines, watching these topics
+```
+
+A command returns nothing: its effect comes back as an event, the same as a change made by any
+other program. The `watch` command lists what someone is looking at; figures that change without
+an event are kept fresh only for those topics. The page sends it as panels open and close.
+
+| Topic | Woken by | Then reads | Timer |
+|---|---|---|---|
+| `audio` | `pactl subscribe` | `pactl -f json list` | none; without a server, waits for its socket to appear (every 5 s if `PULSE_SERVER` is set) |
+| `backlight` | kernel uevent | `/sys/class/backlight` | none |
+| `keyboard` | inotify on its `brightness` file, being watched | `/sys/class/leds/*kbd_backlight` | none |
+| `power` | kernel uevent (charger, battery), read again 1.5 s later because the first figures can be old | `/sys/class/power_supply` | 5 s while watched, for the power draw; else after 60 s of silence, for firmware that doesn't report |
+| `bluetooth` | BlueZ's D-Bus signals (`gdbus monitor`) | `busctl` | none |
+| earbud parts | connecting, a new BlueZ battery figure, being watched | the earbuds, over RFCOMM | 5 min while connected; after a failure, 30 s up to three times |
+| `usage`: CPU, memory | nothing: the kernel only has counters | `/proc/stat`, `/proc/meminfo` | 2 s |
+| `usage`: VRAM | inotify on `/dev/nvidia0` and `/dev/nvidiactl`: programs opening or closing the GPU | `nvidia-smi` | 4 s for 10 s after such a change or while watched, else 60 s |
+| `activity`: history and applications | being watched | `/proc/*`, `nvidia-smi pmon` | 2 s while watched, else none |
+
+Some firmware changes the keyboard's light on Fn keys without telling the kernel's LED files, so
+a level changed that way shows when the panel is next opened.

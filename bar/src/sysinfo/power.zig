@@ -1,11 +1,12 @@
-//! Battery details for the battery panel, read from sysfs when the panel asks.
+//! Batteries and the charger. `devices.zig` says when to read them.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const sysfs = @import("sysfs.zig");
 
 const root = "/sys/class/power_supply";
 
-pub const Info = struct {
+pub const Battery = struct {
     name: []const u8,
     model: ?[]const u8 = null,
     manufacturer: ?[]const u8 = null,
@@ -46,7 +47,7 @@ fn micro(value: u64) f64 {
 
 /// Fill in energy, power, health and time left. Firmware reports either energy (µWh, µW) or
 /// charge (µAh, µA); charge is turned into Wh with the design voltage.
-pub fn derive(info: *Info, raw: Raw) void {
+pub fn derive(info: *Battery, raw: Raw) void {
     const design_volts = if (raw.voltage_min_design) |v| micro(v) else if (raw.voltage_now) |v| micro(v) else null;
     info.volts = if (raw.voltage_now) |v| micro(v) else null;
 
@@ -87,24 +88,10 @@ pub fn derive(info: *Info, raw: Raw) void {
     info.minutes = left * 60 / r;
 }
 
-fn readText(arena: Allocator, io: std.Io, dir: []const u8, file: []const u8) ?[]const u8 {
-    const path = std.fs.path.join(arena, &.{ dir, file }) catch return null;
-    const text = std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(256)) catch return null;
-    const trimmed = std.mem.trim(u8, text, " \t\r\n");
-    return if (trimmed.len > 0) trimmed else null;
-}
-
-fn readNumber(arena: Allocator, io: std.Io, dir: []const u8, file: []const u8) ?u64 {
-    const text = readText(arena, io, dir, file) orelse return null;
-    // Some firmware reports a negative current while discharging.
-    const value = std.fmt.parseInt(i64, text, 10) catch return null;
-    return @abs(value);
-}
-
 /// Every system battery (batteries of mice and the like have scope "Device" and are left to
 /// the Bluetooth list). Everything returned lives in `arena`.
-pub fn read(arena: Allocator, io: std.Io) ![]Info {
-    var list: std.ArrayList(Info) = .empty;
+pub fn read(arena: Allocator, io: std.Io) ![]Battery {
+    var list: std.ArrayList(Battery) = .empty;
     var dir = std.Io.Dir.openDirAbsolute(io, root, .{ .iterate = true }) catch return list.items;
     defer dir.close(io);
 
@@ -112,46 +99,46 @@ pub fn read(arena: Allocator, io: std.Io) ![]Info {
     var it = dir.iterate();
     while (it.next(io) catch null) |entry| {
         const path = try std.fs.path.join(arena, &.{ root, entry.name });
-        const kind = readText(arena, io, path, "type") orelse continue;
+        const kind = sysfs.text(arena, io, path, "type") orelse continue;
         if (std.mem.eql(u8, kind, "Mains") or std.mem.startsWith(u8, kind, "USB")) {
-            if (readNumber(arena, io, path, "online") == 1) plugged_in = true;
+            if (sysfs.number(arena, io, path, "online") == 1) plugged_in = true;
             continue;
         }
         if (!std.mem.eql(u8, kind, "Battery")) continue;
-        if (readText(arena, io, path, "scope")) |scope| {
+        if (sysfs.text(arena, io, path, "scope")) |scope| {
             if (std.mem.eql(u8, scope, "Device")) continue;
         }
 
-        var info: Info = .{
+        var info: Battery = .{
             .name = try arena.dupe(u8, entry.name),
-            .model = readText(arena, io, path, "model_name"),
-            .manufacturer = readText(arena, io, path, "manufacturer"),
-            .technology = readText(arena, io, path, "technology"),
-            .status = readText(arena, io, path, "status"),
-            .percent = readNumber(arena, io, path, "capacity"),
-            .charge_limit = readNumber(arena, io, path, "charge_control_end_threshold"),
+            .model = sysfs.text(arena, io, path, "model_name"),
+            .manufacturer = sysfs.text(arena, io, path, "manufacturer"),
+            .technology = sysfs.text(arena, io, path, "technology"),
+            .status = sysfs.text(arena, io, path, "status"),
+            .percent = sysfs.number(arena, io, path, "capacity"),
+            .charge_limit = sysfs.number(arena, io, path, "charge_control_end_threshold"),
         };
         // 0 means the firmware doesn't count cycles.
-        if (readNumber(arena, io, path, "cycle_count")) |n| {
+        if (sysfs.number(arena, io, path, "cycle_count")) |n| {
             if (n > 0) info.cycles = n;
         }
         const raw: Raw = .{
-            .energy_now = readNumber(arena, io, path, "energy_now"),
-            .energy_full = readNumber(arena, io, path, "energy_full"),
-            .energy_full_design = readNumber(arena, io, path, "energy_full_design"),
-            .power_now = readNumber(arena, io, path, "power_now"),
-            .charge_now = readNumber(arena, io, path, "charge_now"),
-            .charge_full = readNumber(arena, io, path, "charge_full"),
-            .charge_full_design = readNumber(arena, io, path, "charge_full_design"),
-            .current_now = readNumber(arena, io, path, "current_now"),
-            .voltage_now = readNumber(arena, io, path, "voltage_now"),
-            .voltage_min_design = readNumber(arena, io, path, "voltage_min_design"),
+            .energy_now = sysfs.number(arena, io, path, "energy_now"),
+            .energy_full = sysfs.number(arena, io, path, "energy_full"),
+            .energy_full_design = sysfs.number(arena, io, path, "energy_full_design"),
+            .power_now = sysfs.number(arena, io, path, "power_now"),
+            .charge_now = sysfs.number(arena, io, path, "charge_now"),
+            .charge_full = sysfs.number(arena, io, path, "charge_full"),
+            .charge_full_design = sysfs.number(arena, io, path, "charge_full_design"),
+            .current_now = sysfs.number(arena, io, path, "current_now"),
+            .voltage_now = sysfs.number(arena, io, path, "voltage_now"),
+            .voltage_min_design = sysfs.number(arena, io, path, "voltage_min_design"),
         };
         derive(&info, raw);
         try list.append(arena, info);
     }
 
-    const profile = readText(arena, io, "/sys/firmware/acpi", "platform_profile");
+    const profile = sysfs.text(arena, io, "/sys/firmware/acpi", "platform_profile");
     for (list.items) |*info| {
         info.plugged_in = plugged_in;
         info.profile = profile;
@@ -160,7 +147,7 @@ pub fn read(arena: Allocator, io: std.Io) ![]Info {
 }
 
 test "derive computes health, power and time left from charge values" {
-    var info: Info = .{ .name = "BAT1", .status = "Discharging" };
+    var info: Battery = .{ .name = "BAT1", .status = "Discharging" };
     derive(&info, .{
         .charge_now = 2_000_000,
         .charge_full = 4_000_000,
@@ -176,7 +163,7 @@ test "derive computes health, power and time left from charge values" {
 }
 
 test "derive gives no time left when full" {
-    var info: Info = .{ .name = "BAT0", .status = "Full" };
+    var info: Battery = .{ .name = "BAT0", .status = "Full" };
     derive(&info, .{ .energy_now = 50, .energy_full = 50, .power_now = 0 });
     try std.testing.expectEqual(@as(?u64, null), info.minutes);
 }

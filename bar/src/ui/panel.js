@@ -1,7 +1,7 @@
 // The contents of the popout panels, rendered inside the bar's page (see popout.js).
 
-import { html, useEffect, useLayoutEffect, useRef, useState } from "./ui/index.js";
-import { batteryIcon, batteryLevel, deviceIcon, earbudParts, sendAction, state, volumeIcon } from "./common.js";
+import { html, useLayoutEffect, useRef, useState } from "./ui/index.js";
+import { batteryIcon, batteryLevel, command, deviceIcon, earbudParts, sendAction, state, volumeIcon } from "./common.js";
 import {
   closePanel, contentHeight, leaving, panelEvents, placed, shown, submenuKey, trayItem, unfolded,
   visibleEntries, widthOf,
@@ -95,7 +95,7 @@ function Parts({ device }) {
 function BluetoothRow({ device, busy }) {
   const { mac, name, icon, paired, connected, battery } = device;
   const working = busy === mac;
-  const act = (verb) => sendAction(`bluetooth-${verb}`, { mac });
+  const act = (action) => command("bluetooth_device", { action, mac });
   const primary = connected ? "disconnect" : paired ? "connect" : "pair";
   return html`
     <li class=${connected && "active"}>
@@ -123,7 +123,7 @@ function Bluetooth() {
   const found = bt.devices.filter((d) => !d.paired && !d.connected);
   const rows = (list) => html`<ul>${list.map((d) => html`<${BluetoothRow} key=${d.mac} device=${d} busy=${bt.busy} />`)}</ul>`;
   const toggle = html`<button role="switch" aria-checked=${bt.powered} class="switch" title="Bluetooth on/off"
-    onClick=${() => sendAction("bluetooth-power", { delta: bt.powered ? -1 : 1 })}></button>`;
+    onClick=${() => command("bluetooth_power", !bt.powered)}></button>`;
   return html`
     <${Panel} title="Bluetooth" action=${toggle}>
       ${bt.failure && html`<p class="failure">${bt.failure}</p>`}
@@ -132,7 +132,7 @@ function Bluetooth() {
         ${mine.length ? rows(mine) : html`<${Empty}>None paired yet.<//>`}
         <h2>
           Nearby
-          <button disabled=${bt.discovering} onClick=${() => sendAction("bluetooth-scan")}>
+          <button disabled=${bt.discovering} onClick=${() => command("bluetooth_scan")}>
             ${bt.discovering ? "Scanning…" : "Scan"}</button>
         </h2>
         ${found.length ? rows(found) : html`<${Empty}>${bt.discovering ? "Looking for devices…" : "Press Scan to find devices."}<//>`}`}
@@ -142,19 +142,18 @@ function Bluetooth() {
 function AudioDevices({ title, direction, devices }) {
   const current = devices.find((d) => d.default) ?? devices[0];
   if (!current) return html`<h2>${title}</h2><${Empty}>No device.<//>`;
-  const send = (verb, more) => sendAction(`audio-${verb}`, { direction, name: current.name, ...more });
   const mic = direction === "input";
   return html`
     <h2>
       ${title}
-      <button class="mute" title="Mute" aria-pressed=${current.muted} onClick=${() => send("mute")}>
+      <button class="mute" title="Mute" aria-pressed=${current.muted} onClick=${() => command("mute", { direction, name: current.name })}>
         ${mic ? "\ue04c" : volumeIcon(current)}</button>
     </h2>
     <${VolumeCurve} key=${current.name} value=${current.volume}
-      max=${Math.min(160, Math.max(150, current.volume))} onChange=${(v) => send("volume", { delta: v })} />
+      max=${Math.min(160, Math.max(150, current.volume))} onChange=${(percent) => command("volume", { direction, name: current.name, percent })} />
     <ul>${devices.map((d) => html`
       <li key=${d.name} class=${["choice", d.default && "active"].filter(Boolean).join(" ")}
-        onClick=${() => sendAction("audio-default", { direction, name: d.name })}>
+        onClick=${() => command("default_device", { direction, name: d.name })}>
         <span class="glyph">${d.default ? "\ue190" : ""}</span>
         <span class="grow name" title=${d.label}>${d.label}</span>
       </li>`)}</ul>`;
@@ -176,21 +175,20 @@ const EFFECTS = ["static", "breathing", "cycle", "strobe"];
 const COLORS = [0xffffff, 0xff0000, 0xff8000, 0xffff00, 0x00ff00, 0x00ffff, 0x0040ff, 0xa000ff];
 
 function KeyboardBacklight({ keyboard: k }) {
-  const effect = Math.max(0, EFFECTS.indexOf(k.effect));
-  const set = (mode, color) => sendAction("keyboard-effect", { delta: mode, color });
+  const set = (effect, color) => command("keyboard_effect", { effect, color });
   return html`
     <h2>Keyboard</h2>
     <div class="segments">${LEVELS.slice(0, k.max + 1).map((name, level) => html`
       <button key=${name} class=${k.level === level && "primary"}
-        onClick=${() => sendAction("keyboard-level", { delta: level })}>${name}</button>`)}</div>
+        onClick=${() => command("keyboard_level", level)}>${name}</button>`)}</div>
     ${k.rgb === "ready" && html`
-      <div class="segments">${EFFECTS.map((name, mode) => html`
+      <div class="segments">${EFFECTS.map((name) => html`
         <button key=${name} class=${k.effect === name && "primary"}
-          onClick=${() => set(mode, k.color)}>${name[0].toUpperCase() + name.slice(1)}</button>`)}</div>
+          onClick=${() => set(name, k.color)}>${name[0].toUpperCase() + name.slice(1)}</button>`)}</div>
       <div class="swatches">${COLORS.map((color) => {
         const css = `#${color.toString(16).padStart(6, "0")}`;
         return html`<button key=${color} title=${css} aria-pressed=${k.effect !== null && k.color === color}
-          style=${`background: ${css}`} onClick=${() => set(effect, color)}></button>`;
+          style=${`background: ${css}`} onClick=${() => set(k.effect ?? "static", color)}></button>`;
       })}</div>`}
     ${k.rgb === "locked" && html`<p class="empty notice">Effects and colour need a one-time permission:
       run <b>sudo make kbd-rules</b> in minidesktop/bar.</p>`}`;
@@ -199,8 +197,6 @@ function KeyboardBacklight({ keyboard: k }) {
 function Brightness() {
   const backlight = state.backlight.value;
   const keyboard = state.keyboard.value;
-  // Fn keys change the keyboard's light without telling anyone, so read it on each opening.
-  useEffect(() => sendAction("keyboard-read"), []);
   if (backlight === undefined) return html`<${Panel} title="Brightness" />`;
   return html`
     <${Panel} title="Brightness">
@@ -208,7 +204,7 @@ function Brightness() {
         <div class="level">
           <span class="glyph">${"\ue1c3"}</span>
           <${Slider} value=${backlight.percent} min=${1}
-            onChange=${(v) => sendAction("brightness-set", { delta: v })} />
+            onChange=${(v) => command("brightness", v)} />
           <output>${backlight.percent}%</output>
         </div>` : html`<${Empty}>No backlight.<//>`}
       ${keyboard && html`<${KeyboardBacklight} keyboard=${keyboard} />`}

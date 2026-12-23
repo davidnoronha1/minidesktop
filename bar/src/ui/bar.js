@@ -2,10 +2,9 @@
 // State arrives from GET /_md/state and as key patches over the aerogel bridge.
 
 import { html, render, useEffect, useState } from "./ui/index.js";
-import { batteryIcon, batteryLevel, connect, deviceIcon, lowestBattery, sendAction, state, volumeIcon } from "./common.js";
+import { batteryIcon, batteryLevel, command, connect, deviceIcon, lowestBattery, sendAction, state, volumeIcon } from "./common.js";
 import { Popout } from "./panel.js";
 import { readout, watchPanels } from "./popout.js";
-import { loadStats } from "./stats.js";
 
 // Middle uses mousedown because browsers do not fire click for button 1.
 function onMiddle(fn) {
@@ -85,17 +84,17 @@ function Tray() {
 function Stat({ panel, icon, value }) {
   if (value === null) return null;
   const level = value >= 90 ? "critical" : value >= 75 ? "warning" : "";
-  return html`<button class=${`stat ${level}`} ...${readout(panel, { prefetch: loadStats })}>
+  return html`<button class=${`stat ${level}`} ...${readout(panel)}>
     ${icon} <b>${value}%</b></button>`;
 }
 
 function System() {
-  const system = state.system.value;
-  if (!system) return null;
+  const usage = state.usage.value;
+  if (!usage) return null;
   return html`
-    <${Stat} panel="cpu" icon=${"\ue026"} value=${system.cpu} />
-    <${Stat} panel="memory" icon=${"\ue021"} value=${system.mem} />
-    <${Stat} panel="vram" icon=${"\ue09f"} value=${system.vram} />`;
+    <${Stat} panel="cpu" icon=${"\ue026"} value=${usage.cpu} />
+    <${Stat} panel="memory" icon=${"\ue021"} value=${usage.mem} />
+    <${Stat} panel="vram" icon=${"\ue09f"} value=${usage.vram} />`;
 }
 
 function Bluetooth() {
@@ -117,8 +116,8 @@ function Audio() {
   if (!output) return null;
   return html`<button class="volume"
     ...${readout("audio")}
-    onContextMenu=${() => sendAction("audio-mute")}
-    onWheel=${onWheel((delta) => sendAction("volume-step", { delta }))}
+    onContextMenu=${() => command("mute")}
+    onWheel=${onWheel((delta) => command("volume_step", delta))}
   >${volumeIcon(output)} ${output.muted ? "muted" : `${output.volume}%`}</button>`;
 }
 
@@ -127,7 +126,7 @@ function Backlight() {
   if (!backlight) return null;
   return html`<button class="brightness"
     ...${readout("brightness")}
-    onWheel=${onWheel((delta) => sendAction("brightness-step", { delta }))}>${"\ue1c3"} ${backlight.percent}%</button>`;
+    onWheel=${onWheel((delta) => command("brightness_step", delta))}>${"\ue1c3"} ${backlight.percent}%</button>`;
 }
 
 function Battery() {

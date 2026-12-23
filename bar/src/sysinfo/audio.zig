@@ -1,9 +1,28 @@
+//! Sound devices. `pactl subscribe` reports changes, and `pactl` then reads the devices.
+
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const state_mod = @import("state.zig");
-const spawn_mod = @import("spawn.zig");
+const c = std.c;
+const linux = std.os.linux;
+const Listener = @import("sysinfo.zig").Listener;
+const spawn = @import("spawn.zig");
+const wake = @import("wake.zig");
 
-/// The fields md-bar reads from `pactl -f json list sinks|sources`.
+pub const Device = struct {
+    name: []const u8,
+    label: []const u8,
+    volume: u32,
+    muted: bool,
+    default: bool,
+    headphone: bool,
+};
+
+pub const State = struct {
+    outputs: []const Device = &.{},
+    inputs: []const Device = &.{},
+};
+
+/// The fields read from `pactl -f json list sinks|sources`.
 const Node = struct {
     name: []const u8 = "",
     description: []const u8 = "",
@@ -42,10 +61,10 @@ fn mentionsHeadphone(text: []const u8) bool {
 
 /// Turn pactl's JSON list into devices, leaving out the monitor sources of outputs.
 /// Everything returned lives in `arena`.
-pub fn parseDevices(arena: Allocator, json: []const u8, default_name: []const u8) ![]state_mod.AudioDevice {
+pub fn parseDevices(arena: Allocator, json: []const u8, default_name: []const u8) ![]Device {
     const nodes = try std.json.parseFromSliceLeaky([]const Node, arena, json, .{ .ignore_unknown_fields = true });
     const default = std.mem.trim(u8, default_name, " \t\r\n");
-    var list: std.ArrayList(state_mod.AudioDevice) = .empty;
+    var list: std.ArrayList(Device) = .empty;
     for (nodes) |node| {
         if (std.mem.endsWith(u8, node.name, ".monitor")) continue;
         try list.append(arena, .{
@@ -68,34 +87,25 @@ pub fn isRelevantPactlEvent(line: []const u8) bool {
     return false;
 }
 
-fn readDevices(arena: Allocator, io: std.Io, kind: []const u8, default_cmd: []const u8) ![]state_mod.AudioDevice {
-    const default = try spawn_mod.runCapture(arena, io, &.{ "pactl", default_cmd }, 1024);
-    const json = try spawn_mod.runCapture(arena, io, &.{ "pactl", "-f", "json", "list", kind }, 1024 * 1024);
+fn readDevices(arena: Allocator, io: std.Io, kind: []const u8, default_cmd: []const u8) ![]Device {
+    const default = try spawn.runCapture(arena, io, &.{ "pactl", default_cmd }, 1024);
+    const json = try spawn.runCapture(arena, io, &.{ "pactl", "-f", "json", "list", kind }, 1024 * 1024);
     return parseDevices(arena, json, default);
 }
 
-fn publish(allocator: Allocator, io: std.Io, store: *state_mod.Store) void {
-    var arena = std.heap.ArenaAllocator.init(allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const outputs = readDevices(a, io, "sinks", "get-default-sink") catch {
-        store.setAudio(null) catch {};
-        return;
+fn read(arena: Allocator, io: std.Io) ?State {
+    return .{
+        .outputs = readDevices(arena, io, "sinks", "get-default-sink") catch return null,
+        .inputs = readDevices(arena, io, "sources", "get-default-source") catch &.{},
     };
-    const inputs = readDevices(a, io, "sources", "get-default-source") catch &.{};
-    store.setAudio(.{ .outputs = outputs, .inputs = inputs }) catch {};
 }
 
 pub const Direction = enum { output, input };
 
-/// `name` is a device from the state, or a `@DEFAULT_..@` alias. Anything that pactl could
-/// read as an option is refused.
-fn validName(name: []const u8) bool {
-    return name.len > 0 and name[0] != '-';
-}
-
-fn pactl(allocator: Allocator, verb: []const u8, direction: Direction, name: []const u8, value: ?[]const u8) void {
-    if (!validName(name)) return;
+fn pactl(allocator: Allocator, verb: []const u8, direction: Direction, device: ?[]const u8, value: ?[]const u8) void {
+    const name = device orelse if (direction == .output) "@DEFAULT_SINK@" else "@DEFAULT_SOURCE@";
+    // Not something pactl could read as an option.
+    if (name.len == 0 or name[0] == '-') return;
     var buf: [32]u8 = undefined;
     const noun = if (direction == .output) "sink" else "source";
     const command = if (std.mem.eql(u8, verb, "default"))
@@ -103,16 +113,16 @@ fn pactl(allocator: Allocator, verb: []const u8, direction: Direction, name: []c
     else
         std.fmt.bufPrint(&buf, "set-{s}-{s}", .{ noun, verb }) catch return;
     const argv = [_][]const u8{ "pactl", command, name, value orelse "" };
-    spawn_mod.spawnDetached(allocator, argv[0..if (value == null) 3 else 4]) catch {};
+    spawn.spawnDetached(allocator, argv[0..if (value == null) 3 else 4]) catch {};
 }
 
-pub fn setVolume(allocator: Allocator, direction: Direction, name: []const u8, percent: i32) void {
+pub fn setVolume(allocator: Allocator, direction: Direction, name: ?[]const u8, percent: i32) void {
     var buf: [8]u8 = undefined;
     const value = std.fmt.bufPrint(&buf, "{d}%", .{std.math.clamp(percent, 0, 150)}) catch return;
     pactl(allocator, "volume", direction, name, value);
 }
 
-pub fn toggleMute(allocator: Allocator, direction: Direction, name: []const u8) void {
+pub fn toggleMute(allocator: Allocator, direction: Direction, name: ?[]const u8) void {
     pactl(allocator, "mute", direction, name, "toggle");
 }
 
@@ -120,35 +130,40 @@ pub fn setDefault(allocator: Allocator, direction: Direction, name: []const u8) 
     pactl(allocator, "default", direction, name, null);
 }
 
-/// Scroll on the bar. wpctl stops at 100%, which `pactl set-sink-volume +5%` would not.
+/// Up or down a little. wpctl stops at 100%, which `pactl set-sink-volume +5%` would not.
 pub fn stepVolume(allocator: Allocator, delta: i32) void {
     if (delta == 0) return;
     const step = if (delta > 0) "5%+" else "5%-";
-    spawn_mod.spawnDetached(allocator, &.{ "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", step }) catch {};
+    spawn.spawnDetached(allocator, &.{ "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", step }) catch {};
 }
 
 pub const Watcher = struct {
     allocator: Allocator,
     io: std.Io,
-    store: *state_mod.Store,
+    listener: Listener,
+    /// Interrupts the wait for a server.
+    wake: wake.Wake,
     stopping: std.atomic.Value(bool) = .init(false),
     child_pid: std.atomic.Value(std.c.pid_t) = .init(-1),
     thread: ?std.Thread = null,
 
-    pub fn start(allocator: Allocator, io: std.Io, store: *state_mod.Store) !*Watcher {
+    pub fn start(allocator: Allocator, io: std.Io, listener: Listener) !*Watcher {
         const self = try allocator.create(Watcher);
         errdefer allocator.destroy(self);
         self.* = .{
             .allocator = allocator,
             .io = io,
-            .store = store,
+            .listener = listener,
+            .wake = try .init(),
         };
+        errdefer self.wake.deinit();
         self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
         return self;
     }
 
     pub fn stop(self: *Watcher) void {
         self.stopping.store(true, .release);
+        self.wake.signal();
         const pid = self.child_pid.load(.acquire);
         if (pid > 0) {
             _ = std.c.kill(pid, .TERM);
@@ -157,25 +172,72 @@ pub const Watcher = struct {
             t.join();
             self.thread = null;
         }
+        self.wake.deinit();
         self.allocator.destroy(self);
     }
 
     fn refresh(self: *Watcher) void {
-        publish(self.allocator, self.io, self.store);
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        self.listener.send(.{ .audio = read(arena.allocator(), self.io) });
     }
 
-    /// At login the bar can start before the audio server, and the server can be restarted:
+    /// At login this can start before the audio server, and the server can be restarted:
     /// subscribe again whenever the subscription ends.
     fn runLoop(self: *Watcher) void {
         while (!self.stopping.load(.acquire)) {
-            self.refresh();
             self.follow();
-            // In short steps, so stop() isn't kept waiting.
-            var waited: u32 = 0;
-            while (waited < 2000 and !self.stopping.load(.acquire)) : (waited += 100) {
-                std.Io.sleep(self.io, .{ .nanoseconds = 100 * std.time.ns_per_ms }, .awake) catch return;
-            }
+            if (self.stopping.load(.acquire)) return;
+            // Nothing, if the server has gone.
+            self.refresh();
+            self.waitForServer();
         }
+    }
+
+    /// Return once the server answers on its socket, sleeping until the socket is created.
+    fn waitForServer(self: *Watcher) void {
+        // Not in a loop without a pause, should the subscription keep failing by itself.
+        if (self.wake.wait(1000)) return;
+        var address: linux.sockaddr.un = .{ .path = @splat(0) };
+        var path_buf: [address.path.len]u8 = undefined;
+        // A server elsewhere has no file to watch.
+        const runtime_dir = if (c.getenv("PULSE_SERVER") == null) c.getenv("XDG_RUNTIME_DIR") else null;
+        const pulse_dir = pulsePaths(runtime_dir, &path_buf, &address.path) orelse {
+            _ = self.wake.wait(5000);
+            return;
+        };
+
+        const inotify = wake.inotify();
+        defer if (inotify >= 0) {
+            _ = c.close(inotify);
+        };
+        var fds = [_]std.posix.pollfd{ self.wake.pollfd(), wake.readable(inotify) };
+        while (true) {
+            // Watch before looking, so a server starting in between isn't missed. The folder
+            // may not exist yet either.
+            const watching = wake.addWatch(inotify, runtime_dir.?, linux.IN.CREATE);
+            _ = wake.addWatch(inotify, pulse_dir, linux.IN.CREATE);
+            if (answers(&address)) return;
+            _ = c.poll(&fds, fds.len, if (watching) -1 else 5000);
+            if (self.stopping.load(.acquire)) return;
+            // The socket's file exists a moment before the server listens on it.
+            if (self.wake.wait(200)) return;
+            _ = wake.drain(inotify);
+        }
+    }
+
+    /// The folder of the server's socket, and the socket itself (zero-terminated).
+    fn pulsePaths(runtime_dir: ?[*:0]const u8, dir: []u8, socket: []u8) ?[:0]const u8 {
+        const base = std.mem.span(runtime_dir orelse return null);
+        _ = std.fmt.bufPrintSentinel(socket, "{s}/pulse/native", .{base}, 0) catch return null;
+        return std.fmt.bufPrintSentinel(dir, "{s}/pulse", .{base}, 0) catch null;
+    }
+
+    fn answers(address: *const linux.sockaddr.un) bool {
+        const fd = c.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
+        if (fd < 0) return false;
+        defer _ = c.close(fd);
+        return linux.errno(linux.connect(fd, @ptrCast(address), @sizeOf(linux.sockaddr.un))) == .SUCCESS;
     }
 
     /// Refresh on every relevant event until `pactl subscribe` ends.
