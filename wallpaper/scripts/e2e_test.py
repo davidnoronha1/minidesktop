@@ -21,7 +21,6 @@ import json
 import subprocess
 import sys
 import tempfile
-import shutil
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -42,8 +41,8 @@ def check(cond, what):
 
 
 def press(chrome, key, code, vk):
-    chrome.call([("Input.dispatchKeyEvent", {"type": "keyDown", "key": key, "code": code, "text": key if len(key) == 1 else "", "windowsVirtualKeyCode": vk})])
-    chrome.call([("Input.dispatchKeyEvent", {"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk})])
+    chrome.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": key, "code": code, "text": key if len(key) == 1 else "", "windowsVirtualKeyCode": vk})
+    chrome.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk})
 
 
 def files_in(folder: Path):
@@ -86,7 +85,7 @@ def card_names(chrome):
 
 
 def run_library(site, top, sub):
-    chrome = Chromium(width=1920, height=1080, dpr=1)
+    chrome = Chromium(width=1920, height=1080)
     try:
         chrome.add_init_script(picker_shim(top, sub))
         chrome.navigate(site.url)
@@ -263,7 +262,7 @@ window.dropEvent = (type, handles) => {
 
 def run_start_page(site, top):
     """Start page: Select file, the drop zone with a hint, and dropping a folder on it."""
-    chrome = Chromium(width=1920, height=1080, dpr=1)
+    chrome = Chromium(width=1920, height=1080)
     try:
         chrome.add_init_script(picker_shim(top, []))
         chrome.navigate(site.url)
@@ -316,7 +315,7 @@ Object.defineProperty(window, 'launchQueue', { configurable: true, value: { setC
 
 def run_launch(site, top):
     """The installed app receives files through launchQueue, as handles (never paths)."""
-    chrome = Chromium(width=1920, height=1080, dpr=1)
+    chrome = Chromium(width=1920, height=1080)
     try:
         chrome.add_init_script(LAUNCH_SHIM + picker_shim(top, []))
         chrome.navigate(site.url)
@@ -350,7 +349,7 @@ def run_launch(site, top):
 
 def run_fallbacks(site, top, sub):
     """The folder fallback (a real webkitdirectory input) and a dropped folder entry."""
-    chrome = Chromium(width=1920, height=1080, dpr=1)
+    chrome = Chromium(width=1920, height=1080)
     try:
         chrome.add_init_script(picker_shim(top, sub))
         chrome.navigate(site.url)
@@ -358,9 +357,9 @@ def run_fallbacks(site, top, sub):
         check(chrome.evaluate("!!document.getElementById('start-choose') && document.getElementById('input-folder').webkitdirectory === true"), "the start page offers a folder input")
 
         # Choose folder…: the browser's own file input, given the real test folder.
-        doc = chrome.call([("DOM.getDocument", {"depth": 1})])[0]["root"]["nodeId"]
-        node = chrome.call([("DOM.querySelector", {"nodeId": doc, "selector": "#input-folder"})])[0]["nodeId"]
-        chrome.call([("DOM.setFileInputFiles", {"nodeId": node, "files": [str(TESTDATA)]})])
+        doc = chrome.call("DOM.getDocument", {"depth": 1})["root"]["nodeId"]
+        node = chrome.call("DOM.querySelector", {"nodeId": doc, "selector": "#input-folder"})["nodeId"]
+        chrome.call("DOM.setFileInputFiles", {"nodeId": node, "files": [str(TESTDATA)]})
         chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {len(top)}", what="input folder listing")
         check(True, "Choose folder… lists the folder's top-level images")
         check(chrome.evaluate("document.getElementById('recursive-wrap').hidden") is False, "the Subfolders toggle is offered for the folder")
@@ -378,7 +377,7 @@ def run_fallbacks(site, top, sub):
         chrome.close()
 
     # A dropped folder given as a directory entry (webkitGetAsEntry), read without the picker.
-    chrome = Chromium(width=1920, height=1080, dpr=1)
+    chrome = Chromium(width=1920, height=1080)
     try:
         chrome.add_init_script(picker_shim(top, sub) + ENTRY_JS)
         chrome.navigate(site.url)
@@ -421,15 +420,15 @@ def run_tiff(folder: Path):
     write_tiff(folder / "tiled-pyramid.tif", 4096, 3072, tile=256, deflate=True, levels=4)
     write_tiff(folder / "deep16.tiff", 640, 480, bits=16, deflate=True)
     subprocess.run(["tiffcp", "-c", "lzw", str(folder / "strips.tif"), str(folder / "lzw.tif")], check=True)
-    chrome = Chromium(width=1200, height=800, dpr=1)
+    chrome = Chromium(width=1200, height=800)
     try:
         chrome.add_init_script("window.__errors = []; window.addEventListener('error', (e) => window.__errors.push(String(e.message)));")
         site = Site()
         chrome.navigate(site.url)
         chrome.wait_for("document.getElementById('view-start').hidden === false", what="start page")
-        doc = chrome.call([("DOM.getDocument", {"depth": 1})])[0]["root"]["nodeId"]
-        node = chrome.call([("DOM.querySelector", {"nodeId": doc, "selector": "#input-folder"})])[0]["nodeId"]
-        chrome.call([("DOM.setFileInputFiles", {"nodeId": node, "files": [str(folder)]})])
+        doc = chrome.call("DOM.getDocument", {"depth": 1})["root"]["nodeId"]
+        node = chrome.call("DOM.querySelector", {"nodeId": doc, "selector": "#input-folder"})["nodeId"]
+        chrome.call("DOM.setFileInputFiles", {"nodeId": node, "files": [str(folder)]})
         chrome.wait_for("document.querySelectorAll('.thumb-card canvas:not([hidden])').length === 4", what="TIFF thumbnails")
         check(True, "strip, LZW, tiled pyramid and 16-bit TIFFs get thumbnails")
 
@@ -470,7 +469,6 @@ def run_tiff(folder: Path):
 
 def main() -> int:
     if not (TESTDATA / "landscape-1920x1080.png").exists():
-        import subprocess
         subprocess.run([sys.executable, str(ROOT / "scripts" / "make_testdata.py"), str(TESTDATA)], check=True)
     top = files_in(TESTDATA)
     sub = files_in(TESTDATA / "subfolder")

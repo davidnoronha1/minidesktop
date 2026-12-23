@@ -12,147 +12,32 @@ export const MODES = [
 ];
 
 /**
- * Exact translation of swaybg's `render_background_image()` in background-image.c.
+ * Translation of swaybg's `render_background_image()` in background-image.c.
  * Returns placement in output buffer pixel coordinates [0..bufferW, 0..bufferH].
  */
-export function computePlacement(mode, imageW, imageH, bufferW, bufferH) {
-  const width = imageW;
-  const height = imageH;
-  const bw = bufferW;
-  const bh = bufferH;
+export function computePlacement(mode, width, height, bw, bh) {
+  const place = (dx, dy, dw, dh, repeat = false) => ({ dx, dy, dw, dh, repeat, drawImage: true });
 
   if (mode === "solid_color" || width <= 0 || height <= 0 || bw <= 0 || bh <= 0) {
-    return {
-      dx: 0,
-      dy: 0,
-      dw: 0,
-      dh: 0,
-      scaleX: 1,
-      scaleY: 1,
-      originX: 0,
-      originY: 0,
-      repeat: false,
-      drawImage: false,
-    };
+    return { dx: 0, dy: 0, dw: 0, dh: 0, repeat: false, drawImage: false };
   }
 
   switch (mode) {
-    case "stretch": {
-      const scaleX = bw / width;
-      const scaleY = bh / height;
-      return {
-        dx: 0,
-        dy: 0,
-        dw: width * scaleX,
-        dh: height * scaleY,
-        scaleX,
-        scaleY,
-        originX: 0,
-        originY: 0,
-        repeat: false,
-        drawImage: true,
-      };
-    }
-    case "fill": {
-      const windowRatio = bw / bh;
-      const bgRatio = width / height;
-      if (windowRatio > bgRatio) {
-        const scale = bw / width;
-        const originY = bh / 2 / scale - height / 2;
-        return {
-          dx: 0,
-          dy: originY * scale,
-          dw: width * scale,
-          dh: height * scale,
-          scaleX: scale,
-          scaleY: scale,
-          originX: 0,
-          originY,
-          repeat: false,
-          drawImage: true,
-        };
-      } else {
-        const scale = bh / height;
-        const originX = bw / 2 / scale - width / 2;
-        return {
-          dx: originX * scale,
-          dy: 0,
-          dw: width * scale,
-          dh: height * scale,
-          scaleX: scale,
-          scaleY: scale,
-          originX,
-          originY: 0,
-          repeat: false,
-          drawImage: true,
-        };
-      }
-    }
+    case "stretch":
+      return place(0, 0, width * (bw / width), height * (bh / height));
+    case "fill":
     case "fit": {
-      const windowRatio = bw / bh;
-      const bgRatio = width / height;
-      if (windowRatio > bgRatio) {
-        const scale = bh / height;
-        const originX = bw / 2 / scale - width / 2;
-        return {
-          dx: originX * scale,
-          dy: 0,
-          dw: width * scale,
-          dh: height * scale,
-          scaleX: scale,
-          scaleY: scale,
-          originX,
-          originY: 0,
-          repeat: false,
-          drawImage: true,
-        };
-      } else {
-        const scale = bw / width;
-        const originY = bh / 2 / scale - height / 2;
-        return {
-          dx: 0,
-          dy: originY * scale,
-          dw: width * scale,
-          dh: height * scale,
-          scaleX: scale,
-          scaleY: scale,
-          originX: 0,
-          originY,
-          repeat: false,
-          drawImage: true,
-        };
-      }
+      // Scaled to the output's width (and centred vertically), or to its height.
+      const byWidth = (mode === "fill") === (bw / bh > width / height);
+      const scale = byWidth ? bw / width : bh / height;
+      const dx = byWidth ? 0 : (bw / 2 / scale - width / 2) * scale;
+      const dy = byWidth ? (bh / 2 / scale - height / 2) * scale : 0;
+      return place(dx, dy, width * scale, height * scale);
     }
-    case "center": {
-      const originX = bw / 2 - width / 2;
-      const originY = bh / 2 - height / 2;
-      return {
-        dx: originX,
-        dy: originY,
-        dw: width,
-        dh: height,
-        scaleX: 1,
-        scaleY: 1,
-        originX,
-        originY,
-        repeat: false,
-        drawImage: true,
-      };
-    }
-    case "tile": {
-      return {
-        dx: 0,
-        dy: 0,
-        dw: width,
-        dh: height,
-        scaleX: 1,
-        scaleY: 1,
-        originX: 0,
-        originY: 0,
-        repeat: true,
-        drawImage: true,
-      };
-    }
+    case "center":
+      return place(bw / 2 - width / 2, bh / 2 - height / 2, width, height);
+    case "tile":
+      return place(0, 0, width, height, true);
     default:
       throw new Error(`Unsupported mode: ${mode}`);
   }

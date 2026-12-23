@@ -5,14 +5,14 @@
 
 import {
   droppedFolderItems,
-  ensureReadPermission,
+  folderItem,
   inputFolderItems,
   listFolder,
-  pickedFileItem,
   recentFolders,
   rememberFolder,
 } from "./library.js";
 import { IMAGE_EXTENSIONS, isImageName } from "./imageinfo.js";
+import { ensurePermission } from "./ui/storage.js";
 import { html, render, useEffect, useEvent, useLayoutEffect, useMemo, useRef, useState } from "./ui/index.js";
 import { AppHeader } from "./components/AppHeader.js";
 import { StartView } from "./components/StartView.js";
@@ -107,7 +107,9 @@ function App() {
       return false;
     }
     const name = images.length === 1 ? images[0].name : `${images.length} images`;
-    open({ kind: "tree", name, folder: false, all: images.map(pickedFileItem) }, "viewer");
+    // The browser gives no path for these, so they count as images at the top of ~/Pictures.
+    const all = images.map((h) => folderItem("", h.name, () => h.getFile()));
+    open({ kind: "tree", name, folder: false, all }, "viewer");
     return true;
   }
 
@@ -146,7 +148,7 @@ function App() {
 
   /** Opens a remembered folder, or offers a one-click re-grant if permission lapsed. */
   async function openRecent(record, { ask = false } = {}) {
-    if (await ensureReadPermission(record.handle, { ask })) await useFolder(record.handle);
+    if (await ensurePermission(record.handle, "read", ask)) await useFolder(record.handle);
     else open({ kind: "folder", name: record.name, handle: record.handle, record, locked: true });
   }
 

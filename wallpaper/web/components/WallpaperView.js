@@ -13,11 +13,8 @@ import {
   envById,
   formatCommand,
   formatSnippet,
-  isHomePath,
-  modeSupported,
   placement,
   renderOps,
-  screenBounds,
 } from "../backends.js";
 import { formatBytes } from "../imageinfo.js";
 import { screenResolution } from "../screen.js";
@@ -57,13 +54,11 @@ function fmtDims(w, h) {
   return w > 0 && h > 0 ? `${w}×${h}` : "—";
 }
 
-function warnings({ item, loadError, mode, imageW, imageH }, out) {
+function warnings({ item, loadError, mode, imageW, imageH }, { w: bw, h: bh }) {
   if (!item) return [];
   if (loadError) {
     return [{ danger: true, text: `The browser cannot decode this image (${loadError}), so no preview is shown.` }];
   }
-  const bw = out.bufferWidth;
-  const bh = out.bufferHeight;
   if (mode === "solid_color" || !(imageW > 0)) return [];
   if (mode === "fill" || mode === "stretch" || mode === "fit") {
     const upX = bw / imageW;
@@ -82,12 +77,10 @@ function warnings({ item, loadError, mode, imageW, imageH }, out) {
 function commands({ item, backend, env, mode, color }) {
   if (!item) return { shell: "", config: "", note: "", extra: [] };
   const b = backendById(backend);
-  const opts = { outputName: null, imagePath: item.path, mode: mode, color: color };
+  const opts = { imagePath: item.path, mode, color };
   const snip = formatSnippet(env, backend, opts);
   const extra = [
-    isHomePath(item.path)
-      ? `Assumed path: ${item.path}. Images from a folder or opened by hand are assumed to live in ~/Pictures, so copy the file there or edit the path.`
-      : `Image path: ${item.path} (from the command line).`,
+    `Assumed path: ${item.path}. Images from a folder or opened by hand are assumed to live in ~/Pictures, so copy the file there or edit the path.`,
   ];
   const why = backendIncompatibility(backend, env);
   if (why) extra.push(`${b.label}: ${why}.`);
@@ -146,13 +139,13 @@ function useBitmap(item) {
 }
 
 /** Draws one layout into the frame and canvas of `ref`'s element. */
-function useLayoutPreview(ref, active, size, { bitmap, imageW, imageH, backend, mode, color, out }) {
+function useLayoutPreview(ref, active, size, { bitmap, imageW, imageH, backend, mode, color, res }) {
   useLayoutEffect(() => {
     if (!active) return;
     const { maxW, maxH, frame, canvas } = size(ref.current);
-    fitFrame(frame, canvas, maxW, maxH, out.bufferWidth, out.bufferHeight);
-    const pl = placement(backend, mode, imageW, imageH, out, { color, screen: screenBounds(null, out) });
-    renderOps(canvas, bitmap, pl, out.bufferWidth, out.bufferHeight, imageW);
+    fitFrame(frame, canvas, maxW, maxH, res.w, res.h);
+    const pl = placement(backend, mode, imageW, imageH, res.w, res.h, color);
+    renderOps(canvas, bitmap, pl, res.w, res.h, imageW);
   });
 }
 
@@ -168,7 +161,7 @@ function HeroPreview({ active, modeLabel, draw }) {
     <div id="hero-frame" class="monitor-frame"><canvas id="hero-canvas"></canvas></div>
     <div class="hero-caption">
       <span id="hero-mode-label">${modeLabel}</span>
-      <span id="hero-output-label" class="muted">${`${draw.out.bufferWidth}×${draw.out.bufferHeight} output`}</span>
+      <span id="hero-output-label" class="muted">${`${draw.res.w}×${draw.res.h} output`}</span>
     </div>
   </div>`;
 }
@@ -182,7 +175,7 @@ function ModeCard({ info, option, backendLabel, selected, active, draw, onSelect
     canvas: card.querySelector("canvas"),
   }), draw);
   return html`<button ref=${root} type="button" data-mode=${info.id} disabled=${!option}
-    class=${`mode-card${option ? "" : " unsupported"}${selected ? " active" : ""}`}
+    class=${`mode-card${selected ? " active" : ""}`}
     title=${option ? `${info.label}: ${info.desc} — ${backendLabel} ${option}` : `${backendLabel} has no ${info.label.toLowerCase()} mode`}
     onClick=${onSelect}>
     <div class="mode-frame"><canvas></canvas></div>
@@ -238,22 +231,21 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }) {
 
   const screenRes = screenResolution();
   const res = resKey === "screen" ? screenRes : resKey === "custom" ? custom : parseSize(resKey);
-  const out = { name: "", logicalWidth: res.w, logicalHeight: res.h, scale: 1, bufferWidth: res.w, bufferHeight: res.h };
   const imageW = width ?? item?.dims?.width ?? 0;
   const imageH = height ?? item?.dims?.height ?? 0;
   const b = backendById(backend);
   const fixedColor = b.color === "black";
   const modeInfo = MODES.find((m) => m.id === mode) || MODES[0];
   const cmd = commands({ item, backend, env, mode, color });
-  const draw = { bitmap, imageW, imageH, backend, color, out };
+  const draw = { bitmap, imageW, imageH, backend, color, res };
   const pills = item
     ? [`Image ${fmtDims(imageW, imageH)}`, item.format?.toUpperCase(), item.size > 0 && formatBytes(item.size), `Output ${res.w}×${res.h}`].filter(Boolean)
     : [];
 
-  const selectMode = (id) => modeSupported(backend, id) && setMode(id);
+  const selectMode = (id) => b.modes[id] && setMode(id);
   const setBackend = (id) => {
     setBackendPref(backendById(id).id);
-    if (!modeSupported(id, mode)) setMode("fill");
+    if (!backendById(id).modes[mode]) setMode("fill");
   };
   const setColor = (raw) => setColorPref(normalizeHexColor(raw));
   const changeCustom = () => {
@@ -281,7 +273,7 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }) {
       <${HeroPreview} active=${active && Boolean(item)} modeLabel=${`${modeInfo.label} (${modeInfo.desc})`} draw=${{ ...draw, mode }} />
       <div id="meta-bar" class="meta-bar">${pills.map((text) => html`<span class="meta-pill">${text}</span>`)}</div>
       <div id="warnings-bar" class="warnings-bar">
-        ${warnings({ item, loadError, mode, imageW, imageH }, out).map((w) => html`<div class=${w.danger ? "banner banner-danger" : "banner"}>${w.text}</div>`)}
+        ${warnings({ item, loadError, mode, imageW, imageH }, res).map((w) => html`<div class=${w.danger ? "banner banner-danger" : "banner"}>${w.text}</div>`)}
       </div>
     </div>
 

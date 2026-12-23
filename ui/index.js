@@ -2,11 +2,11 @@
 // Every app imports from here, never from vendor/ directly. Styles are in ui.css.
 
 import { h, render } from "./vendor/preact.mjs";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "./vendor/hooks.mjs";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "./vendor/hooks.mjs";
 import htm from "./vendor/htm.mjs";
 
 export const html = htm.bind(h);
-export { render, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState };
+export { render, useEffect, useLayoutEffect, useMemo, useRef, useState };
 
 const cls = (...names) => names.filter(Boolean).join(" ");
 

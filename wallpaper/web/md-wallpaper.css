@@ -360,7 +360,6 @@ input[type="number"] {
   top: 0;
   max-width: none;
   user-select: none;
-  image-rendering: auto;
 }
 
 .viewer-stage #viewer-error {

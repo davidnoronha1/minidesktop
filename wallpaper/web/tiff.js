@@ -48,7 +48,7 @@ async function request(name, type, item, params, { onBand, signal } = {}) {
   });
 }
 
-/** { width, height, levels }, read from the file's directories only. */
+/** { width, height }, read from the file's directories only. */
 export const tiffInfo = (item, name = "view") => request(name, "info", item, {});
 
 /** Draws the region `rect` (image pixels) over the whole of `canvas`, band by band. */

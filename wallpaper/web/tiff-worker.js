@@ -133,7 +133,7 @@ self.onmessage = async ({ data }) => {
   try {
     if (type === "info") {
       const doc = await opened(data.key, data.file);
-      self.postMessage({ id, done: true, value: { width: doc.width, height: doc.height, levels: doc.levels.length } });
+      self.postMessage({ id, done: true, value: { width: doc.width, height: doc.height } });
     } else {
       await render(data);
       self.postMessage({ id, done: true });

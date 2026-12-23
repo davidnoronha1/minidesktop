@@ -23,13 +23,10 @@ Run: AEROGEL=<aerogel binary> CHROMIUM=<chromium> python3 scripts/md_pdf_e2e.py
 The tests never use the real app port: they take a free port of their own (5189 is left alone).
 """
 
-import base64
 import hashlib
 import json
 import os
 import shutil
-import socket
-import struct
 import subprocess
 import sys
 import tempfile
@@ -40,6 +37,9 @@ import urllib.request
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "ui" / "pwa"))
+from cdp import Cdp, free_port  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
@@ -73,105 +73,12 @@ PERM_STUB = """
 
 results = []
 TARGETS = {}  # file name -> path on disk, for the faked write
-BROWSER = None
 
 
 def check(name, ok, detail=""):
     results.append((name, bool(ok)))
     print(("PASS " if ok else "FAIL ") + name + (f"  [{detail}]" if detail else ""), flush=True)
     return bool(ok)
-
-
-# ---------------------------------------------------------------------------
-# Minimal CDP client (RFC 6455 over a plain socket)
-# ---------------------------------------------------------------------------
-
-
-class WS:
-    def __init__(self, url, timeout=60.0):
-        self.url = url
-        host_port, _, path = url[len("ws://"):].partition("/")
-        host, _, port_s = host_port.partition(":")
-        self.sock = socket.create_connection((host, int(port_s or 80)), timeout=timeout)
-        key = base64.b64encode(os.urandom(16)).decode()
-        self.sock.sendall(
-            (f"GET /{path} HTTP/1.1\r\nHost: {host_port}\r\nUpgrade: websocket\r\n"
-             f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode()
-        )
-        buf = b""
-        while b"\r\n\r\n" not in buf:
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise RuntimeError("websocket handshake closed")
-            buf += chunk
-        head, self.left = buf.split(b"\r\n\r\n", 1)
-        if b" 101 " not in head.split(b"\r\n", 1)[0] + b" ":
-            raise RuntimeError(f"websocket handshake failed: {head[:80]!r}")
-        self.n = 0
-
-    def _recv(self, n):
-        while len(self.left) < n:
-            chunk = self.sock.recv(1 << 16)
-            if not chunk:
-                raise RuntimeError("websocket closed")
-            self.left += chunk
-        out, self.left = self.left[:n], self.left[n:]
-        return out
-
-    def _send(self, text):
-        payload = text.encode()
-        mask = os.urandom(4)
-        head = bytearray([0x81])
-        n = len(payload)
-        if n < 126:
-            head.append(0x80 | n)
-        elif n < 65536:
-            head += bytes([0x80 | 126]) + struct.pack("!H", n)
-        else:
-            head += bytes([0x80 | 127]) + struct.pack("!Q", n)
-        head += mask
-        self.sock.sendall(bytes(head) + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
-
-    def _read(self):
-        parts = []
-        while True:
-            b0, b1 = self._recv(2)
-            n = b1 & 0x7F
-            if n == 126:
-                n = struct.unpack("!H", self._recv(2))[0]
-            elif n == 127:
-                n = struct.unpack("!Q", self._recv(8))[0]
-            data = self._recv(n) if n else b""
-            op = b0 & 0x0F
-            if op == 8:
-                raise RuntimeError("websocket closed by peer")
-            if op in (0, 1):
-                parts.append(data)
-                if b0 & 0x80:
-                    return b"".join(parts).decode()
-
-    def call(self, method, params=None):
-        self.n += 1
-        mid = self.n
-        self._send(json.dumps({"id": mid, "method": method, "params": params or {}}))
-        while True:
-            msg = json.loads(self._read())
-            if msg.get("id") == mid:
-                if "error" in msg:
-                    raise RuntimeError(f"CDP {method}: {msg['error']}")
-                return msg.get("result", {})
-
-    def ev(self, expr, user_gesture=False):
-        res = self.call("Runtime.evaluate", {
-            "expression": expr, "awaitPromise": True,
-            "returnByValue": True, "userGesture": user_gesture,
-        })
-        if "exceptionDetails" in res:
-            raise RuntimeError(f"JS error in page: {res['exceptionDetails'].get('text')} :: {expr[:120]}")
-        return res.get("result", {}).get("value")
-
-    def close(self):
-        self.sock.close()
 
 
 def wait_for(fn, timeout=60.0, interval=0.2):
@@ -275,14 +182,14 @@ class Browser:
         tab = wait_for(find, 60)
         if not tab:
             raise RuntimeError("no app page target")
-        ws = WS(tab["webSocketDebuggerUrl"])
+        ws = Cdp(tab["webSocketDebuggerUrl"])
         ws.call("Runtime.enable")
         ws.call("Page.enable")
         ws.call("Page.addScriptToEvaluateOnNewDocument", {"source": PERM_STUB})
         # The page may already be loaded: the stub must also run in it now.
         def stubbed():
             try:
-                ws.ev(PERM_STUB)
+                ws.evaluate(PERM_STUB)
                 return True
             except RuntimeError:  # the document is still being replaced
                 return False
@@ -358,7 +265,7 @@ def drop(ws, paths):
 
 
 def doc_name(ws):
-    return ws.ev("(() => { const s = window.__mdPdf.state; return s.app && s.app.pdfDocument && s.name ? s.name : ''; })()")
+    return ws.evaluate("(() => { const s = window.__mdPdf.state; return s.app && s.app.pdfDocument && s.name ? s.name : ''; })()")
 
 
 def open_by_drop(ws, path):
@@ -367,18 +274,18 @@ def open_by_drop(ws, path):
 
 
 def start_page_visible(ws):
-    return ws.ev("(() => { const el = document.getElementById('mdpdf-open-screen'); return !!el && !el.classList.contains('hidden'); })()")
+    return ws.evaluate("(() => { const el = document.getElementById('mdpdf-open-screen'); return !!el && !el.classList.contains('hidden'); })()")
 
 
 def add_ink(ws, x0=150, y0=400):
-    ws.ev("document.getElementById('editorInkButton').click(); 1")
+    ws.evaluate("document.getElementById('editorInkButton').click(); 1")
     time.sleep(0.3)
     ws.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x0, "y": y0, "button": "left", "clickCount": 1, "buttons": 1})
     for i in range(1, 12):
         ws.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x0 + i * 6, "y": y0 + (i % 2) * 10, "button": "left", "buttons": 1})
     ws.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x0 + 66, "y": y0, "button": "left", "clickCount": 1, "buttons": 0})
-    ws.ev("PDFViewerApplication.pdfViewer._layerProperties.annotationEditorUIManager.endCurrentEditing(); 1")
-    return wait_for(lambda: ws.ev("PDFViewerApplication.pdfDocument.annotationStorage.size") > 0, 10)
+    ws.evaluate("PDFViewerApplication.pdfViewer._layerProperties.annotationEditorUIManager.endCurrentEditing(); 1")
+    return wait_for(lambda: ws.evaluate("PDFViewerApplication.pdfDocument.annotationStorage.size") > 0, 10)
 
 
 def press_ctrl_s(ws):
@@ -387,15 +294,15 @@ def press_ctrl_s(ws):
 
 
 def toast(ws):
-    return ws.ev("(() => { const t = document.getElementById('mdpdf-toast'); return t ? t.textContent : ''; })()") or ""
+    return ws.evaluate("(() => { const t = document.getElementById('mdpdf-toast'); return t ? t.textContent : ''; })()") or ""
 
 
 def modal_title(ws):
-    return ws.ev("(() => { const h = document.querySelector('.ui-modal h3'); return h ? h.textContent : ''; })()") or ""
+    return ws.evaluate("(() => { const h = document.querySelector('.ui-modal h3'); return h ? h.textContent : ''; })()") or ""
 
 
 def click_modal(ws, label):
-    return ws.ev(
+    return ws.evaluate(
         "(() => { const b = [...document.querySelectorAll('.ui-modal .ui-btn')]"
         f".find(x => x.textContent.startsWith({json.dumps(label)})); if (!b) return false; b.click(); return true; }})()"
     )
@@ -407,7 +314,7 @@ def has_saved_ink(path):
 
 
 def ink_count(ws):
-    return ws.ev(
+    return ws.evaluate(
         "PDFViewerApplication.pdfDocument.getPage(1).then(p => p.getAnnotations())"
         ".then(a => a.filter(x => x.subtype === 'Ink').length)"
     ) or 0
@@ -419,32 +326,27 @@ DIALOGS = []
 def reload(ws):
     """Reloads the page, accepting the beforeunload dialog that a page with unsaved changes raises
     (recorded in DIALOGS). The dialog is answered on the connection that asked for the reload."""
-    def send(method, params):
-        ws.n += 1
-        ws._send(json.dumps({"id": ws.n, "method": method, "params": params}))
-        return ws.n
-
-    reload_id = send("Page.reload", {"ignoreCache": True})
+    reload_id = ws.send("Page.reload", {"ignoreCache": True})
     while True:
-        msg = json.loads(ws._read())
+        msg = ws.read()
         if msg.get("method") == "Page.javascriptDialogOpening":
             DIALOGS.append(msg["params"]["type"])
-            send("Page.handleJavaScriptDialog", {"accept": True})
+            ws.send("Page.handleJavaScriptDialog", {"accept": True})
         elif msg.get("id") == reload_id:
             break
     # Events sent before the reply were read above; a dialog can also arrive after it.
     ws.sock.settimeout(1)
     try:
         while True:
-            msg = json.loads(ws._read())
+            msg = ws.read()
             if msg.get("method") == "Page.javascriptDialogOpening":
                 DIALOGS.append(msg["params"]["type"])
-                send("Page.handleJavaScriptDialog", {"accept": True})
+                ws.send("Page.handleJavaScriptDialog", {"accept": True})
     except TimeoutError:
         pass
     finally:
         ws.sock.settimeout(60)
-    return wait_for(lambda: ws.ev("!!(window.__mdPdf && window.__mdPdf.state.app)") is True, 60)
+    return wait_for(lambda: ws.evaluate("!!(window.__mdPdf && window.__mdPdf.state.app)") is True, 60)
 
 
 def set_input_files(ws, selector, paths):
@@ -502,7 +404,7 @@ def test_launcher(tmp, env):
 def test_start_page(ws):
     shown = wait_for(lambda: start_page_visible(ws), 15)
     check("no file given: start page shows", shown)
-    check("start page offers Open file, Open folder, Browse folder (read-only) and drop", ws.ev(
+    check("start page offers Open file, Open folder, Browse folder (read-only) and drop", ws.evaluate(
         "!!document.getElementById('mdpdf-choose-btn') && !!document.getElementById('mdpdf-folder-btn') "
         "&& !!document.getElementById('mdpdf-browse-btn') && !!document.getElementById('mdpdf-dir-input') "
         "&& document.body.innerText.includes('drop a PDF or a folder')"))
@@ -516,12 +418,12 @@ def test_early_drop(home, env, tmp):
     b = Browser(home / ".local/share/aerogel/webapps", env)
     try:
         ws = b.page()
-        wait_for(lambda: ws.ev("!!(window.__mdPdf && window.__mdPdf.state.app)") is True, 60)
+        wait_for(lambda: ws.evaluate("!!(window.__mdPdf && window.__mdPdf.state.app)") is True, 60)
         open_by_drop(ws, sample)
         check("a drop right after start opens the file with its name", doc_name(ws) == "early drop.pdf",
               repr(doc_name(ws)))
         check("the early-drop file keeps its handle (window title shows the name)",
-              ws.ev("document.title") == "early drop.pdf", ws.ev("document.title"))
+              ws.evaluate("document.title") == "early drop.pdf", ws.evaluate("document.title"))
         time.sleep(1)  # let the editor layer come up before drawing
         inked = add_ink(ws, 150, 400)
         press_ctrl_s(ws)
@@ -533,7 +435,7 @@ def test_early_drop(home, env, tmp):
 
 def test_drop_save_reopen(ws, sample):
     check("drop of a file opens it (real handle, name shown)", open_by_drop(ws, sample))
-    check("Save is enabled once a file is open", ws.ev(
+    check("Save is enabled once a file is open", ws.evaluate(
         "!document.getElementById('downloadButton').disabled && !document.getElementById('secondaryDownload').disabled"))
     check("start page is hidden while a document is open", not start_page_visible(ws))
     os.chmod(sample, 0o640)
@@ -551,11 +453,11 @@ def test_close(ws, sample):
     button = "document.getElementById('mdpdf-close-btn')"
     reload(ws)
     open_by_drop(ws, sample)
-    check("Close button is visible while a document is open", ws.ev(f"{button}.getBoundingClientRect().width > 0"))
+    check("Close button is visible while a document is open", ws.evaluate(f"{button}.getBoundingClientRect().width > 0"))
     before = sha(sample)
     add_ink(ws)
-    check("the new ink marks the document unsaved", wait_for(lambda: ws.ev("window.__mdPdf.state.dirty"), 10))
-    ws.ev(f"{button}.click(); 1")
+    check("the new ink marks the document unsaved", wait_for(lambda: ws.evaluate("window.__mdPdf.state.dirty"), 10))
+    ws.evaluate(f"{button}.click(); 1")
     check("Close with unsaved changes asks first", wait_for(lambda: "Discard" in (modal_title(ws) or ""), 10))
     click_modal(ws, "Discard changes")
     check("Close returns to the start page", wait_for(lambda: start_page_visible(ws), 10))
@@ -587,12 +489,12 @@ def test_denied_permission(ws, sample):
     check("reopen for the denied-permission test", open_by_drop(ws, sample))
     add_ink(ws, 150, 460)
     before = sha(sample)
-    ws.ev("window.__mdTestPerm = 'denied'; 1")
+    ws.evaluate("window.__mdTestPerm = 'denied'; 1")
     press_ctrl_s(ws)
     time.sleep(3)
     check("a denied write permission saves nothing and says so",
           sha(sample) == before and "permission" in toast(ws).lower(), toast(ws))
-    ws.ev("window.__mdTestPerm = 'granted'; 1")
+    ws.evaluate("window.__mdTestPerm = 'granted'; 1")
     # The save failed, so the document still has unsaved changes: closing or reloading asks first.
     asked = len(DIALOGS)
     reload(ws)
@@ -609,7 +511,7 @@ def test_symlink(ws, tmp):
     before = sha(real)
     reload(ws)
     drop(ws, [link])
-    body = lambda: ws.ev("document.body.innerText")
+    body = lambda: ws.evaluate("document.body.innerText")
     check("a dropped symlink is refused with an explanation",
           wait_for(lambda: "symbolic link" in body(), 30), body()[:200])
     check("the link and its target are untouched", link.is_symlink() and sha(real) == before)
@@ -632,20 +534,20 @@ def test_folder(ws, tmp):
     (folder / "notes.txt").write_text("not a pdf")
     reload(ws)
     drop(ws, [folder])
-    shown = wait_for(lambda: ws.ev(
+    shown = wait_for(lambda: ws.evaluate(
         "(() => { const p = document.getElementById('mdpdf-folder-panel'); return !!p && !p.classList.contains('hidden'); })()"), 30)
     check("drop of a folder shows its folder panel", shown)
-    names = ws.ev("[...document.querySelectorAll('#mdpdf-folder-list button')].map(b => b.textContent)")
+    names = ws.evaluate("[...document.querySelectorAll('#mdpdf-folder-list button')].map(b => b.textContent)")
     check("folder list has only the PDFs, sorted", names == ["a first.pdf", "b second.pdf"], repr(names))
-    ws.ev("[...document.querySelectorAll('#mdpdf-folder-list button')].find(b => b.textContent === 'b second.pdf').click(); 1")
+    ws.evaluate("[...document.querySelectorAll('#mdpdf-folder-list button')].find(b => b.textContent === 'b second.pdf').click(); 1")
     check("clicking a PDF in the folder list opens it", wait_for(lambda: doc_name(ws) == "b second.pdf", 60))
     add_ink(ws, 150, 550)
     press_ctrl_s(ws)
     check("a file opened from a folder still saves in place",
           wait_for(lambda: has_saved_ink(folder / "b second.pdf"), 60))
     drop(ws, [folder])
-    wait_for(lambda: ws.ev("!document.getElementById('mdpdf-open-screen').classList.contains('hidden')"), 10)
-    ws.ev("document.getElementById('mdpdf-back-btn').click(); 1")
+    wait_for(lambda: ws.evaluate("!document.getElementById('mdpdf-open-screen').classList.contains('hidden')"), 10)
+    ws.evaluate("document.getElementById('mdpdf-back-btn').click(); 1")
     check("Back from a folder while a document is open returns to the document",
           wait_for(lambda: not start_page_visible(ws), 10))
 
@@ -661,11 +563,11 @@ def test_browse_folder(ws, tmp):
     wait_for(lambda: start_page_visible(ws), 15)
     check("Browse folder: the folder's files are given to the page's file input",
           set_input_files(ws, "#mdpdf-dir-input", [folder]))
-    shown = wait_for(lambda: ws.ev(
+    shown = wait_for(lambda: ws.evaluate(
         "(() => { const p = document.getElementById('mdpdf-folder-panel'); return !!p && !p.classList.contains('hidden'); })()"), 30)
-    names = ws.ev("[...document.querySelectorAll('#mdpdf-folder-list button')].map(b => b.textContent)") or []
+    names = ws.evaluate("[...document.querySelectorAll('#mdpdf-folder-list button')].map(b => b.textContent)") or []
     check("Browse folder lists the top-level PDFs only", bool(shown) and names == ["only.pdf"], repr(names))
-    ws.ev("document.querySelector('#mdpdf-folder-list button').click(); 1")
+    ws.evaluate("document.querySelector('#mdpdf-folder-list button').click(); 1")
     check("a browsed PDF opens", wait_for(lambda: doc_name(ws) == "only.pdf", 60))
     add_ink(ws, 150, 620)
     press_ctrl_s(ws)
@@ -709,12 +611,6 @@ def test_offline(ws, server):
     check("installed app runs offline (server stopped, served from the service worker cache)", reload(ws))
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def main():
     global PORT
     PORT = free_port()
@@ -727,23 +623,22 @@ def main():
         print("md-pdf tests: dist/ is missing; run make build first", file=sys.stderr)
         return 1
 
-    global BROWSER
     tmp = Path(tempfile.mkdtemp(prefix="md-pdf-e2e-"))
     home = tmp / "home"
     home.mkdir()
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
     env.update(HOME=str(home), XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"))
-    server = None
+    server = browser = None
     try:
         test_install(home, env)
         test_launcher(tmp, env)
         server = Server()
         # Its own browser on the same profile, so it runs before the main one starts.
         test_early_drop(home, env, tmp)
-        BROWSER = Browser(home / ".local/share/aerogel/webapps", env)
-        ws = BROWSER.page()
+        browser = Browser(home / ".local/share/aerogel/webapps", env)
+        ws = browser.page()
         check("installed app boots (window.__mdPdf has an app)",
-              wait_for(lambda: ws.ev("!!(window.__mdPdf && window.__mdPdf.state.app)") is True, 60))
+              wait_for(lambda: ws.evaluate("!!(window.__mdPdf && window.__mdPdf.state.app)") is True, 60))
         test_start_page(ws)
         sample = tmp / "sample.pdf"
         write_pdf(sample)
@@ -755,11 +650,11 @@ def main():
         test_spaces_and_quotes(ws, tmp)
         test_folder(ws, tmp)
         test_browse_folder(ws, tmp)
-        test_big_pdf(ws, tmp, BROWSER)
+        test_big_pdf(ws, tmp, browser)
         test_offline(ws, server)
     finally:
-        if BROWSER:
-            BROWSER.close()
+        if browser:
+            browser.close()
         if server:
             try:
                 server.stop()

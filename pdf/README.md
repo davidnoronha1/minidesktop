@@ -26,9 +26,10 @@ Files are read with `File.slice()`, so large PDFs load by range.
 |---|---|
 | Web app (pdf.js viewer plus md-pdf glue) | `web/md-pdf.js`, `web/md-pdf.css`, `web/manifest.json`, `web/icon.svg` |
 | Shared title bar, buttons, modal and toast (Preact + htm, vendored) | [`../ui`](../ui) |
-| Service worker template (precaches every asset, offline) | `web/sw.js` |
+| Service worker template (precaches every asset, offline) | `../ui/pwa/sw.js` |
 | Assembled app | `dist/` (from `scripts/build_dist.sh`: POSIX sh and awk, no compiler) |
-| Launcher script template | `launcher.in` (sh; becomes `$PREFIX/bin/md-pdf`) |
+| Launcher script template | `../ui/pwa/launcher.in` (sh; becomes `$PREFIX/bin/md-pdf`) |
+| Run, install and uninstall targets (shared with md-wallpaper) | `../ui/pwa/webapp.mk` |
 | Desktop entry | `md-pdf.desktop` |
 
 Vendored pdf.js version and SHA-256: [vendor/README](vendor/README).

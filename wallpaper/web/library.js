@@ -12,41 +12,14 @@
 
 import { assumedImagePath } from "./backends.js";
 import { extensionOf, isImageName } from "./imageinfo.js";
+import { ensurePermission, idbStore } from "./ui/storage.js";
 
-const DB_NAME = "md-wallpaper";
-const STORE = "recent-folders";
+const dbRun = idbStore("md-wallpaper", "recent-folders", { keyPath: "id", autoIncrement: true });
 const MAX_RECENT = 8;
-
-function openDb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: "id", autoIncrement: true });
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-function dbRun(mode, fn) {
-  return openDb().then(
-    (db) =>
-      new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, mode);
-        const req = fn(tx.objectStore(STORE));
-        tx.oncomplete = () => {
-          db.close();
-          resolve(req ? req.result : undefined);
-        };
-        tx.onerror = () => {
-          db.close();
-          reject(tx.error);
-        };
-      })
-  );
-}
 
 /** Recent folder records, newest first: [{ id, name, handle, opened }]. */
 export async function recentFolders() {
-  const rows = (await dbRun("readonly", (s) => s.getAll())) || [];
+  const rows = await dbRun("readonly", (s) => s.getAll());
   return rows.sort((a, b) => b.opened - a.opened);
 }
 
@@ -65,14 +38,6 @@ export async function rememberFolder(handle) {
   }
 }
 
-/** Current read permission, asking only when called from a user gesture. */
-export async function ensureReadPermission(handle, { ask = false } = {}) {
-  const opts = { mode: "read" };
-  if ((await handle.queryPermission(opts)) === "granted") return true;
-  if (!ask) return false;
-  return (await handle.requestPermission(opts)) === "granted";
-}
-
 async function* walk(dir, prefix, recursive) {
   for await (const entry of dir.values()) {
     if (entry.name.startsWith(".")) continue;
@@ -89,28 +54,19 @@ async function* walk(dir, prefix, recursive) {
 export async function listFolder(handle, { recursive = false } = {}) {
   const items = [];
   for await (const { entry, rel } of walk(handle, "", recursive)) {
-    items.push(folderItem(handle.name, rel, () => entry.getFile(), 0));
+    items.push(folderItem(handle.name, rel, () => entry.getFile()));
   }
   return sortItems(items);
 }
 
-/**
- * An image picked or dropped on its own. The browser gives no path for it, so
- * it is treated like a folder image at the top of ~/Pictures.
- */
-export function pickedFileItem(fileHandle) {
-  return folderItem("", fileHandle.name, () => fileHandle.getFile(), 0);
-}
-
-function folderItem(folderName, relPath, getFile, size) {
-  const parts = relPath.split("/");
+export function folderItem(folderName, relPath, getFile, size = 0) {
   return {
-    name: parts[parts.length - 1],
+    name: relPath.split("/").pop(),
     relPath,
     folderName,
     path: assumedImagePath(folderName, relPath),
     format: extensionOf(relPath),
-    size: size || 0,
+    size,
     dims: null,
     getFile,
   };
@@ -158,7 +114,7 @@ export async function droppedFolderItems(dirEntry) {
       if (isHidden(entry.name)) continue;
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isFile) {
-        if (isImageName(entry.name)) items.push(folderItem(dirEntry.name, rel, () => fileOf(entry), 0));
+        if (isImageName(entry.name)) items.push(folderItem(dirEntry.name, rel, () => fileOf(entry)));
       } else if (entry.isDirectory) {
         await walk(entry, rel);
       }

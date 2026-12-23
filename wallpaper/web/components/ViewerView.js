@@ -2,8 +2,9 @@
 
 import { Button, html, useEvent, useLayoutEffect, useRef, useState } from "../ui/index.js";
 import { formatBytes } from "../imageinfo.js";
+import { writeFile } from "../ui/storage.js";
 import { screenResolution } from "../screen.js";
-import { isTiff, tiffDraw, tiffInfo } from "../tiff.js";
+import { decodeBitmap, isTiff, tiffDraw, tiffInfo } from "../tiff.js";
 import { TiffImage } from "./TiffImage.js";
 import { useZoomPan } from "./useZoomPan.js";
 
@@ -27,7 +28,7 @@ function useImage(item) {
         if (isTiff(item.name)) {
           const { width, height } = await tiffInfo(item);
           if (!live) return;
-          item.dims = { width, height, format: item.format };
+          item.dims = { width, height };
           item.size = blob.size;
           setImage({ w: width, h: height, size: blob.size, src: "", item });
           return;
@@ -39,7 +40,7 @@ function useImage(item) {
           throw new Error("the browser cannot decode this file");
         });
         if (!live) return;
-        item.dims = { width: probe.naturalWidth, height: probe.naturalHeight, format: item.format };
+        item.dims = { width: probe.naturalWidth, height: probe.naturalHeight };
         item.size = blob.size;
         setImage({ w: probe.naturalWidth, h: probe.naturalHeight, size: blob.size, src: url });
       } catch (err) {
@@ -65,19 +66,17 @@ async function saveRegion(item, rect) {
     types: [{ description: "PNG image", accept: { "image/png": [".png"] } }],
   });
   const canvas = new OffscreenCanvas(w, h);
-  const ctx = canvas.getContext("2d");
   if (isTiff(item.name)) {
     // Only the framed region is decoded, at full quality.
     await tiffDraw(item, { x: rect.sx, y: rect.sy, w: rect.sw, h: rect.sh }, canvas);
   } else {
-    const bitmap = await createImageBitmap(await item.getFile(), { imageOrientation: "from-image" });
+    const { bitmap } = await decodeBitmap(item);
+    const ctx = canvas.getContext("2d");
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(bitmap, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, w, h);
     bitmap.close();
   }
-  const writable = await handle.createWritable();
-  await writable.write(await canvas.convertToBlob({ type: "image/png" }));
-  await writable.close();
+  await writeFile(handle, await canvas.convertToBlob({ type: "image/png" }));
   return handle;
 }
 

@@ -4,11 +4,10 @@
 
 import { PDFDataRangeTransport } from "./build/pdf.mjs";
 import { Button, Modal, TitleBar, Toast, html, render } from "./ui/index.js";
+import { ensurePermission, idbStore, writeFile } from "./ui/storage.js";
 
 const RANGE_CHUNK_SIZE = 256 * 1024;
 const RECENT_LIMIT = 10;
-const DB_NAME = "md-pdf";
-const KV_STORE = "kv";
 const PDF_TYPES = [{ description: "PDF documents", accept: { "application/pdf": [".pdf"] } }];
 
 const state = {
@@ -35,7 +34,7 @@ let toastTimer = null;
 function showToast(message, kind = "ok", durationMs = 2400) {
   ui.toast = { message, kind, show: true };
   renderUI();
-  if (toastTimer) clearTimeout(toastTimer);
+  clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     ui.toast = { ...ui.toast, show: false };
     renderUI();
@@ -46,8 +45,12 @@ function errorText(err) {
   return err?.message || String(err);
 }
 
+function windowTitle() {
+  return state.name ? `${state.dirty ? "• " : ""}${state.name}` : "md-pdf";
+}
+
 function updateTitle() {
-  document.title = state.name ? `${state.dirty ? "• " : ""}${state.name}` : "md-pdf";
+  document.title = windowTitle();
   renderUI();
 }
 
@@ -89,37 +92,11 @@ async function confirmDiscard() {
 // IndexedDB: recent files (FileSystemFileHandles are structured-cloneable)
 // ---------------------------------------------------------------------------
 
-function openDb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(KV_STORE);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function kvGet(key) {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const req = db.transaction(KV_STORE).objectStore(KV_STORE).get(key);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function kvSet(key, value) {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(KV_STORE, "readwrite");
-    tx.objectStore(KV_STORE).put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
+const db = idbStore("md-pdf", "kv");
 
 async function getRecent() {
   try {
-    const list = await kvGet("recent");
+    const list = await db("readonly", (s) => s.get("recent"));
     return Array.isArray(list) ? list : [];
   } catch {
     return [];
@@ -134,7 +111,7 @@ async function addRecent(handle) {
     } catch {}
   }
   kept.unshift({ handle, name: handle.name, opened: Date.now() });
-  await kvSet("recent", kept.slice(0, RECENT_LIMIT));
+  await db("readwrite", (s) => s.put(kept.slice(0, RECENT_LIMIT), "recent"));
 }
 
 // ---------------------------------------------------------------------------
@@ -182,7 +159,7 @@ function OpenScreen({ visible, error, recent, folder }) {
       <div id="mdpdf-folder-panel" class=${folder ? "" : "hidden"}>
         <div class="mdpdf-actions">
           <${Button} id="mdpdf-back-btn" onClick=${backFromFolder}>Back<//>
-          <span id="mdpdf-folder-name" class="mdpdf-folder-name">${folder?.name}</span>
+          <span id="mdpdf-folder-name">${folder?.name}</span>
         </div>
         <${FileList} id="mdpdf-folder-list" items=${folder?.items ?? []} />
         <p id="mdpdf-folder-empty" class=${folder?.items.length === 0 ? "mdpdf-hint" : "mdpdf-hint hidden"}>No PDF files in this folder.</p>
@@ -195,7 +172,7 @@ function OpenScreen({ visible, error, recent, folder }) {
 function App() {
   const open = Boolean(state.name);
   return html`
-    <${TitleBar} title=${state.name ? `${state.dirty ? "• " : ""}${state.name}` : "md-pdf"}
+    <${TitleBar} title=${windowTitle()}
       start=${open && html`<${Button} id="mdpdf-close-btn" variant="ghost" title="Close file" onClick=${closeDocument}>← Close file<//>`} />
     <${OpenScreen} ...${ui.open} />
     ${ui.modal && html`<${Modal} ...${ui.modal} />`}
@@ -219,10 +196,8 @@ async function showOpenScreen(errorMsg = "") {
 async function showFolder(dirHandle) {
   const pdfs = [];
   try {
-    if ((await dirHandle.queryPermission({ mode: "read" })) !== "granted") {
-      if ((await dirHandle.requestPermission({ mode: "read" })) !== "granted") {
-        throw new Error(`Permission to read ${dirHandle.name} was not granted`);
-      }
+    if (!(await ensurePermission(dirHandle, "read"))) {
+      throw new Error(`Permission to read ${dirHandle.name} was not granted`);
     }
     for await (const entry of dirHandle.values()) {
       if (entry.kind === "file" && /\.pdf$/i.test(entry.name)) pdfs.push(entry);
@@ -319,9 +294,7 @@ async function appReady() {
 }
 
 async function fileFromHandle(handle) {
-  let perm = await handle.queryPermission({ mode: "read" });
-  if (perm !== "granted") perm = await handle.requestPermission({ mode: "read" });
-  if (perm !== "granted") throw new Error(`Permission to read ${handle.name} was not granted`);
+  if (!(await ensurePermission(handle, "read"))) throw new Error(`Permission to read ${handle.name} was not granted`);
   return handle.getFile();
 }
 
@@ -415,24 +388,6 @@ function sameVersion(a, b) {
   return a.size === b.size && a.lastModified === b.lastModified;
 }
 
-async function grantWrite(handle) {
-  if ((await handle.queryPermission({ mode: "readwrite" })) === "granted") return true;
-  return (await handle.requestPermission({ mode: "readwrite" })) === "granted";
-}
-
-// createWritable() writes a swap file and renames it over the original on close, so a failed
-// write leaves the old file in place. Permissions are kept by the browser.
-async function writeHandle(handle, bytes) {
-  const writable = await handle.createWritable();
-  try {
-    await writable.write(bytes);
-    await writable.close();
-  } catch (err) {
-    await writable.abort().catch(() => {});
-    throw err;
-  }
-}
-
 function markClean() {
   state.dirty = false;
   state.app?.pdfDocument?.annotationStorage?.resetModified?.();
@@ -442,7 +397,7 @@ function markClean() {
 // Writes the current document to the file it was opened from.
 async function commit(handle) {
   const bytes = await collectSavedPdfBytes();
-  await writeHandle(handle, bytes);
+  await writeFile(handle, bytes);
   state.baseline = await diskVersion(handle);
   markClean();
   showToast(`Saved ${state.name}`, "ok", 1800);
@@ -461,7 +416,7 @@ async function save() {
   state.busy = true;
   let conflict = false;
   try {
-    if (!(await grantWrite(state.handle))) {
+    if (!(await ensurePermission(state.handle, "readwrite"))) {
       showToast("Write permission was not granted; nothing was saved", "err", 4500);
       return false;
     }
@@ -523,7 +478,7 @@ async function saveAs() {
       if (err.name === "AbortError") return false;
       throw err;
     }
-    await writeHandle(handle, await collectSavedPdfBytes());
+    await writeFile(handle, await collectSavedPdfBytes());
     state.handle = handle;
     state.name = handle.name;
     state.baseline = await diskVersion(handle);
@@ -600,7 +555,7 @@ async function bootstrap() {
   state.app = app;
   await app.initializedPromise;
 
-  app.setTitle = () => updateTitle();
+  app.setTitle = updateTitle;
   app._hasChanges = () => state.dirty;
   // pdf.js installs its own change hooks per document; ours must win.
   app._initializeAnnotationStorageCallbacks = (pdfDocument) => {
@@ -617,7 +572,7 @@ async function bootstrap() {
     enableSaveButtons();
     updateTitle();
   });
-  app.eventBus.on("annotationeditorstateschanged", () => updateTitle());
+  app.eventBus.on("annotationeditorstateschanged", updateTitle);
 
   window.addEventListener(
     "keydown",
@@ -683,14 +638,7 @@ async function bootstrap() {
     await openDocument(null, file);
   }, true);
 
-  if (navigator.windowControlsOverlay) {
-    const syncWco = () =>
-      document.documentElement.classList.toggle("mdpdf-wco", Boolean(navigator.windowControlsOverlay.visible));
-    navigator.windowControlsOverlay.addEventListener("geometrychange", syncWco);
-    syncWco();
-  }
-
-  window.__mdPdf = { state, app, openDocument, openFromHandle, save, saveAs, fileFromHandle };
+  window.__mdPdf = { state }; // for the tests
 
   // Without a launch (for example the app was started from its window menu), offer the picker.
   setTimeout(() => {

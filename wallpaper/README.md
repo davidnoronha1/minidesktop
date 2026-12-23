@@ -66,15 +66,16 @@ Build dependencies: Chromium (tests, install), Python 3 (tests and test images o
 ## Layout
 
 - `Makefile`: builds `dist/` (including the service worker's asset list), `run`, `install`, `test`, `e2e`.
-- `launcher.in`: the `md-wallpaper` launcher that `make install` writes; it opens the installed app with each image.
+- [`../ui/pwa`](../ui/pwa), shared with md-pdf: the `run`/`install` targets (`webapp.mk`), the launcher template
+  (`launcher.in`), the service worker template (`sw.js`; `make dist` fills in the cache name and asset list)
+  and the test harness's DevTools client (`cdp.py`).
 - `md-wallpaper.desktop`: the desktop entry.
-- `web/sw.js`: the service worker template; `make dist` fills in the cache name and asset list.
 - `web/manifest.json`: install metadata, `file_handlers` for images, `launch_handler`.
 - `web/md-wallpaper.js`: views, sources, keys, and the `launchQueue` consumer.
 - `web/library.js`: folder handles, remembered folders (IndexedDB), file-input and dropped folders.
 - `web/tiff.js`, `web/tiff-worker.js`: TIFF decoding.
 - `web/components/`: the Preact views (header, start page, thumbnail grid, viewer, wallpaper panel) and `useZoomPan.js`.
-- [`../ui`](../ui): the shared title bar, buttons, selects and hooks.
+- [`../ui`](../ui): the shared title bar, buttons, selects, hooks and storage helpers.
 - `web/imageinfo.js`: dimensions from the file header, byte formatting.
 - `web/backends.js`: setters, environments, placement maths, quoting and snippets.
 - `web/swaybg-math.js`: swaybg's placement maths and shell/KDL quoting.

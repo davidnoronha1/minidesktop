@@ -30,10 +30,10 @@ function resolve(view, natural, stage, aspect) {
 }
 
 /** Zoom to `next`, keeping the point `at` where it is. */
-function zoomed(current, next, at = CENTRE, mode = "custom") {
+function zoomed(current, next, at = CENTRE) {
   const zoom = clamp(next, MIN_ZOOM, MAX_ZOOM);
   const k = zoom / current.zoom;
-  return { mode, zoom, pan: { x: at.x - (at.x - current.pan.x) * k, y: at.y - (at.y - current.pan.y) * k } };
+  return { mode: "custom", zoom, pan: { x: at.x - (at.x - current.pan.x) * k, y: at.y - (at.y - current.pan.y) * k } };
 }
 
 export function useZoomPan(stageRef, natural) {
@@ -143,7 +143,7 @@ export function useZoomPan(stageRef, natural) {
           }
         : null,
     fit: () => setView(FIT),
-    actual: () => change((c) => zoomed(c, 1, CENTRE, "actual")),
+    actual: () => change((c) => zoomed(c, 1)),
     zoomBy: (factor) => change((c) => zoomed(c, c.zoom * factor)),
     setPercent: (percent) => percent > 0 && change((c) => zoomed(c, percent / 100)),
     /** Enters crop mode with the given frame aspect, or leaves it with null. */

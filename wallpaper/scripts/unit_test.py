@@ -8,7 +8,6 @@ No setter is run and no real config is touched.
 """
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -141,7 +140,7 @@ def webp_vp8x(w, h):
 
 def webp_vp8l(w, h):
     v = (w - 1) | ((h - 1) << 14)
-    body = b"VP8L" + (5).to_bytes(4, "little") + b"\x2f" + v.to_bytes(4, "little")[:4] + b"\x00"
+    body = b"VP8L" + (5).to_bytes(4, "little") + b"\x2f" + v.to_bytes(4, "little") + b"\x00"
     return list(b"RIFF" + (4 + len(body)).to_bytes(4, "little") + b"WEBP" + body)
 
 
@@ -163,10 +162,10 @@ def main() -> int:
           const m = await import('/swaybg-math.js');
           const h = await import('/imageinfo.js');
           const cmd = (backend, over) => b.formatCommand(backend, {
-            outputName: null, imagePath: '$HOME/Pictures/it\\'s $HOME `café`.png', mode: 'fill', color: '#1e1e2e', ...over });
+            imagePath: '$HOME/Pictures/it\\'s $HOME `café`.png', mode: 'fill', color: '#1e1e2e', ...over });
           const snip = (env, backend, over) => b.formatSnippet(env, backend, {
-            outputName: null, imagePath: '$HOME/Pictures/Wallpapers/a b.png', mode: 'fill', color: '#1e1e2e', ...over });
-          const abs = { imagePath: "/srv/it's $HOME `café`.png", mode: 'fill', color: '#1e1e2e', outputName: null };
+            imagePath: '$HOME/Pictures/Wallpapers/a b.png', mode: 'fill', color: '#1e1e2e', ...over });
+          const abs = { imagePath: "/srv/it's $HOME `café`.png", mode: 'fill', color: '#1e1e2e' };
           return {
             assumed: [
               b.assumedImagePath('Wallpapers', 'a/b.png'),
@@ -175,22 +174,22 @@ def main() -> int:
             ],
             swaybgCmd: cmd('swaybg', {}),
             swaybgAbsCmd: b.formatCommand('swaybg', abs),
-            gsettingsCmd: b.formatCommand('gsettings', { outputName: null, imagePath: '$HOME/Pictures/it\\'s $HOME %x.png', mode: 'fill', color: '#1e1e2e' }),
-            gsettingsAbsCmd: b.formatCommand('gsettings', { outputName: null, imagePath: "/srv/it's #1 %.png", mode: 'fill', color: '#1e1e2e' }),
-            plasmaCmd: b.formatCommand('plasma', { outputName: null, imagePath: '$HOME/Pictures/a b.png', mode: 'fill', color: '#1e1e2e' }),
+            gsettingsCmd: b.formatCommand('gsettings', { imagePath: '$HOME/Pictures/it\\'s $HOME %x.png', mode: 'fill', color: '#1e1e2e' }),
+            gsettingsAbsCmd: b.formatCommand('gsettings', { imagePath: "/srv/it's #1 %.png", mode: 'fill', color: '#1e1e2e' }),
+            plasmaCmd: b.formatCommand('plasma', { imagePath: '$HOME/Pictures/a b.png', mode: 'fill', color: '#1e1e2e' }),
             niriSnip: snip('niri', 'swaybg', {}).text,
-            niriAbsSnip: b.formatSnippet('niri', 'swaybg', { outputName: 'eDP-1', imagePath: "/srv/a b.png", mode: 'fill', color: '#1e1e2e' }).text,
+            niriAbsSnip: b.formatSnippet('niri', 'swaybg', { imagePath: "/srv/a b.png", mode: 'fill', color: '#1e1e2e' }).text,
             hyprSnip: snip('hyprland', 'swaybg', {}).text,
             labwcSnip: snip('labwc', 'swaybg', {}).text,
-            swayOutputSnip: b.formatSnippet('sway-output', 'swaybg', { outputName: null, imagePath: '$HOME/Pictures/a b.png', mode: 'fit', color: '#1e1e2e' }).text,
+            swayOutputSnip: b.formatSnippet('sway-output', 'swaybg', { imagePath: '$HOME/Pictures/a b.png', mode: 'fit', color: '#1e1e2e' }).text,
             swayExecSnip: snip('sway', 'swaybg', {}).text,
-            swaybgStretchTile: b.formatCommand('swaybg', { outputName: null, imagePath: '/p/x.png', mode: 'tile', color: '#000000' }),
-            fehCmd: b.formatCommand('feh', { outputName: null, imagePath: '/p/x.png', mode: 'center', color: '#101010' }),
-            xwallCmd: b.formatCommand('xwallpaper', { outputName: null, imagePath: '/p/x.png', mode: 'fill', color: '#101010' }),
+            swaybgStretchTile: b.formatCommand('swaybg', { imagePath: '/p/x.png', mode: 'tile', color: '#000000' }),
+            fehCmd: b.formatCommand('feh', { imagePath: '/p/x.png', mode: 'center', color: '#101010' }),
+            xwallCmd: b.formatCommand('xwallpaper', { imagePath: '/p/x.png', mode: 'fill', color: '#101010' }),
             dims: [
-              b.placement('swaybg', 'fill', 1920, 1080, { bufferWidth: 1920, bufferHeight: 1080 }, {}).ops[0],
-              b.placement('swaybg', 'fit', 1920, 1080, { bufferWidth: 2560, bufferHeight: 1080 }, {}).ops[0],
-              b.placement('swaybg', 'center', 333, 211, { bufferWidth: 1920, bufferHeight: 1080 }, {}).ops[0],
+              b.placement('swaybg', 'fill', 1920, 1080, 1920, 1080).ops[0],
+              b.placement('swaybg', 'fit', 1920, 1080, 2560, 1080).ops[0],
+              b.placement('swaybg', 'center', 333, 211, 1920, 1080).ops[0],
             ],
             headers: [
               h.parseHeader(new Uint8Array(PNG)), h.parseHeader(new Uint8Array(GIF)), h.parseHeader(new Uint8Array(BMP)),
@@ -253,23 +252,22 @@ def main() -> int:
         check(path == f"{fake_home}/Pictures/a b.png", f"sway output bg expands $HOME: {path}")
 
         check(r["swaybgStretchTile"] == "swaybg -i '/p/x.png' -m tile -c '#000000'", f"swaybg tile command: {r['swaybgStretchTile']}")
-        check(r["fehCmd"].startswith("feh --bg-center") or "--bg-center" in r["fehCmd"], f"feh centre command: {r['fehCmd']}")
+        check("--bg-center" in r["fehCmd"], f"feh centre command: {r['fehCmd']}")
         check("--output all" in r["xwallCmd"], f"xwallpaper defaults to all outputs: {r['xwallCmd']}")
 
         d = r["dims"]
-        check(d[0] == {"sx": 0, "sy": 0, "sw": 1920, "sh": 1080, "dx": 0, "dy": 0, "dw": 1920, "dh": 1080}
-              or (d[0]["dx"] == 0 and d[0]["dy"] == 0 and d[0]["dw"] == 1920 and d[0]["dh"] == 1080),
+        check(d[0]["dx"] == 0 and d[0]["dy"] == 0 and d[0]["dw"] == 1920 and d[0]["dh"] == 1080,
               f"fill of 1080p into 1080p is an exact fit: {d[0]}")
         check(d[1]["dw"] == 1920 and d[1]["dh"] == 1080 and round(d[1]["dx"]) == 320, f"fit letterboxes 16:9 into 2560x1080: {d[1]}")
         check(d[2]["dw"] == 333 and d[2]["dh"] == 211, f"center keeps image size: {d[2]}")
 
         h = r["headers"]
-        check(h[0] == {"format": "png", "width": 1920, "height": 1080}, f"PNG header: {h[0]}")
-        check(h[1] == {"format": "gif", "width": 320, "height": 200}, f"GIF header: {h[1]}")
-        check(h[2] == {"format": "bmp", "width": 640, "height": 480}, f"BMP header (top-down): {h[2]}")
-        check(h[3] == {"format": "webp", "width": 800, "height": 600}, f"WebP VP8X header: {h[3]}")
-        check(h[4] == {"format": "webp", "width": 333, "height": 211}, f"WebP VP8L header: {h[4]}")
-        check(h[5] == {"format": "jpeg", "width": 1200, "height": 800}, f"JPEG header behind EXIF: {h[5]}")
+        check(h[0] == {"width": 1920, "height": 1080}, f"PNG header: {h[0]}")
+        check(h[1] == {"width": 320, "height": 200}, f"GIF header: {h[1]}")
+        check(h[2] == {"width": 640, "height": 480}, f"BMP header (top-down): {h[2]}")
+        check(h[3] == {"width": 800, "height": 600}, f"WebP VP8X header: {h[3]}")
+        check(h[4] == {"width": 333, "height": 211}, f"WebP VP8L header: {h[4]}")
+        check(h[5] == {"width": 1200, "height": 800}, f"JPEG header behind EXIF: {h[5]}")
         check(h[6] is None, "unknown bytes give null")
         check(r["ext"] == ["png", False, True], f"extension helpers: {r['ext']}")
         check(r["fmt"] == ["512 B", "1.5 KB", "5.0 MB"], f"byte formatting: {r['fmt']}")

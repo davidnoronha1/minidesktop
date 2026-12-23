@@ -10,7 +10,7 @@ export function AppHeader({
       <input id="chk-recursive" type="checkbox" checked=${recursive} onChange=${(e) => onRecursive(e.target.checked)} />
       <span>Subfolders</span>
     </label>
-    <span id="recent-wrap" class="control-group" hidden=${view !== "grid"}>
+    <span id="recent-wrap" hidden=${view !== "grid"}>
       <${Select} id="recent-select" aria-label="Recent folders" title="Recently opened folders" hidden=${recents.length === 0}
         options=${recents.map((r) => ({ value: String(r.id), label: r.name }))}
         onChange=${(id) => onPickRecent(recents.find((r) => String(r.id) === id))} />

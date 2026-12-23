@@ -6,7 +6,7 @@ export function StartView({ active, recents, status, onOpenFile, onOpenFolder, o
     onInputFolder(e.target.files);
     e.target.value = ""; // let the same folder be picked again
   };
-  return html`<main id="view-start" class="view start-view" hidden=${!active}>
+  return html`<main id="view-start" class="view" hidden=${!active}>
     <section class="start-card" aria-labelledby="start-title">
       <h1 id="start-title">md-wallpaper</h1>
       <p class="start-lede">View an image and preview how it fits each wallpaper layout.</p>
@@ -23,7 +23,7 @@ export function StartView({ active, recents, status, onOpenFile, onOpenFolder, o
         <span>Drop an image or a folder here</span>
         <span class="muted">Works from your file manager, on this page or while browsing</span>
       </div>
-      <div id="start-recent-wrap" class="start-recent" hidden=${recents.length === 0}>
+      <div id="start-recent-wrap" hidden=${recents.length === 0}>
         <h2>Recent folders</h2>
         <ul id="start-recent" class="start-recent-list">
           ${recents.map((r) => html`<li key=${r.id}>

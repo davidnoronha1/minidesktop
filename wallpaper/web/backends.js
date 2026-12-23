@@ -6,7 +6,8 @@
 // preview canvas can reproduce what the setter would paint:
 //   { kind: "image", sx, sy, sw, sh, dx, dy, dw, dh }  (source rect -> dest rect)
 //   { kind: "tile", ox, oy, tw, th }                   (repeat, anchored at ox,oy)
-// plus `bg`, the colour of any area the image leaves uncovered.
+// plus `bg`, the colour of any area the image leaves uncovered. An output is taken to be at
+// scale 1 at the screen's origin, so buffer pixels are also logical pixels.
 //
 // Sources (function names are in the upstream files named):
 //   swaybg      swaywm/swaybg background-image.c render_background_image(),
@@ -34,8 +35,6 @@
 
 import { computePlacement as swaybgPlacement, kdlQuote, normalizeHexColor, shellQuote } from "./swaybg-math.js";
 
-export const MODE_IDS = ["fill", "fit", "stretch", "center", "tile", "solid_color"];
-
 // --- Backends --------------------------------------------------------------
 
 // `needs`: what the session must provide. "layer-shell" = a Wayland
@@ -49,7 +48,6 @@ export const BACKENDS = [
     perOutput: true,
     color: "arg",
     colorFlag: "-c",
-    gdkPixbuf: true,
     modes: { fill: "-m fill", fit: "-m fit", stretch: "-m stretch", center: "-m center", tile: "-m tile", solid_color: "-m solid_color" },
   },
   {
@@ -110,10 +108,6 @@ export function backendById(id) {
   return BACKENDS.find((b) => b.id === id) || BACKENDS[0];
 }
 
-export function modeSupported(backendId, mode) {
-  return Boolean(backendById(backendId).modes[mode]);
-}
-
 // --- Environments (where the persistent snippet goes) ----------------------
 
 export const ENVIRONMENTS = [
@@ -134,85 +128,29 @@ export function envById(id) {
   return ENVIRONMENTS.find((e) => e.id === id) || ENVIRONMENTS.find((e) => e.id === "wayland");
 }
 
-/** Maps the launcher's detected compositor id to a snippet environment. */
-export function environmentForSession(session) {
-  const c = (session && session.compositor) || "unknown";
-  const type = (session && session.session_type) || "unknown";
-  switch (c) {
-    case "niri":
-    case "hyprland":
-    case "river":
-    case "labwc":
-    case "i3":
-    case "gnome":
-    case "kde":
-      return c;
-    case "sway":
-      return "sway-output";
-    case "x11":
-      return "x11";
-    default:
-      return type === "x11" ? "x11" : "wayland";
-  }
-}
-
-function sessionCompatible(backend, envId) {
-  const env = envById(envId);
-  switch (backend.needs) {
-    case "layer-shell":
-      return env.session === "wayland" || envId === "kde";
-    case "x11":
-      return env.session === "x11";
-    case "gnome":
-      return envId === "gnome";
-    case "kde":
-      return envId === "kde";
-    default:
-      return true;
-  }
-}
-
 /** Short reason a backend doesn't fit the environment, or "" if it does. */
 export function backendIncompatibility(backendId, envId) {
-  const b = backendById(backendId);
-  if (sessionCompatible(b, envId)) return "";
-  switch (b.needs) {
+  const { session } = envById(envId);
+  switch (backendById(backendId).needs) {
     case "layer-shell":
+      if (session === "wayland" || envId === "kde") return "";
       return envId === "gnome" ? "GNOME has no layer-shell" : "needs a Wayland layer-shell compositor";
     case "x11":
-      return "X11 only (on Wayland it would only paint the Xwayland root)";
+      return session === "x11" ? "" : "X11 only (on Wayland it would only paint the Xwayland root)";
     case "gnome":
-      return "GNOME only";
+      return envId === "gnome" ? "" : "GNOME only";
     case "kde":
-      return "KDE Plasma only";
-    default:
-      return "";
+      return envId === "kde" ? "" : "KDE Plasma only";
   }
-}
-
-/** Picks a sensible default backend for an environment and installed set. */
-export function defaultBackend(envId, available) {
-  const have = (id) => Boolean(available && available[id]);
-  const prefs = {
-    gnome: ["gsettings"],
-    kde: ["plasma", "swaybg"],
-    hyprland: ["hyprpaper", "swww", "swaybg"],
-    i3: ["feh", "xwallpaper"],
-    x11: ["feh", "xwallpaper"],
-  }[envId] || ["swaybg", "swww", "hyprpaper"];
-  return prefs.find(have) || prefs[0];
 }
 
 // --- Placement math ---------------------------------------------------------
 
-function fullImage(w, h) {
-  return { sx: 0, sy: 0, sw: w, sh: h };
-}
-
 function imageOp(w, h, dx, dy, dw, dh) {
-  return { kind: "image", ...fullImage(w, h), dx, dy, dw, dh };
+  return { kind: "image", sx: 0, sy: 0, sw: w, sh: h, dx, dy, dw, dh };
 }
 
+// swaybg's maths, which other setters share for some of their modes.
 function fromSwaybg(mode, w, h, W, H) {
   const p = swaybgPlacement(mode, w, h, W, H);
   if (!p.drawImage) return [];
@@ -221,7 +159,7 @@ function fromSwaybg(mode, w, h, W, H) {
 }
 
 // feh src/wallpaper.c: plain C ints, integer division and `>> 1`.
-function fehOps(mode, w, h, W, H, out) {
+function fehOps(mode, w, h, W, H) {
   switch (mode) {
     case "fill": {
       // feh_wm_set_bg_filled(): crop a W:H window out of the image, scale it to W x H.
@@ -244,41 +182,18 @@ function fehOps(mode, w, h, W, H, out) {
     case "stretch":
       // feh_wm_set_bg_scaled()
       return [imageOp(w, h, 0, 0, W, H)];
-    case "center": {
-      // feh_wm_set_bg_centered(): offset = (W - w) >> 1 (arithmetic shift).
-      const ox = (W - w) >> 1;
-      const oy = (H - h) >> 1;
-      return [imageOp(w, h, ox, oy, w, h)];
-    }
-    case "tile":
-      // --bg-tile sets the image itself as the root pixmap; X tiles it from
-      // the root window origin, so the phase depends on the output position.
-      return [{ kind: "tile", ox: -(out.x || 0), oy: -(out.y || 0), tw: w, th: h }];
-    default:
-      return [];
-  }
-}
-
-// xwallpaper main.c transform(): pixman transform with float scales; zoom =
-// min ratio (cover), maximize = max ratio (contain), centre at (W - w)/2.
-// tile(): manual tiling from the output's top-left (we always pass --output).
-function xwallpaperOps(mode, w, h, W, H) {
-  switch (mode) {
-    case "fill":
-    case "fit":
-    case "stretch":
     case "center":
-    case "tile":
-      return fromSwaybg(mode, w, h, W, H);
+      // feh_wm_set_bg_centered(): offset = (W - w) >> 1 (arithmetic shift).
+      return [imageOp(w, h, (W - w) >> 1, (H - h) >> 1, w, h)];
     default:
-      return [];
+      // --bg-tile sets the image itself as the root pixmap; X tiles it from the origin.
+      return fromSwaybg(mode, w, h, W, H);
   }
 }
 
 // mutter meta-background.c get_texture_area(). For every style except
-// "wallpaper" the monitor area is in physical pixels (logical * scale,
-// truncated) and the texture is the image at 1:1; ints truncate.
-function gnomeOps(mode, w, h, W, H, out, screen) {
+// "wallpaper" the texture is the image at 1:1; ints truncate.
+function gnomeOps(mode, w, h, W, H) {
   const half = (v) => Math.trunc(v / 2);
   switch (mode) {
     case "stretch":
@@ -297,34 +212,9 @@ function gnomeOps(mode, w, h, W, H, out, screen) {
       const iw = Math.trunc(Math.fround(w * ys));
       return [imageOp(w, h, half(W) - half(iw), 0, iw, H)];
     }
-    case "tile": {
-      // WALLPAPER: one tile centred on the whole screen (logical coords),
-      // translated into this monitor, repeated; rendered at monitor scale.
-      const s = out.scale > 0 ? out.scale : 1;
-      const ix = Math.trunc((screen.width - w) / 2.0) - (out.x || 0);
-      const iy = Math.trunc((screen.height - h) / 2.0) - (out.y || 0);
-      return [{ kind: "tile", ox: ix * s, oy: iy * s, tw: w * s, th: h * s }];
-    }
     default:
-      return [];
-  }
-}
-
-// hyprtoolkit OpenGL.cpp: cover/contain are float aspect fits like swaybg's
-// fill/fit; "fill" stretches; tileImage() repeats with the image size in
-// logical units (so a scale-2 output shows each image pixel as 2x2).
-function hyprpaperOps(mode, w, h, W, H, out) {
-  switch (mode) {
-    case "fill":
-    case "fit":
-    case "stretch":
-      return fromSwaybg(mode, w, h, W, H);
-    case "tile": {
-      const s = out.scale > 0 ? out.scale : 1;
-      return [{ kind: "tile", ox: 0, oy: 0, tw: w * s, th: h * s }];
-    }
-    default:
-      return [];
+      // WALLPAPER ("tile"): one tile centred on the whole screen, repeated.
+      return [{ kind: "tile", ox: half(W - w), oy: half(H - h), tw: w, th: h }];
   }
 }
 
@@ -338,10 +228,6 @@ function swwwPad(w, h, W, H) {
 
 function swwwOps(mode, w, h, W, H) {
   switch (mode) {
-    case "fill":
-    case "stretch":
-      if (w === W && h === H) return [imageOp(w, h, 0, 0, W, H)];
-      return fromSwaybg(mode, w, h, W, H);
     case "center":
       return swwwPad(w, h, W, H);
     case "fit": {
@@ -364,85 +250,29 @@ function swwwOps(mode, w, h, W, H) {
       return [imageOp(w, h, Math.trunc((W - tw) / 2), Math.trunc((H - th) / 2), tw, th)];
     }
     default:
-      return [];
-  }
-}
-
-// Plasma's wallpaper is a Qt Quick Image filling the screen item in logical
-// pixels. Crop/Fit/Stretch are scale-invariant aspect fits; Pad shows the
-// image at its natural size in logical pixels, centred.
-function plasmaOps(mode, w, h, W, H, out) {
-  switch (mode) {
-    case "fill":
-    case "fit":
-    case "stretch":
       return fromSwaybg(mode, w, h, W, H);
-    case "center": {
-      const s = out.scale > 0 ? out.scale : 1;
-      const dw = w * s;
-      const dh = h * s;
-      return [imageOp(w, h, (W - dw) / 2, (H - dh) / 2, dw, dh)];
-    }
-    default:
-      return [];
   }
 }
 
-/** Bounding box of all outputs in logical coordinates (mutter's screen size). */
-export function screenBounds(outputs, fallback) {
-  const list = outputs && outputs.length ? outputs : [fallback];
-  let maxX = 0;
-  let maxY = 0;
-  for (const o of list) {
-    maxX = Math.max(maxX, (o.x || 0) + o.logicalWidth);
-    maxY = Math.max(maxY, (o.y || 0) + o.logicalHeight);
-  }
-  return { width: maxX, height: maxY };
-}
+// The setters whose maths differs from swaybg's in some mode. The rest draw what swaybg draws:
+// xwallpaper's transform(), hyprtoolkit's cover/contain/tile and Plasma's Qt Quick fill modes.
+const SETTER_OPS = { feh: fehOps, gsettings: gnomeOps, swww: swwwOps };
 
 /**
- * Computes what `backend` paints on `out` for `mode`.
- * Returns { bg, ops, note } with ops in buffer pixels of `out`.
+ * Computes what `backend` paints on a W x H output for `mode`.
+ * Returns { bg, ops } with ops in buffer pixels of the output.
  */
-export function placement(backendId, mode, imageW, imageH, out, opts = {}) {
+export function placement(backendId, mode, w, h, W, H, color) {
   const b = backendById(backendId);
-  const W = out.bufferWidth;
-  const H = out.bufferHeight;
-  const color = normalizeHexColor(opts.color);
-  const bg = b.color === "black" ? "#000000" : color;
-  if (!b.modes[mode] || mode === "solid_color" || imageW <= 0 || imageH <= 0 || W <= 0 || H <= 0) {
+  const bg = b.color === "black" ? "#000000" : normalizeHexColor(color);
+  if (!b.modes[mode] || mode === "solid_color" || w <= 0 || h <= 0 || W <= 0 || H <= 0) {
     return { bg, ops: [] };
   }
-  const w = imageW;
-  const h = imageH;
-  let ops;
-  switch (b.id) {
-    case "feh":
-      ops = fehOps(mode, w, h, W, H, out);
-      break;
-    case "xwallpaper":
-      ops = xwallpaperOps(mode, w, h, W, H);
-      break;
-    case "gsettings":
-      ops = gnomeOps(mode, w, h, W, H, out, opts.screen || screenBounds(null, out));
-      break;
-    case "hyprpaper":
-      ops = hyprpaperOps(mode, w, h, W, H, out);
-      break;
-    case "swww":
-      ops = swwwOps(mode, w, h, W, H);
-      break;
-    case "plasma":
-      ops = plasmaOps(mode, w, h, W, H, out);
-      break;
-    default:
-      ops = fromSwaybg(mode, w, h, W, H);
-  }
-  return { bg, ops };
+  return { bg, ops: (SETTER_OPS[b.id] || fromSwaybg)(mode, w, h, W, H) };
 }
 
 /** Paints a placement onto a canvas that represents a W x H output buffer. */
-export function renderOps(canvas, bitmap, pl, bufferW, bufferH, imageW = bitmap?.width) {
+export function renderOps(canvas, bitmap, pl, bufferW, bufferH, imageW) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const cw = canvas.width;
@@ -504,9 +334,9 @@ export function renderOps(canvas, bitmap, pl, bufferW, bufferH, imageW = bitmap?
 // The browser never sees absolute paths, so folder images are assumed to live
 // in ~/Pictures. A path that starts with HOME_PREFIX is kept literal, so the
 // copied command expands it in the user's shell.
-export const HOME_PREFIX = "$HOME/";
+const HOME_PREFIX = "$HOME/";
 
-export function isHomePath(p) {
+function isHomePath(p) {
   return typeof p === "string" && p.startsWith(HOME_PREFIX);
 }
 
@@ -517,11 +347,6 @@ export function assumedImagePath(folderName, relPath) {
   return HOME_PREFIX + "Pictures/" + folderName + "/" + rel;
 }
 
-/** Double-quoted shell word that still expands $HOME: "$HOME/…" with the rest escaped. */
-function homeShellWord(p) {
-  return '"$HOME/' + p.slice(HOME_PREFIX.length).replace(/[\\"$`]/g, (c) => "\\" + c) + '"';
-}
-
 // --- Quoting -----------------------------------------------------------------
 
 // Paths (anything with "/") are always quoted, so copied commands look the
@@ -530,22 +355,19 @@ function isSimpleToken(s) {
   return /^[A-Za-z0-9._:@%+=,-]+$/.test(s);
 }
 
-/** POSIX shell word: bare when safe, else single-quoted. */
-export function shellWord(s) {
-  return isSimpleToken(String(s)) ? String(s) : shellQuote(s);
-}
-
-/** POSIX shell double-quoted string (escapes \ " $ `). */
-export function shellDoubleQuote(s) {
-  return '"' + String(s).replace(/[\\"$`]/g, (c) => "\\" + c) + '"';
+/** Escapes \ " $ ` for the inside of a POSIX double-quoted string. */
+function dqEscape(s) {
+  return String(s).replace(/[\\"$`]/g, (c) => "\\" + c);
 }
 
 /** Shell command line from argv; `style` "single" (default) or "double". */
-export function shellJoin(argv, style = "single") {
+function shellJoin(argv, style = "single") {
   return argv
     .map((a) => {
-      if (isHomePath(a)) return homeShellWord(a);
-      return isSimpleToken(String(a)) ? String(a) : style === "double" ? shellDoubleQuote(a) : shellQuote(a);
+      // A home path is double-quoted so that $HOME still expands.
+      if (isHomePath(a)) return `"${HOME_PREFIX}${dqEscape(a.slice(HOME_PREFIX.length))}"`;
+      if (isSimpleToken(String(a))) return String(a);
+      return style === "double" ? `"${dqEscape(a)}"` : shellQuote(a);
     })
     .join(" ");
 }
@@ -554,7 +376,7 @@ export function shellJoin(argv, style = "single") {
  * file:// URI for gsettings: percent-encodes everything except unreserved
  * characters and "/", so the result never needs shell or GVariant escaping.
  */
-export function fileUri(path) {
+function fileUri(path) {
   const bytes = new TextEncoder().encode(String(path));
   let out = "file://";
   for (const b of bytes) {
@@ -578,7 +400,7 @@ function gvariantArg(s) {
  * must use double-quoted words (sway's tokenizer treats `'` and `"` like a
  * shell does, so the parity of quotes stays intact).
  */
-export function swayExecEscape(shellCmd) {
+function swayExecEscape(shellCmd) {
   return String(shellCmd).replace(/\\/g, "\\\\").replace(/\$/g, "$$$$");
 }
 
@@ -588,7 +410,7 @@ export function swayExecEscape(shellCmd) {
  * token whose content, after sway's unescape, is the path with every shell
  * special character backslash-escaped for wordexp.
  */
-export function swayBgPath(path) {
+function swayBgPath(path) {
   if (isHomePath(path)) return '"$HOME/' + swayBgChars(path.slice(HOME_PREFIX.length)) + '"';
   return '"' + swayBgChars(path) + '"';
 }
@@ -610,7 +432,7 @@ function swayBgChars(path) {
 }
 
 /** Hyprlang value: `#` must be doubled (a single `#` starts a comment). */
-export function hyprlangEscape(s) {
+function hyprlangEscape(s) {
   return String(s).replace(/#/g, "##");
 }
 
@@ -620,7 +442,7 @@ export function hyprlangEscape(s) {
  * Validates a path for a backend/environment. Returns an error string or "".
  * Paths with control characters can't be written safely to any config file.
  */
-export function pathProblem(backendId, path) {
+function pathProblem(backendId, path) {
   if (!path) return "";
   if (/[\x00-\x1f\x7f]/.test(path)) return "the path contains control characters (e.g. a newline); rename the file";
   if (backendId === "plasma" && path.includes("'")) {
@@ -633,14 +455,13 @@ export function pathProblem(backendId, path) {
 }
 
 /** argv (or null) for backends that are one command. */
-export function commandArgv(backendId, { outputName, imagePath, mode, color, bin }) {
+function commandArgv(backendId, { imagePath, mode, color }) {
   const b = backendById(backendId);
   const c = normalizeHexColor(color);
-  const exe = bin || b.bin || b.id;
+  const exe = b.bin || b.id;
   switch (b.id) {
     case "swaybg": {
       const a = [exe];
-      if (outputName) a.push("-o", outputName);
       if (mode !== "solid_color" && imagePath) a.push("-i", imagePath, "-m", mode);
       a.push("-c", c);
       return a;
@@ -652,25 +473,16 @@ export function commandArgv(backendId, { outputName, imagePath, mode, color, bin
       return a;
     }
     case "xwallpaper":
-      return [exe, "--output", outputName || "all", b.modes[mode], imagePath];
+      return [exe, "--output", "all", b.modes[mode], imagePath];
     case "swww": {
-      if (mode === "solid_color") {
-        const a = [exe, "clear"];
-        if (outputName) a.push("-o", outputName);
-        a.push(c.slice(1));
-        return a;
-      }
-      const a = [exe, "img"];
-      if (outputName) a.push("-o", outputName);
-      a.push("--resize", b.modes[mode].split(" ")[1]);
+      if (mode === "solid_color") return [exe, "clear", c.slice(1)];
+      const a = [exe, "img", "--resize", b.modes[mode].split(" ")[1]];
       if (mode === "fit" || mode === "center") a.push("--fill-color", c.slice(1));
       a.push(imagePath);
       return a;
     }
     case "plasma":
       return [exe, "--fill-mode", b.modes[mode], imagePath];
-    default:
-      return null;
   }
 }
 
@@ -694,10 +506,10 @@ function gsettingsLines({ imagePath, mode, color }) {
   return lines.join("\n");
 }
 
-function hyprpaperConf({ outputName, imagePath, mode }) {
+function hyprpaperConf({ imagePath, mode }) {
   return [
     "wallpaper {",
-    `    monitor = ${outputName ? hyprlangEscape(outputName) : ""}`,
+    "    monitor = ",
     `    path = ${hyprlangEscape(imagePath || "")}`,
     `    fit_mode = ${backendById("hyprpaper").modes[mode]}`,
     "}",
@@ -719,7 +531,7 @@ export function formatCommand(backendId, opts) {
 function autostartArgv(backendId, opts) {
   const b = backendById(backendId);
   if (b.id === "gsettings" || b.id === "plasma") return null;
-  const exe = opts.bin || b.bin || b.id;
+  const exe = b.bin || b.id;
   if (b.id === "hyprpaper") return [exe];
   if (b.id === "swww") return [`${exe}-daemon`];
   return commandArgv(backendId, opts);
@@ -756,12 +568,11 @@ export function formatSnippet(envId, backendId, opts) {
     }
     case "sway-output": {
       if (b.id !== "swaybg") break; // only swaybg maps onto sway's own `output bg`
-      const target = opts.outputName ? (isSimpleToken(opts.outputName) ? opts.outputName : `"${opts.outputName.replace(/["\\]/g, "\\$&")}"`) : "*";
       const c = normalizeHexColor(opts.color);
       const text =
         opts.mode === "solid_color" || !opts.imagePath
-          ? `output ${target} bg ${c} solid_color`
-          : `output ${target} bg ${swayBgPath(opts.imagePath)} ${opts.mode} ${c}`;
+          ? `output * bg ${c} solid_color`
+          : `output * bg ${swayBgPath(opts.imagePath)} ${opts.mode} ${c}`;
       return { text, note: note + " sway spawns swaybg itself; apply with `swaymsg reload`." };
     }
     case "hyprland":
@@ -776,16 +587,13 @@ export function formatSnippet(envId, backendId, opts) {
         text: `${daemon ? "exec" : "exec_always"} --no-startup-id ${shellJoin(argv)}`,
         note: note + " i3 substitutes $variables you defined; keep them out of the path.",
       };
-    case "x11": {
-      const fehNote = b.id === "feh" ? " feh also writes ~/.fehbg, so `~/.fehbg &` works too." : "";
-      return { text: shellJoin(argv) + (daemon ? " &" : ""), note: note + fehNote };
-    }
+    case "x11":
     case "labwc":
     case "wayland":
-    case "kde":
-      return { text: shellJoin(argv) + (daemon ? " &" : ""), note };
-    default:
-      break;
+    case "kde": {
+      const fehNote = envId === "x11" && b.id === "feh" ? " feh also writes ~/.fehbg, so `~/.fehbg &` works too." : "";
+      return { text: shellJoin(argv) + (daemon ? " &" : ""), note: note + fehNote };
+    }
   }
   // sway (exec), and sway-output with a non-swaybg backend.
   const cmd = swayExecEscape(shellJoin(argv, "double"));

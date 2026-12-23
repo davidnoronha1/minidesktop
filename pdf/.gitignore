@@ -1,3 +1,4 @@
 dist/
+# Large PDFs generated for measurements.
 testdata/large/
 __pycache__/

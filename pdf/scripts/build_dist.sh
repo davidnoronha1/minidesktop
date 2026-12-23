@@ -75,6 +75,7 @@ done
 cp -p "$VENDOR/LICENSE" "$DIST/PDFJS_LICENSE"
 # The shared component system (Preact), from the monorepo's ui/ folder.
 cp -Rp "$ROOT/../ui" "$DIST/ui"
+rm -rf "$DIST/ui/pwa" "$DIST/ui/.gitignore" # build and test files, not part of the app
 
 # index.html: pdf.js's viewer with md-pdf's CSP, title and head entries.
 replace_text "$VENDOR/web/viewer.html" "../build/pdf.mjs" "./build/pdf.mjs" > "$TMP/index.1" || die "viewer.html changed"
@@ -101,16 +102,9 @@ CACHE="md-pdf-$(
 grep -q '["\\]' "$TMP/assets.txt" && die "asset names must not contain quotes or backslashes"
 COUNT=$(wc -l < "$TMP/assets.txt" | tr -d ' ')
 
-# asset-manifest.json, formatted as Python's json.dumps(indent=1) wrote it (no final newline).
-{
-  printf '{\n "cache": "%s",\n "assets": [\n' "$CACHE"
-  awk 'NR > 1 { printf ",\n" } { printf "  \"%s\"", $0 } END { printf "\n" }' "$TMP/assets.txt"
-  printf ' ]\n}'
-} > "$DIST/asset-manifest.json"
-
-# sw.js: the manifest inlined in the compact JSON form.
-MANIFEST_JSON=$(awk 'NR > 1 { printf ", " } { printf "\"%s\"", $0 } END { printf "" }' "$TMP/assets.txt")
+# sw.js: the manifest inlined as JSON.
+MANIFEST_JSON=$(awk 'NR > 1 { printf ", " } { printf "\"%s\"", $0 }' "$TMP/assets.txt")
 MANIFEST_JSON="{\"cache\": \"$CACHE\", \"assets\": [$MANIFEST_JSON]}"
-replace_text "$WEB/sw.js" "__MANIFEST__" "$MANIFEST_JSON" > "$DIST/sw.js" || die "__MANIFEST__ missing from sw.js"
+replace_text "$ROOT/../ui/pwa/sw.js" "__MANIFEST__" "$MANIFEST_JSON" > "$DIST/sw.js" || die "__MANIFEST__ missing from sw.js"
 
 echo "Assembled $DIST: $COUNT cached assets, cache $CACHE"

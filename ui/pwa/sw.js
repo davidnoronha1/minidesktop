@@ -1,7 +1,9 @@
-// md-pdf service worker. build_dist.py replaces __MANIFEST__ with {cache, assets}.
+// The service worker of the installed web apps. The build writes {cache, assets} into the constant
+// below; the cache name is "<app>-<hash of the contents>".
 // Every asset is precached at install; fetches are answered from the cache only, so the
 // installed app runs offline with no server. The page that is not cached is an error on purpose.
 const MANIFEST = __MANIFEST__;
+const PREFIX = MANIFEST.cache.slice(0, MANIFEST.cache.lastIndexOf("-") + 1);
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -17,7 +19,7 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((names) =>
-        Promise.all(names.filter((n) => n.startsWith("md-pdf-") && n !== MANIFEST.cache).map((n) => caches.delete(n)))
+        Promise.all(names.filter((n) => n.startsWith(PREFIX) && n !== MANIFEST.cache).map((n) => caches.delete(n)))
       )
       .then(() => self.clients.claim())
   );

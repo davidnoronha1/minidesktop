@@ -15,7 +15,7 @@ function Layer({ item, layer, place, className, onDone, onError }) {
   useLayoutEffect(() => {
     const abort = new AbortController();
     tiffDraw(item, layer.rect, canvas.current, { signal: abort.signal }).then(
-      () => onDone?.(layer.id),
+      () => onDone(layer.id),
       (err) => err.name !== "AbortError" && onError(err)
     );
     return () => abort.abort();

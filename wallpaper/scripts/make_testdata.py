@@ -20,6 +20,16 @@ import sys
 import zlib
 
 
+def save_png(path: Path, width: int, height: int, raw: bytes, level: int) -> None:
+    """Writes 8-bit RGB scanlines (each with its filter byte) as a PNG."""
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    idat = zlib.compress(raw, level=level)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b""))
+
+
 def write_png(path: Path, width: int, height: int, pixel_fn) -> None:
     raw = bytearray()
     for y in range(height):
@@ -27,15 +37,7 @@ def write_png(path: Path, width: int, height: int, pixel_fn) -> None:
         for x in range(width):
             r, g, b = pixel_fn(x, y, width, height)
             raw.extend((r & 0xFF, g & 0xFF, b & 0xFF))
-
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
-
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    idat = zlib.compress(bytes(raw), level=6)
-    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
-    path.write_bytes(png)
+    save_png(path, width, height, raw, 6)
 
 
 def write_png_fast(path: Path, width: int, height: int, top_rgb, bot_rgb, accent_rgb, grid_step: int = 0) -> None:
@@ -44,7 +46,7 @@ def write_png_fast(path: Path, width: int, height: int, top_rgb, bot_rgb, accent
     tr, tg, tb = top_rgb
     br, bg, bb = bot_rgb
     ar, ag, ab = accent_rgb
-    cx, cy = width // 2, height // 2
+    cx = width // 2
     rad = max(12, min(width, height) // 5)
     rad2 = rad * rad
     for y in range(height):
@@ -53,10 +55,6 @@ def write_png_fast(path: Path, width: int, height: int, top_rgb, bot_rgb, accent
         g0 = int(tg + (bg - tg) * t)
         b0 = int(tb + (bb - tb) * t)
         row = bytearray(1 + width * 3)
-        dy = y - cy
-        dy2 = dy * dy
-        # Subtle mountain-like horizon wave
-        horizon = int(height * (0.64 + 0.08 * ((y * 0 + ((x := 0))))) )
         for x in range(width):
             idx = 1 + x * 3
             r, g, b = r0, g0, b0
@@ -75,75 +73,32 @@ def write_png_fast(path: Path, width: int, height: int, top_rgb, bot_rgb, accent
             row[idx + 1] = g
             row[idx + 2] = b
         rows.append(bytes(row))
-    raw = b"".join(rows)
-
-    def chunk(tag: bytes, data: bytes) -> bytes:
-        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
-
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    idat = zlib.compress(raw, level=4)
-    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b""))
+    save_png(path, width, height, b"".join(rows), 4)
 
 
-def write_lossless_webp(path: Path, width: int, height: int, rgb=(94, 129, 172)) -> None:
-    """Create a real lossless WebP image via PIL if available, else a minimal valid VP8L 1-color WebP."""
-    try:
-        from PIL import Image
-        img = Image.new("RGB", (width, height), rgb)
-        img.save(path, "WEBP")
-        return
-    except Exception:
-        pass
-    # Fallback: valid lossless VP8L WebP header + single-color image via ffmpeg/cwebp if installed
-    import shutil, subprocess, tempfile
-    if shutil.which("cwebp"):
-        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
-            tmp_png = Path(tf.name)
-        write_png_fast(tmp_png, width, height, (60, 90, 150), (30, 35, 60), (235, 203, 139))
-        subprocess.run(["cwebp", "-quiet", str(tmp_png), "-o", str(path)], check=True)
-        tmp_png.unlink(missing_ok=True)
-        return
-    if shutil.which("ffmpeg"):
-        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
-            tmp_png = Path(tf.name)
-        write_png_fast(tmp_png, width, height, (60, 90, 150), (30, 35, 60), (235, 203, 139))
-        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(tmp_png), str(path)], check=True)
-        tmp_png.unlink(missing_ok=True)
-        return
-    # Minimal hand-crafted valid VP8L solid-color WebP (1-pixel-coded? No: store valid VP8X header + VP8L fallback)
-    # Better: create a minimal valid VP8L with literal ARGB encoding using Python bitwriter.
-    def write_solid_vp8l(w: int, h: int, r: int, g: int, b: int) -> bytes:
-        # VP8L bitstream: header (signature 0x2f + 14b w-1 + 14b h-1 + 1b alpha + 3b version=0)
-        # followed by: 1b no transforms, 1b no color cache, 1b single meta huffman,
-        # 5 simple 1-symbol huffman codes (green=g, r=r, b=b, a=255, dist=0) -> wait, 1x1 literal repeats?
-        # Even simpler: use 5 simple 1-symbol trees, no LZ77 needed: emits (r,g,b,a) w*h times with 0 bits per pixel!
-        bits = []
-        def push(val: int, n: int):
-            for i in range(n):
-                bits.append((val >> i) & 1)
-        push(0, 1)  # transform_present = 0
-        push(0, 1)  # use_color_cache = 0
-        push(0, 1)  # use_meta_prefix = 0
-        for sym in (g, r, b, 255, 0):
-            push(1, 1)    # is_simple = 1
-            push(0, 1)    # num_symbols - 1 = 0 (1 symbol)
-            push(1, 1)    # is_first_8bits = 1
-            push(sym, 8)
-        # Pack bits LSB-first
-        payload = bytearray()
-        for i in range(0, len(bits), 8):
-            byte = 0
-            for j in range(min(8, len(bits) - i)):
-                byte |= bits[i + j] << j
-            payload.append(byte)
-        header = struct.pack("<BI", 0x2F, (w - 1) | ((h - 1) << 14) | (0 << 28) | (0 << 29))
-        vp8l_data = header + bytes(payload)
-        pad = b"\x00" if len(vp8l_data) & 1 else b""
-        riff_body = b"WEBP" + b"VP8L" + struct.pack("<I", len(vp8l_data)) + vp8l_data + pad
-        return b"RIFF" + struct.pack("<I", len(riff_body)) + riff_body
+def write_lossless_webp(path: Path, width: int, height: int, rgb) -> None:
+    """A single-colour lossless (VP8L) WebP. Each channel has a one-symbol Huffman code, so the
+    pixels themselves take no bits."""
+    bits, count = 0, 0
 
-    path.write_bytes(write_solid_vp8l(width, height, rgb[0], rgb[1], rgb[2]))
+    def push(value: int, n: int):
+        nonlocal bits, count
+        bits |= value << count
+        count += n
+
+    push(width - 1, 14)
+    push(height - 1, 14)
+    push(0, 1 + 3)  # no alpha, version 0
+    push(0, 3)  # no transform, no colour cache, no meta prefix codes
+    r, g, b = rgb
+    for symbol in (g, r, b, 255, 0):  # green, red, blue, alpha, distance
+        push(1, 1)  # simple code
+        push(0, 1)  # of one symbol
+        push(1, 1)  # given in 8 bits
+        push(symbol, 8)
+    data = b"\x2f" + bits.to_bytes((count + 7) // 8, "little")
+    body = b"WEBP" + b"VP8L" + struct.pack("<I", len(data)) + data + bytes(len(data) & 1)
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
 
 
 def main() -> int:

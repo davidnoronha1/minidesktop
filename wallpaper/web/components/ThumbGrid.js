@@ -91,7 +91,7 @@ function ThumbCard({ item, observe, onOpen }) {
       <div class="thumb-name">${item.relPath}</div>
       <div class="thumb-meta">
         <span class="thumb-dims">${status === "ready" ? (item.dims ? `${item.dims.width}×${item.dims.height}` : "—") : ""}</span>
-        <span class="thumb-size">${status === "ready" ? formatBytes(item.size) : ""}</span>
+        <span>${status === "ready" ? formatBytes(item.size) : ""}</span>
       </div>
     </div>
   </button>`;
