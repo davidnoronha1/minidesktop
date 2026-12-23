@@ -5,10 +5,8 @@ import concurrent.futures
 import os
 import random
 import shutil
-import stat
 import struct
 import subprocess
-import sys
 import tarfile
 import tempfile
 import time
@@ -84,7 +82,6 @@ def umount_archive(target):
 def make_mock_dialog(bin_dir, responses):
     """Create a fake md-dialog script on PATH that reads lines from state file."""
     state_file = os.path.join(bin_dir, "pw_state")
-    log_file = os.path.join(bin_dir, "dialog.log")
     with open(state_file, "w") as f:
         for r in responses:
             f.write(r + "\n")
@@ -93,8 +90,6 @@ def make_mock_dialog(bin_dir, responses):
         f.write(f"""#!/usr/bin/env python3
 import sys, os
 args = sys.argv[1:]
-with open({log_file!r}, 'a') as lf:
-    lf.write(' '.join(args) + '\\n')
 if '--password' in args:
     with open({state_file!r}, 'r') as sf:
         lines = sf.read().splitlines()
@@ -128,7 +123,6 @@ if '--file-selection' in args:
 sys.exit(0)
 """)
     os.chmod(script, 0o755)
-    return script, log_file
 
 
 def verify_tree(mp, expected):
@@ -147,10 +141,10 @@ def test_all():
     results = []
     latency_info = {}
 
-    def record(name, ok, detail=""):
-        results.append((name, ok, detail))
-        status = "PASS" if ok else "FAIL"
-        print(f"  [{status}] {name}" + (f" -- {detail}" if detail else ""))
+    def record(name, detail=""):
+        # A failing check raises, so only passes are recorded.
+        results.append(name)
+        print(f"  [PASS] {name}" + (f" -- {detail}" if detail else ""))
 
     try:
         # Prepare isolated XDG_RUNTIME_DIR inside tmp so we never clutter user's runtime dir
@@ -221,7 +215,7 @@ def test_all():
             out_path = os.path.join(fix_dir, f"sample{ext}")
             assert os.path.isfile(out_path), f"Missing created archive: {out_path}"
             format_archives[fmt] = out_path
-            record(f"create {fmt}", True, f"{os.path.getsize(out_path)} bytes")
+            record(f"create {fmt}", f"{os.path.getsize(out_path)} bytes")
 
         # Create .tar.zst using pure-Python raw zstd frame wrapping tar
         tar_buf = io.BytesIO()
@@ -234,7 +228,7 @@ def test_all():
         with open(zst_tar_path, "wb") as f:
             f.write(make_raw_zstd_frame(tar_buf.getvalue()))
         format_archives["tar.zst"] = zst_tar_path
-        record("fixture tar.zst (raw zstd frame)", True, f"{os.path.getsize(zst_tar_path)} bytes")
+        record("fixture tar.zst (raw zstd frame)", f"{os.path.getsize(zst_tar_path)} bytes")
 
         # Single-file .gz / .bz2 / .xz / .zst fixtures
         import gzip, bz2, lzma
@@ -280,8 +274,8 @@ def test_all():
                             assert nf.read() == files["hello.txt"]
                     finally:
                         umount_archive(nmp)
-                    record("nested archive mount", True)
-                record(f"mount+verify+EROFS+seek {fmt}", True)
+                    record("nested archive mount")
+                record(f"mount+verify+EROFS+seek {fmt}")
             finally:
                 umount_archive(mp)
 
@@ -296,7 +290,7 @@ def test_all():
                 with open(os.path.join(mp, entries[0]), "rb") as f:
                     got = f.read()
                 assert got == single_payload, f"{ext} mismatch: {len(got)} vs {len(single_payload)}"
-                record(f"single-file {ext}", True, f"{len(got)} bytes")
+                record(f"single-file {ext}", f"{len(got)} bytes")
             finally:
                 umount_archive(mp)
 
@@ -311,7 +305,7 @@ def test_all():
                 for fut in concurrent.futures.as_completed(futs):
                     rel, got = fut.result()
                     assert got == files[rel], f"Concurrent mismatch for {rel}"
-            record("concurrent reads (zip, 4+ threads)", True)
+            record("concurrent reads (zip, 4+ threads)")
         finally:
             umount_archive(mp)
 
@@ -331,7 +325,7 @@ def test_all():
                     t_full = (time.monotonic() - t0) * 1000.0
                 assert first + rest == large_bytes, f"Large mismatch for {fmt}"
                 latency_info[fmt] = (t_first, t_full)
-                record(f"streaming read 8MiB ({fmt})", True, f"first 64KiB={t_first:.1f}ms, full={t_full:.1f}ms")
+                record(f"streaming read 8MiB ({fmt})", f"first 64KiB={t_first:.1f}ms, full={t_full:.1f}ms")
             finally:
                 umount_archive(mp)
 
@@ -343,7 +337,7 @@ def test_all():
         mp = mount_archive(empty_zip, env=base_env)
         try:
             assert os.listdir(mp) == [], f"Expected empty dir, got {os.listdir(mp)}"
-            record("empty archive (zip)", True)
+            record("empty archive (zip)")
         finally:
             umount_archive(mp)
 
@@ -362,7 +356,7 @@ def test_all():
         mp = mount_archive(part1, env=base_env)
         try:
             verify_tree(mp, files)
-            record("split .7z.001 mount+verify", True)
+            record("split .7z.001 mount+verify")
         finally:
             umount_archive(mp)
 
@@ -370,7 +364,7 @@ def test_all():
         mp = mount_archive(part2, env=base_env)
         try:
             verify_tree(mp, files)
-            record("split .7z.002 redirects to .001", True)
+            record("split .7z.002 redirects to .001")
         finally:
             umount_archive(mp)
 
@@ -379,7 +373,7 @@ def test_all():
         run([BIN, "extract", "--no-dialog", "--to", ext_split, part1, part2], env=base_env, check=True)
         assert os.listdir(ext_split).count("hello.txt") == 1
         assert not os.path.exists(os.path.join(ext_split, "hello.txt.1")), "Should not extract twice!"
-        record("split dedup selection extracts once", True)
+        record("split dedup selection extracts once")
 
         # Missing volume error (only .002, no .001)
         miss_dir = os.path.join(base_tmp, "miss1")
@@ -388,7 +382,7 @@ def test_all():
         p = run([BIN, "extract", "--no-dialog", "--to", miss_dir, os.path.join(miss_dir, "only.7z.002")], env=base_env)
         err_txt = p.stderr.decode(errors="replace")
         assert p.returncode != 0 and "only.7z.001" in err_txt, f"Bad missing-first msg: {err_txt}"
-        record("missing first volume error", True, err_txt.strip())
+        record("missing first volume error", err_txt.strip())
 
         # Missing middle volume gap (.001 + .003, missing .002)
         gap_dir = os.path.join(base_tmp, "gap")
@@ -400,7 +394,7 @@ def test_all():
         p = run([BIN, "extract", "--no-dialog", "--to", gap_dir, os.path.join(gap_dir, "gap.7z.001")], env=base_env)
         err_txt = p.stderr.decode(errors="replace")
         assert p.returncode != 0 and "gap.7z.002" in err_txt, f"Bad gap msg: {err_txt}"
-        record("missing middle volume error", True, err_txt.strip())
+        record("missing middle volume error", err_txt.strip())
 
         # ---- 7. Password tests (via mock md-dialog, zero passwords in argv!) ----
         pw_secret = "s3cr3t-P@ss!"
@@ -421,55 +415,55 @@ def test_all():
         # Verify list sees encrypted flag on enc.zip and enc.7z
         lp = run([BIN, "list", enc_zip], env=base_env, check=True)
         assert "encrypted" in lp.stdout.decode(), f"enc.zip should show encrypted flag: {lp.stdout.decode()}"
-        record("encrypted zip detection (list)", True)
+        record("encrypted zip detection (list)")
 
         lp = run([BIN, "list", enc_7z], env=base_env, check=True)
         assert "encrypted" in lp.stdout.decode(), f"enc.7z should show encrypted flag: {lp.stdout.decode()}"
-        record("encrypted 7z detection (list)", True)
+        record("encrypted 7z detection (list)")
 
         # Helper to make env with mock md-dialog
         def mock_env(responses, tag):
             mdir = os.path.join(base_tmp, f"mdlg_{tag}")
             os.makedirs(mdir, exist_ok=True)
-            _, lf = make_mock_dialog(mdir, responses)
+            make_mock_dialog(mdir, responses)
             e = os.environ.copy()
             e["XDG_RUNTIME_DIR"] = rt_dir
             e["PATH"] = f"{mdir}:{e.get('PATH', '')}"
-            return e, lf
+            return e
 
         # enc.zip: lazy prompt on first read via FUSE, retry on wrong password
-        e_zip, _ = mock_env(["wrongpw", pw_secret], "zip")
+        e_zip = mock_env(["wrongpw", pw_secret], "zip")
         mp = mount_archive(enc_zip, env=e_zip)
         try:
             with open(os.path.join(mp, "hello.txt"), "rb") as f:
                 assert f.read() == files["hello.txt"]
-            record("enc.zip AES lazy prompt + wrong-pw retry (FUSE)", True)
+            record("enc.zip AES lazy prompt + wrong-pw retry (FUSE)")
         finally:
             umount_archive(mp)
 
         # enc_he.7z: header-encrypted prompts at mount time, retry on wrong password
-        e_he, _ = mock_env(["bad1", pw_secret], "7z_he")
+        e_he = mock_env(["bad1", pw_secret], "7z_he")
         mp = mount_archive(enc_7z_he, env=e_he)
         try:
             with open(os.path.join(mp, "hello.txt"), "rb") as f:
                 assert f.read() == files["hello.txt"]
-            record("enc_he.7z header-encrypted upfront prompt + retry (FUSE)", True)
+            record("enc_he.7z header-encrypted upfront prompt + retry (FUSE)")
         finally:
             umount_archive(mp)
 
         # enc_he.7z: cancel cleanly
-        e_cancel, _ = mock_env(["__CANCEL__"], "cancel")
+        e_cancel = mock_env(["__CANCEL__"], "cancel")
         p = run([BIN, "mount", enc_7z_he], env=e_cancel, timeout=10)
         assert p.returncode != 0, "Cancelled password should fail mount"
-        record("enc_he.7z password cancel cleanly", True)
+        record("enc_he.7z password cancel cleanly")
 
         # enc.7z: extract via mock dialog
-        e_ext, _ = mock_env(["bad", pw_secret], "ext7z")
+        e_ext = mock_env(["bad", pw_secret], "ext7z")
         ext_pw = os.path.join(base_tmp, "ext_pw")
         run([BIN, "extract", "--to", ext_pw, enc_7z], env=e_ext, check=True)
         with open(os.path.join(ext_pw, "hello.txt"), "rb") as f:
             assert f.read() == files["hello.txt"]
-        record("enc.7z extract with dialog retry", True)
+        record("enc.7z extract with dialog retry")
 
         # ---- 8. Safety tests: path traversal & symlink escape ----
         evil_zip = os.path.join(fix_dir, "evil.zip")
@@ -486,7 +480,7 @@ def test_all():
         mp = mount_archive(evil_zip, env=base_env)
         try:
             assert os.listdir(mp) == ["safe.txt"], f"Evil zip exposed: {os.listdir(mp)}"
-            record("path-traversal zip rejected (extract + FUSE)", True)
+            record("path-traversal zip rejected (extract + FUSE)")
         finally:
             umount_archive(mp)
 
@@ -510,7 +504,7 @@ def test_all():
         os.makedirs(sym_out)
         run([BIN, "extract", "--no-dialog", "--to", sym_out, evil_tar], env=base_env)
         assert not os.path.exists(outside_target), "Symlink escape wrote outside target!"
-        record("symlink-escape tar blocked", True)
+        record("symlink-escape tar blocked")
 
         # ---- 9. Smart extract (--here single vs multi, non-clashing) ----
         single_zip = os.path.join(fix_dir, "single_top.zip")
@@ -526,7 +520,7 @@ def test_all():
         # Multi top-level goes into named folder
         run([BIN, "extract", "--no-dialog", "--here", "--folder", here_dir, format_archives["zip"]], env=base_env, check=True)
         assert os.path.isdir(os.path.join(here_dir, "sample"))
-        record("smart extract (--here single, non-clash, multi)", True)
+        record("smart extract (--here single, non-clash, multi)")
 
         # ---- 10. Idle auto-unmount test ----
         mp_idle = mount_archive(format_archives["zip"], env=base_env, idle_timeout=2)
@@ -540,26 +534,26 @@ def test_all():
                 break
             time.sleep(0.5)
         assert unmounted, "Idle mount did not auto-unmount"
-        record("idle auto-unmount (2s timeout)", True)
+        record("idle auto-unmount (2s timeout)")
 
         # ---- 11. .tap script test ----
         tap_dir = os.path.join(base_tmp, "tap_test")
         os.makedirs(tap_dir)
-        e_tap, _ = mock_env([tap_dir], "tap")
+        e_tap = mock_env([tap_dir], "tap")
         e_tap["PATH"] = f"{os.path.dirname(BIN)}:{e_tap['PATH']}"
         run([TAP, "extract-here", tap_dir, single_zip], env=e_tap, check=True)
         assert os.path.isfile(os.path.join(tap_dir, "hello.txt"))
         tap_to = os.path.join(base_tmp, "tap_to")
         os.makedirs(tap_to)
-        e_tap2, _ = mock_env([tap_to], "tap2")
+        e_tap2 = mock_env([tap_to], "tap2")
         e_tap2["PATH"] = f"{os.path.dirname(BIN)}:{e_tap2['PATH']}"
         run([TAP, "extract-to", tap_dir, single_zip], env=e_tap2, check=True)
         assert os.path.isfile(os.path.join(tap_to, "hello.txt"))
-        e_tap3, _ = mock_env([], "tap3")
+        e_tap3 = mock_env([], "tap3")
         e_tap3["PATH"] = f"{os.path.dirname(BIN)}:{e_tap3['PATH']}"
         run([TAP, "create", tap_dir, os.path.join(src_dir, "hello.txt")], env=e_tap3, check=True)
         assert os.path.isfile(os.path.join(tap_dir, "tap_out.zip"))
-        record("md-archive.tap (extract-here, extract-to, create)", True)
+        record("md-archive.tap (extract-here, extract-to, create)")
 
         # ---- 12. Fuzz / corruption resilience ----
         rng_f = random.Random(12345)
@@ -591,17 +585,14 @@ def test_all():
                 p = run([BIN, "list", fpath], env=base_env, timeout=5)
                 assert p.returncode >= 0, f"Crash (signal {p.returncode}) on {fpath}"
                 fuzz_cases += 1
-        record(f"fuzz/corruption resilience ({fuzz_cases} cases)", True)
+        record(f"fuzz/corruption resilience ({fuzz_cases} cases)")
 
         print("\n=== SUMMARY ===")
-        passed = sum(1 for _, ok, _ in results if ok)
-        print(f"Passed: {passed}/{len(results)}")
+        print(f"Passed: {len(results)}/{len(results)}")
         if latency_info:
             print("Streaming latency (8 MiB file):")
             for fmt, (t1, tf) in latency_info.items():
                 print(f"  {fmt:8s}: first 64 KiB = {t1:.1f} ms, full read = {tf:.1f} ms")
-        if passed != len(results):
-            sys.exit(1)
 
     finally:
         # Ensure nothing remains mounted under base_tmp

@@ -33,12 +33,8 @@ pub const Cond = struct {
         _ = c.pthread_cond_destroy(&self.inner);
     }
 
-    pub fn wait(self: *Cond, mu: *Mutex) void {
-        _ = c.pthread_cond_wait(&self.inner, &mu.inner);
-    }
-
-    /// Returns true if timed out, false if signalled.
-    pub fn timedWaitMs(self: *Cond, mu: *Mutex, timeout_ms: u64) bool {
+    /// Waits for a broadcast or for `timeout_ms`, whichever comes first.
+    pub fn timedWaitMs(self: *Cond, mu: *Mutex, timeout_ms: u64) void {
         var ts: c.struct_timespec = undefined;
         _ = c.clock_gettime(c.CLOCK_REALTIME, &ts);
         const add_sec: i64 = @intCast(timeout_ms / 1000);
@@ -49,12 +45,7 @@ pub const Cond = struct {
             ts.tv_sec += 1;
             ts.tv_nsec -= 1_000_000_000;
         }
-        const rc = c.pthread_cond_timedwait(&self.inner, &mu.inner, &ts);
-        return rc == c.ETIMEDOUT;
-    }
-
-    pub fn signal(self: *Cond) void {
-        _ = c.pthread_cond_signal(&self.inner);
+        _ = c.pthread_cond_timedwait(&self.inner, &mu.inner, &ts);
     }
 
     pub fn broadcast(self: *Cond) void {

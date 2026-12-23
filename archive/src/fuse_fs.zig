@@ -14,9 +14,9 @@ const zutil = @import("zutil.zig");
 
 const c = @import("c");
 
-const S_IFDIR: u32 = 0o040000;
-const S_IFREG: u32 = 0o100000;
-const S_IFLNK: u32 = 0o120000;
+const S_IFDIR = std.os.linux.S.IFDIR;
+const S_IFREG = std.os.linux.S.IFREG;
+const S_IFLNK = std.os.linux.S.IFLNK;
 
 const ATTR_TIMEOUT: f64 = 60.0;
 const ENTRY_TIMEOUT: f64 = 60.0;
@@ -45,11 +45,12 @@ const ActiveReq = struct {
     server: *FuseServer,
 };
 
+/// libfuse worker threads serving requests.
+const max_threads = 8;
+
 pub const ServerOptions = struct {
-    idle_timeout_sec: u64 = 0, // 0 = no auto-unmount
-    num_workers: usize = 8,
-    cache_cap: u64 = safety.Limits.default_cache_cap,
-    allow_dialog: bool = true,
+    idle_timeout_sec: u64, // 0 = no auto-unmount
+    cache_cap: u64,
 };
 
 pub const FuseServer = struct {
@@ -85,7 +86,6 @@ pub const FuseServer = struct {
             cache_dir,
             opts.cache_cap,
             initial_password,
-            opts.allow_dialog,
         );
         errdefer cm.deinit();
 
@@ -132,7 +132,7 @@ pub const FuseServer = struct {
             0,
         );
         defer self.allocator.free(opts);
-        const mp_z = try zutil.dupeZ(self.allocator, self.mountpoint);
+        const mp_z = try self.allocator.dupeSentinel(u8, self.mountpoint, 0);
         defer self.allocator.free(mp_z);
 
         if (c.fuse_opt_add_arg(&args, "md-archive") != 0) return error.OutOfMemory;
@@ -173,7 +173,7 @@ pub const FuseServer = struct {
         const se = self.session orelse return;
         const cfg = c.fuse_loop_cfg_create() orelse return;
         defer c.fuse_loop_cfg_destroy(cfg);
-        c.fuse_loop_cfg_set_max_threads(cfg, @intCast(@max(@as(usize, 2), self.opts.num_workers)));
+        c.fuse_loop_cfg_set_max_threads(cfg, max_threads);
 
         var watchdog: ?std.Thread = null;
         if (self.opts.idle_timeout_sec > 0) {
@@ -187,16 +187,12 @@ pub const FuseServer = struct {
         if (watchdog) |t| t.join();
     }
 
-    fn touch(self: *FuseServer) void {
-        self.last_activity_ms.store(sync.monotonicMs(), .release);
-    }
-
     fn createInode(self: *FuseServer, parent: u64, name: []const u8, kind: NodeKind, mode: u32) !*Inode {
         const node = try self.allocator.create(Inode);
         node.* = .{
             .id = self.inodes.items.len,
             .parent = parent,
-            .name = try zutil.dupeZ(self.allocator, name),
+            .name = try self.allocator.dupeSentinel(u8, name, 0),
             .kind = kind,
             .mode = mode,
             .child_map = std.StringHashMap(u64).init(self.allocator),
@@ -221,10 +217,10 @@ pub const FuseServer = struct {
     }
 
     fn buildTree(self: *FuseServer, archive: *const sz.Archive) !void {
-        for (archive.entries()) |e| {
+        for (archive.entries) |e| {
             if (e.unsafe_path or e.path.len == 0) continue;
             // Enforce bomb sanity check on advertised size
-            if (safety.checkEntrySize(e.size)) |_| {} else |_| continue;
+            if (e.size > safety.Limits.max_single_entry_size) continue;
 
             var parent_id: u64 = 1;
             var it = std.mem.splitScalar(u8, e.path, '/');
@@ -414,22 +410,12 @@ const ENODATA: c_int = @intCast(c.ENODATA);
 
 fn serverOf(req: c.fuse_req_t) *FuseServer {
     const s: *FuseServer = @ptrCast(@alignCast(c.fuse_req_userdata(req)));
-    s.touch();
+    s.last_activity_ms.store(sync.monotonicMs(), .release);
     return s;
 }
 
 fn replyErr(req: c.fuse_req_t, errno_val: c_int) void {
     _ = c.fuse_reply_err(req, errno_val);
-}
-
-const OpenBehaviour = struct {
-    keep_cache: bool = false,
-    direct_io: bool = false,
-    cache_readdir: bool = false,
-};
-
-fn replyOpen(req: c.fuse_req_t, fh: u64, b: OpenBehaviour) void {
-    _ = c.md_reply_open(req, fh, @intFromBool(b.keep_cache), @intFromBool(b.direct_io), @intFromBool(b.cache_readdir));
 }
 
 fn replyBuf(req: c.fuse_req_t, data: []const u8) void {
@@ -470,7 +456,7 @@ fn opReadlink(req: c.fuse_req_t, ino: c.fuse_ino_t) callconv(.c) void {
     const s = serverOf(req);
     const node = s.getInode(ino) orelse return replyErr(req, ENOENT);
     if (node.kind != .symlink) return replyErr(req, EINVAL);
-    const target = zutil.dupeZ(s.allocator, node.symlink_target) catch return replyErr(req, EIO);
+    const target = s.allocator.dupeSentinel(u8, node.symlink_target, 0) catch return replyErr(req, EIO);
     defer s.allocator.free(target);
     _ = c.fuse_reply_readlink(req, target.ptr);
 }
@@ -480,7 +466,7 @@ fn opOpendir(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info
     const s = serverOf(req);
     const node = s.getInode(ino) orelse return replyErr(req, ENOENT);
     if (node.kind != .dir) return replyErr(req, ENOTDIR);
-    replyOpen(req, node.id, .{ .cache_readdir = true });
+    _ = c.md_reply_open(req, node.id, 0, 0, 1);
 }
 
 fn opReaddir(req: c.fuse_req_t, ino: c.fuse_ino_t, size: usize, off: c.off_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
@@ -501,7 +487,7 @@ fn opOpen(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info) c
     }
     const node = s.getInode(ino) orelse return replyErr(req, ENOENT);
     if (node.kind == .dir) return replyErr(req, EISDIR);
-    replyOpen(req, node.id, .{ .keep_cache = node.has_size, .direct_io = !node.has_size });
+    _ = c.md_reply_open(req, node.id, @intFromBool(node.has_size), @intFromBool(!node.has_size), 0);
 }
 
 fn opRead(req: c.fuse_req_t, ino: c.fuse_ino_t, size: usize, off: c.off_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
@@ -515,14 +501,6 @@ fn opRelease(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info
     _ = fi;
     _ = serverOf(req);
     replyErr(req, 0);
-}
-
-fn opReleasedir(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
-    opRelease(req, ino, fi);
-}
-
-fn opFlush(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
-    opRelease(req, ino, fi);
 }
 
 fn opStatfs(req: c.fuse_req_t, ino: c.fuse_ino_t) callconv(.c) void {
@@ -681,8 +659,8 @@ fn lowlevelOps() c.struct_fuse_lowlevel_ops {
     ops.open = opOpen;
     ops.read = opRead;
     ops.release = opRelease;
-    ops.releasedir = opReleasedir;
-    ops.flush = opFlush;
+    ops.releasedir = opRelease;
+    ops.flush = opRelease;
     ops.statfs = opStatfs;
     ops.access = opAccess;
     ops.getxattr = opGetxattr;

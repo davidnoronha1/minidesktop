@@ -21,59 +21,63 @@ fn addFuse(b: *std.Build, m: *std.Build.Module, flags: []const []const u8) void 
     m.linkSystemLibrary("fuse3", .{});
 }
 
+const common_flags = [_][]const u8{
+    "-D_REENTRANT",
+    "-D_FILE_OFFSET_BITS=64",
+    "-D_LARGEFILE_SOURCE",
+    "-DZ7_EXTERNAL_CODECS",
+    "-fPIC",
+    "-fno-sanitize=undefined",
+    "-Wno-everything",
+};
+const c_flags_base = common_flags;
+const cpp_flags_base = [_][]const u8{"-std=c++17"} ++ common_flags;
+const no_rar_flags = [_][]const u8{ "-DDISABLE_RAR", "-DDISABLE_RAR_COMPRESS" };
+
+/// Adds the vendored 7-Zip sources and the C shim over them.
+fn addSevenZip(b: *std.Build, m: *std.Build.Module, c_flags: []const []const u8, cpp_flags: []const []const u8, enable_rar: bool) void {
+    const root = b.path(sevenzip_root);
+    m.addIncludePath(b.path(sevenzip_root ++ "/CPP/7zip/Bundles/Format7zF"));
+    m.addCSourceFiles(.{ .root = root, .files = sz.c_sources, .flags = c_flags });
+    m.addCSourceFiles(.{ .root = root, .files = sz.cpp_sources, .flags = cpp_flags });
+    if (enable_rar) m.addCSourceFiles(.{ .root = root, .files = sz.rar_cpp_sources, .flags = cpp_flags });
+    m.addCSourceFiles(.{ .files = &.{"src/shim.cpp"}, .flags = cpp_flags });
+}
+
+const AppOptions = struct {
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+    c_mod: *std.Build.Module,
+    c_flags: []const []const u8,
+    cpp_flags: []const []const u8,
+    enable_rar: bool,
+};
+
+/// The md-archive root module, shared by the executable and the unit tests.
+fn appModule(b: *std.Build, o: AppOptions) *std.Build.Module {
+    const m = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = o.target,
+        .optimize = o.optimize,
+        .link_libc = true,
+        .link_libcpp = true,
+    });
+    m.addIncludePath(b.path("src"));
+    m.addImport("c", o.c_mod);
+    addFuse(b, m, o.c_flags);
+    addSevenZip(b, m, o.c_flags, o.cpp_flags, o.enable_rar);
+    m.linkSystemLibrary("pthread", .{});
+    m.linkSystemLibrary("dl", .{});
+    return m;
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const enable_rar = b.option(bool, "rar", "Include RAR codecs/handlers (LGPL + unRAR restriction)") orelse true;
 
-    const c_flags_base: []const []const u8 = &.{
-        "-D_REENTRANT",
-        "-D_FILE_OFFSET_BITS=64",
-        "-D_LARGEFILE_SOURCE",
-        "-DZ7_EXTERNAL_CODECS",
-        "-fPIC",
-        "-fno-sanitize=undefined",
-        "-Wno-everything",
-    };
-
-    const c_flags_norar: []const []const u8 = &.{
-        "-D_REENTRANT",
-        "-D_FILE_OFFSET_BITS=64",
-        "-D_LARGEFILE_SOURCE",
-        "-DZ7_EXTERNAL_CODECS",
-        "-DDISABLE_RAR",
-        "-DDISABLE_RAR_COMPRESS",
-        "-fPIC",
-        "-fno-sanitize=undefined",
-        "-Wno-everything",
-    };
-
-    const cpp_flags_base: []const []const u8 = &.{
-        "-std=c++17",
-        "-D_REENTRANT",
-        "-D_FILE_OFFSET_BITS=64",
-        "-D_LARGEFILE_SOURCE",
-        "-DZ7_EXTERNAL_CODECS",
-        "-fPIC",
-        "-fno-sanitize=undefined",
-        "-Wno-everything",
-    };
-
-    const cpp_flags_norar: []const []const u8 = &.{
-        "-std=c++17",
-        "-D_REENTRANT",
-        "-D_FILE_OFFSET_BITS=64",
-        "-D_LARGEFILE_SOURCE",
-        "-DZ7_EXTERNAL_CODECS",
-        "-DDISABLE_RAR",
-        "-DDISABLE_RAR_COMPRESS",
-        "-fPIC",
-        "-fno-sanitize=undefined",
-        "-Wno-everything",
-    };
-
-    const c_flags = if (enable_rar) c_flags_base else c_flags_norar;
-    const cpp_flags = if (enable_rar) cpp_flags_base else cpp_flags_norar;
+    const c_flags: []const []const u8 = if (enable_rar) &c_flags_base else &(c_flags_base ++ no_rar_flags);
+    const cpp_flags: []const []const u8 = if (enable_rar) &cpp_flags_base else &(cpp_flags_base ++ no_rar_flags);
 
     // Build Format7zF as a static library artifact (zig-out/lib/lib7z.a)
     // suitable for LGPL relinking inspection as well as linking into md-archive.
@@ -93,28 +97,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .link_libcpp = true,
     });
-    lib7z_mod.addCSourceFiles(.{
-        .root = b.path(sevenzip_root),
-        .files = sz.c_sources,
-        .flags = c_flags,
-    });
-    lib7z_mod.addCSourceFiles(.{
-        .root = b.path(sevenzip_root),
-        .files = sz.cpp_sources,
-        .flags = cpp_flags,
-    });
-    if (enable_rar) {
-        lib7z_mod.addCSourceFiles(.{
-            .root = b.path(sevenzip_root),
-            .files = sz.rar_cpp_sources,
-            .flags = cpp_flags,
-        });
-    }
-    lib7z_mod.addIncludePath(b.path(sevenzip_root ++ "/CPP/7zip/Bundles/Format7zF"));
-    lib7z_mod.addCSourceFiles(.{
-        .files = &.{"src/shim.cpp"},
-        .flags = cpp_flags,
-    });
+    addSevenZip(b, lib7z_mod, c_flags, cpp_flags, enable_rar);
     lib7z_mod.addIncludePath(b.path("src"));
     lib7z_mod.addImport("c", c_mod);
 
@@ -128,85 +111,23 @@ pub fn build(b: *std.Build) void {
     // Note: 7-Zip registers archive handlers and codecs via static C++ constructors
     // (REGISTER_ARC_I / REGISTER_CODEC_E). Linking them directly into the executable
     // module avoids dead-stripping unreferenced archive members.
-    const exe_mod = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
+    const app_options: AppOptions = .{
         .target = target,
         .optimize = optimize,
-        .link_libc = true,
-        .link_libcpp = true,
-    });
-    exe_mod.addIncludePath(b.path("src"));
-    exe_mod.addImport("c", c_mod);
-    addFuse(b, exe_mod, c_flags);
-    exe_mod.addIncludePath(b.path(sevenzip_root ++ "/CPP/7zip/Bundles/Format7zF"));
-    exe_mod.addCSourceFiles(.{
-        .root = b.path(sevenzip_root),
-        .files = sz.c_sources,
-        .flags = c_flags,
-    });
-    exe_mod.addCSourceFiles(.{
-        .root = b.path(sevenzip_root),
-        .files = sz.cpp_sources,
-        .flags = cpp_flags,
-    });
-    if (enable_rar) {
-        exe_mod.addCSourceFiles(.{
-            .root = b.path(sevenzip_root),
-            .files = sz.rar_cpp_sources,
-            .flags = cpp_flags,
-        });
-    }
-    exe_mod.addCSourceFiles(.{
-        .files = &.{"src/shim.cpp"},
-        .flags = cpp_flags,
-    });
-
+        .c_mod = c_mod,
+        .c_flags = c_flags,
+        .cpp_flags = cpp_flags,
+        .enable_rar = enable_rar,
+    };
     const exe = b.addExecutable(.{
         .name = "md-archive",
-        .root_module = exe_mod,
+        .root_module = appModule(b, app_options),
     });
-    exe.root_module.linkSystemLibrary("pthread", .{});
-    exe.root_module.linkSystemLibrary("dl", .{});
     b.installArtifact(exe);
 
     // Unit tests
-    const test_mod = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-        .link_libcpp = true,
-    });
-    test_mod.addIncludePath(b.path("src"));
-    test_mod.addImport("c", c_mod);
-    addFuse(b, test_mod, c_flags);
-    test_mod.addIncludePath(b.path(sevenzip_root ++ "/CPP/7zip/Bundles/Format7zF"));
-    test_mod.addCSourceFiles(.{
-        .root = b.path(sevenzip_root),
-        .files = sz.c_sources,
-        .flags = c_flags,
-    });
-    test_mod.addCSourceFiles(.{
-        .root = b.path(sevenzip_root),
-        .files = sz.cpp_sources,
-        .flags = cpp_flags,
-    });
-    if (enable_rar) {
-        test_mod.addCSourceFiles(.{
-            .root = b.path(sevenzip_root),
-            .files = sz.rar_cpp_sources,
-            .flags = cpp_flags,
-        });
-    }
-    test_mod.addCSourceFiles(.{
-        .files = &.{"src/shim.cpp"},
-        .flags = cpp_flags,
-    });
-    test_mod.linkSystemLibrary("pthread", .{});
-    test_mod.linkSystemLibrary("dl", .{});
-
     const unit_tests = b.addTest(.{
-        .root_module = test_mod,
+        .root_module = appModule(b, app_options),
     });
     const run_unit_tests = b.addRunArtifact(unit_tests);
     const test_step = b.step("test", "Run Zig unit tests");

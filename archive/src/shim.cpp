@@ -62,6 +62,10 @@ static void secure_zero(void *p, size_t n) {
     while (n--) *vp++ = 0;
 }
 
+static bool is_cancelled(volatile int32_t *cancel) {
+    return cancel && __atomic_load_n(cancel, __ATOMIC_RELAXED) != 0;
+}
+
 static std::string ustring_to_utf8(const UString &us) {
     AString out;
     ConvertUnicodeToUTF8(us, out);
@@ -197,13 +201,11 @@ static PROPVARIANT unix_to_filetime_prop(int64_t sec, uint32_t nsec) {
 // ---------------- Format Registry Cache ----------------
 
 struct FormatInfo {
-    UInt32 index;
     GUID clsid;
     std::string name;
     std::string name_lower;
     std::string exts_raw;
     std::vector<std::string> exts;
-    std::vector<std::string> add_exts;
     UInt32 flags;
     UInt32 sig_offset;
     std::vector<std::vector<Byte>> signatures;
@@ -240,7 +242,6 @@ static void init_formats_impl() {
     g_formats.reserve(num);
     for (UInt32 i = 0; i < num; i++) {
         FormatInfo fi{};
-        fi.index = i;
         NCOM::CPropVariant p;
 
         if (GetHandlerProperty2(i, NArchive::NHandlerPropID::kName, &p) == S_OK && p.vt == VT_BSTR) {
@@ -256,10 +257,6 @@ static void init_formats_impl() {
         if (GetHandlerProperty2(i, NArchive::NHandlerPropID::kExtension, &p) == S_OK && p.vt == VT_BSTR) {
             fi.exts_raw = bstr_to_utf8(p.bstrVal);
             fi.exts = split_spaces(fi.exts_raw);
-        }
-        p.Clear();
-        if (GetHandlerProperty2(i, NArchive::NHandlerPropID::kAddExtension, &p) == S_OK && p.vt == VT_BSTR) {
-            fi.add_exts = split_spaces(bstr_to_utf8(p.bstrVal));
         }
         p.Clear();
         if (GetHandlerProperty2(i, NArchive::NHandlerPropID::kFlags, &p) == S_OK && p.vt == VT_UI4) {
@@ -328,14 +325,6 @@ static bool is_skipped_auto_format(const FormatInfo &fi) {
            n == "swf" || n == "swfc" || n == "mub";
 }
 
-static bool format_matches_ext(const FormatInfo &fi, const std::string &ext) {
-    if (ext.empty()) return false;
-    for (const auto &e : fi.exts) {
-        if (e == ext) return true;
-    }
-    return false;
-}
-
 // ---------------- FD-backed IInStream (pread) ----------------
 
 class CFdInStream Z7_final :
@@ -343,21 +332,20 @@ class CFdInStream Z7_final :
     public CMyUnknownImp
 {
     int _fd;
-    bool _own_fd;
     UInt64 _pos;
     UInt64 _size;
-    std::string _path;
 
 public:
     Z7_COM_UNKNOWN_IMP_1(IInStream)
 public:
 
-    CFdInStream(int fd, bool own_fd, const std::string &path, UInt64 size)
-        : _fd(fd), _own_fd(own_fd), _pos(0), _size(size), _path(path) {}
+    CFdInStream(int fd, UInt64 size) : _fd(fd), _pos(0), _size(size) {}
 
     ~CFdInStream() {
-        if (_own_fd && _fd >= 0) close(_fd);
+        if (_fd >= 0) close(_fd);
     }
+
+    UInt64 Size() const { return _size; }
 
     static CFdInStream *OpenPath(const std::string &path, int *out_errno) {
         int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -378,7 +366,7 @@ public:
             return nullptr;
         }
         if (out_errno) *out_errno = 0;
-        return new CFdInStream(fd, true, path, (UInt64)st.st_size);
+        return new CFdInStream(fd, (UInt64)st.st_size);
     }
 
     Z7_COM7F_IMF(Read(void *data, UInt32 size, UInt32 *processedSize)) {
@@ -418,7 +406,6 @@ class CFdOutStream Z7_final :
 {
     int _fd;
     UInt64 _pos;
-    UInt64 _size;
     volatile int32_t *_cancel;
 
 public:
@@ -426,7 +413,7 @@ public:
 public:
 
     CFdOutStream(int fd, volatile int32_t *cancel)
-        : _fd(fd), _pos(0), _size(0), _cancel(cancel) {}
+        : _fd(fd), _pos(0), _cancel(cancel) {}
 
     ~CFdOutStream() {
         if (_fd >= 0) close(_fd);
@@ -434,7 +421,7 @@ public:
 
     Z7_COM7F_IMF(Write(const void *data, UInt32 size, UInt32 *processedSize)) {
         if (processedSize) *processedSize = 0;
-        if (_cancel && __atomic_load_n(_cancel, __ATOMIC_RELAXED) != 0) return E_ABORT;
+        if (is_cancelled(_cancel)) return E_ABORT;
         const Byte *p = (const Byte *)data;
         UInt32 rem = size;
         while (rem > 0) {
@@ -446,7 +433,6 @@ public:
             p += w;
             rem -= (UInt32)w;
             _pos += (UInt64)w;
-            if (_pos > _size) _size = _pos;
         }
         if (processedSize) *processedSize = size;
         return S_OK;
@@ -457,7 +443,12 @@ public:
         switch (seekOrigin) {
             case STREAM_SEEK_SET: base = 0; break;
             case STREAM_SEEK_CUR: base = (Int64)_pos; break;
-            case STREAM_SEEK_END: base = (Int64)_size; break;
+            case STREAM_SEEK_END: {
+                struct stat st;
+                if (fstat(_fd, &st) != 0) return E_FAIL;
+                base = (Int64)st.st_size;
+                break;
+            }
             default: return STG_E_INVALIDFUNCTION;
         }
         if (offset < 0 && base < -offset) return STG_E_INVALIDFUNCTION;
@@ -468,7 +459,6 @@ public:
 
     Z7_COM7F_IMF(SetSize(UInt64 newSize)) {
         if (ftruncate(_fd, (off_t)newSize) != 0) return E_FAIL;
-        _size = newSize;
         return S_OK;
     }
 };
@@ -626,7 +616,6 @@ public:
     bool pw_asked = false;
     bool pw_cancelled = false;
     std::string missing_volume;
-    uint32_t volume_count = 1;
 
     Z7_COM_UNKNOWN_IMP_3(IArchiveOpenCallback, IArchiveOpenVolumeCallback, ICryptoGetTextPassword)
 public:
@@ -666,7 +655,6 @@ public:
             }
             return S_FALSE;
         }
-        volume_count++;
         CMyComPtr<IInStream> ptr = st;
         *inStream = ptr.Detach();
         return S_OK;
@@ -687,7 +675,6 @@ class CCallbackOutStream Z7_final :
     volatile int32_t *_cancel;
 
 public:
-    bool aborted_by_cb = false;
     Z7_COM_UNKNOWN_IMP_1(ISequentialOutStream)
 public:
 
@@ -696,16 +683,9 @@ public:
 
     Z7_COM7F_IMF(Write(const void *data, UInt32 size, UInt32 *processedSize)) {
         if (processedSize) *processedSize = 0;
-        if (_cancel && __atomic_load_n(_cancel, __ATOMIC_RELAXED) != 0) {
-            aborted_by_cb = true;
+        if (is_cancelled(_cancel)) return E_ABORT;
+        if (size > 0 && _on_data && _on_data(_ctx, _index, (const uint8_t *)data, (size_t)size) != 0) {
             return E_ABORT;
-        }
-        if (size > 0 && _on_data) {
-            int rc = _on_data(_ctx, _index, (const uint8_t *)data, (size_t)size);
-            if (rc != 0) {
-                aborted_by_cb = true;
-                return E_ABORT;
-            }
         }
         if (processedSize) *processedSize = size;
         return S_OK;
@@ -747,7 +727,7 @@ public:
     Z7_COM7F_IMF(SetTotal(UInt64)) { return S_OK; }
 
     Z7_COM7F_IMF(SetCompleted(const UInt64 *)) {
-        if (_cancel && __atomic_load_n(_cancel, __ATOMIC_RELAXED) != 0) {
+        if (is_cancelled(_cancel)) {
             aborted = true;
             return E_ABORT;
         }
@@ -758,7 +738,7 @@ public:
         *outStream = nullptr;
         _cur_index = index;
         _cur_has_stream = false;
-        if (_cancel && __atomic_load_n(_cancel, __ATOMIC_RELAXED) != 0) {
+        if (is_cancelled(_cancel)) {
             aborted = true;
             return E_ABORT;
         }
@@ -807,17 +787,13 @@ struct EntryData {
     std::string path;
     std::string symlink_target;
     uint64_t size = 0;
-    uint64_t pack_size = 0;
     int64_t mtime_sec = 0;
     uint32_t mtime_nsec = 0;
     uint32_t posix_mode = 0;
-    uint32_t win_attrib = 0;
     uint32_t block_index = 0;
     bool has_size = false;
     bool has_mtime = false;
     bool has_posix_mode = false;
-    bool has_win_attrib = false;
-    bool has_block = false;
     bool is_dir = false;
     bool is_encrypted = false;
     bool is_symlink = false;
@@ -852,12 +828,6 @@ static EntryData read_entry_props(IInArchive *arc, UInt32 idx, const std::string
     }
     p.Clear();
 
-    if (arc->GetProperty(idx, kpidPackSize, &p) == S_OK) {
-        if (p.vt == VT_UI8) e.pack_size = p.uhVal.QuadPart;
-        else if (p.vt == VT_UI4) e.pack_size = p.ulVal;
-    }
-    p.Clear();
-
     if (arc->GetProperty(idx, kpidMTime, &p) == S_OK) {
         e.has_mtime = filetime_to_unix(p, &e.mtime_sec, &e.mtime_nsec);
     }
@@ -870,12 +840,6 @@ static EntryData read_entry_props(IInArchive *arc, UInt32 idx, const std::string
     }
     p.Clear();
 
-    if (arc->GetProperty(idx, kpidAttrib, &p) == S_OK && p.vt == VT_UI4) {
-        e.win_attrib = p.ulVal;
-        e.has_win_attrib = true;
-    }
-    p.Clear();
-
     if (arc->GetProperty(idx, kpidEncrypted, &p) == S_OK && p.vt == VT_BOOL) {
         e.is_encrypted = (p.boolVal != VARIANT_FALSE);
     }
@@ -883,7 +847,6 @@ static EntryData read_entry_props(IInArchive *arc, UInt32 idx, const std::string
 
     if (force_solid) {
         e.is_solid = true;
-        e.has_block = true;
         e.block_index = 0;
     } else {
         bool has_blk = false;
@@ -901,17 +864,14 @@ static EntryData read_entry_props(IInArchive *arc, UInt32 idx, const std::string
         p.Clear();
 
         if (has_blk) {
-            e.has_block = true;
             e.is_solid = item_solid;
         } else if (item_solid && prev_block && next_block) {
             e.is_solid = true;
-            e.has_block = true;
             e.block_index = *prev_block;
         } else if (next_block) {
             uint32_t b = (*next_block)++;
             if (prev_block) *prev_block = b;
             e.block_index = b;
-            e.has_block = false;
         }
     }
     return e;
@@ -974,45 +934,31 @@ public:
 
 struct Md7zArchive {
     std::string path;
-    std::string format_name;
     CMyComPtr<IInArchive> outer_arc; // Split or compressed wrapper when chained
     const FormatInfo *outer_fmt = nullptr;
     CMyComPtr<IInArchive> arc;       // Main archive (null when is_chained_tar and idle)
-    const FormatInfo *arc_fmt = nullptr;
     std::vector<EntryData> entries;
     bool is_chained_tar = false;
-    bool is_solid_archive = false;
-    bool is_multivolume = false;
-    bool has_encrypted_headers = false;
-    uint32_t volume_count = 1;
 };
 
 static bool try_open_with_format(
     const FormatInfo &fi,
     IInStream *stream,
     COpenCallback *open_cb,
-    CMyComPtr<IInArchive> &out_arc,
-    HRESULT *out_hr
+    CMyComPtr<IInArchive> &out_arc
 ) {
     out_arc.Release();
     CMyComPtr<IInArchive> arc;
     HRESULT hr = CreateObject(&fi.clsid, &IID_IInArchive, (void **)&arc);
-    if (hr != S_OK || !arc) {
-        if (out_hr) *out_hr = hr;
-        return false;
-    }
+    if (hr != S_OK || !arc) return false;
     stream->Seek(0, STREAM_SEEK_SET, nullptr);
     UInt64 max_check = (fi.flags & NArcInfoFlags::kPureStartOpen) ? 0 : (1ULL << 20);
     open_cb->pw_asked = false;
     open_cb->pw_cancelled = false;
     open_cb->missing_volume.clear();
-    hr = arc->Open(stream, &max_check, open_cb);
-    if (out_hr) *out_hr = hr;
-    if (hr == S_OK) {
-        out_arc = arc;
-        return true;
-    }
-    return false;
+    if (arc->Open(stream, &max_check, open_cb) != S_OK) return false;
+    out_arc = arc;
+    return true;
 }
 
 static bool match_signature_at(const Byte *buf, size_t len, const FormatInfo &fi) {
@@ -1034,7 +980,6 @@ static bool match_signature_at(const Byte *buf, size_t len, const FormatInfo &fi
 static const FormatInfo *detect_and_open(
     IInStream *stream,
     const std::string &name_hint,
-    const char *forced_format,
     COpenCallback *open_cb,
     CMyComPtr<IInArchive> &out_arc,
     bool *out_pw_failed,
@@ -1043,17 +988,6 @@ static const FormatInfo *detect_and_open(
 ) {
     *out_pw_failed = false;
     *out_pw_cancelled = false;
-
-    if (forced_format && forced_format[0] != '\0') {
-        const FormatInfo *fi = find_format_by_name(forced_format);
-        if (!fi) return nullptr;
-        HRESULT hr = S_OK;
-        if (try_open_with_format(*fi, stream, open_cb, out_arc, &hr)) return fi;
-        if (!open_cb->missing_volume.empty() && out_missing_vol) *out_missing_vol = open_cb->missing_volume;
-        if (open_cb->pw_cancelled) *out_pw_cancelled = true;
-        else if (open_cb->pw_asked) *out_pw_failed = true;
-        return nullptr;
-    }
 
     // Read header buffer for signature detection (up to 64 KiB)
     std::vector<Byte> hdr(65536);
@@ -1068,11 +1002,10 @@ static const FormatInfo *detect_and_open(
     if (ext == "001") {
         const FormatInfo *split = find_format_by_name("split");
         if (split) {
-            HRESULT hr = S_OK;
-            if (try_open_with_format(*split, stream, open_cb, out_arc, &hr)) {
+            if (try_open_with_format(*split, stream, open_cb, out_arc)) {
                 return split;
             }
-            if (!open_cb->missing_volume.empty() && out_missing_vol) {
+            if (!open_cb->missing_volume.empty()) {
                 *out_missing_vol = open_cb->missing_volume;
                 return nullptr;
             }
@@ -1086,7 +1019,7 @@ static const FormatInfo *detect_and_open(
     for (const auto &fi : g_formats) {
         if (is_skipped_auto_format(fi)) continue;
         if (fi.name_lower == "split") continue;
-        bool m_ext = format_matches_ext(fi, ext);
+        bool m_ext = !ext.empty() && std::find(fi.exts.begin(), fi.exts.end(), ext) != fi.exts.end();
         bool m_sig = match_signature_at(hdr.data(), hdr.size(), fi);
         if (m_sig && m_ext) sig_ext.push_back(&fi);
         else if (m_sig) sig_only.push_back(&fi);
@@ -1106,9 +1039,8 @@ static const FormatInfo *detect_and_open(
 
     auto try_list = [&](const std::vector<const FormatInfo *> &list) -> const FormatInfo * {
         for (const FormatInfo *fi : list) {
-            HRESULT hr = S_OK;
-            if (try_open_with_format(*fi, stream, open_cb, out_arc, &hr)) return fi;
-            if (!open_cb->missing_volume.empty() && out_missing_vol) {
+            if (try_open_with_format(*fi, stream, open_cb, out_arc)) return fi;
+            if (!open_cb->missing_volume.empty()) {
                 *out_missing_vol = open_cb->missing_volume;
                 return nullptr;
             }
@@ -1125,11 +1057,43 @@ static const FormatInfo *detect_and_open(
     };
 
     if (auto *r = try_list(sig_ext)) return r;
-    if (*out_pw_failed || *out_pw_cancelled || (out_missing_vol && !out_missing_vol->empty())) return nullptr;
+    if (*out_pw_failed || *out_pw_cancelled || !out_missing_vol->empty()) return nullptr;
     if (auto *r = try_list(sig_only)) return r;
-    if (*out_pw_failed || *out_pw_cancelled || (out_missing_vol && !out_missing_vol->empty())) return nullptr;
+    if (*out_pw_failed || *out_pw_cancelled || !out_missing_vol->empty()) return nullptr;
     if (auto *r = try_list(ext_only)) return r;
     return nullptr;
+}
+
+// The joined, seekable stream of an opened split-volume set.
+static bool get_split_stream(IInArchive *split_arc, CMyComPtr<IInStream> &out, char *err_buf, size_t err_cap) {
+    CMyComPtr<IInArchiveGetStream> gs;
+    CMyComPtr<ISequentialInStream> seq;
+    if (split_arc->QueryInterface(IID_IInArchiveGetStream, (void **)&gs) != S_OK || !gs ||
+        gs->GetStream(0, &seq) != S_OK || !seq ||
+        seq->QueryInterface(IID_IInStream, (void **)&out) != S_OK || !out) {
+        set_err(err_buf, err_cap, "failed to get a seekable split volume stream");
+        return false;
+    }
+    return true;
+}
+
+static int open_failure(const std::string &missing_vol, bool pw_cancelled, bool pw_failed,
+                        char *err_buf, size_t err_cap) {
+    if (!missing_vol.empty()) {
+        std::string msg = "missing volume: " + missing_vol;
+        set_err(err_buf, err_cap, msg.c_str());
+        return MD7Z_ERR_MISSING_VOLUME;
+    }
+    if (pw_cancelled) {
+        set_err(err_buf, err_cap, "password cancelled");
+        return MD7Z_ERR_CANCELLED;
+    }
+    if (pw_failed) {
+        set_err(err_buf, err_cap, "wrong password or encrypted headers");
+        return MD7Z_ERR_WRONG_PASSWORD;
+    }
+    set_err(err_buf, err_cap, "unrecognized or invalid archive format");
+    return MD7Z_ERR_NOT_ARCHIVE;
 }
 
 static bool probe_inner_is_tar(IInArchive *outer_arc) {
@@ -1190,30 +1154,15 @@ static int run_chained_tar_stream(
 
     if (is_split_outer) {
         const FormatInfo *split_fmt = find_format_by_name("split");
-        HRESULT hr = S_OK;
-        if (!split_fmt || !try_open_with_format(*split_fmt, raw_stream, ocb, split_arc, &hr)) {
+        if (!split_fmt || !try_open_with_format(*split_fmt, raw_stream, ocb, split_arc)) {
             set_err(err_buf, err_cap, "failed to reopen split volume");
             return MD7Z_ERR_OPEN_FAILED;
         }
-        CMyComPtr<IInArchiveGetStream> gs;
-        if (split_arc->QueryInterface(IID_IInArchiveGetStream, (void **)&gs) != S_OK || !gs) {
-            set_err(err_buf, err_cap, "split handler lacks IInArchiveGetStream");
-            return MD7Z_ERR_OPEN_FAILED;
-        }
-        CMyComPtr<ISequentialInStream> seq;
-        if (gs->GetStream(0, &seq) != S_OK || !seq) {
-            set_err(err_buf, err_cap, "failed to get split inner stream");
-            return MD7Z_ERR_OPEN_FAILED;
-        }
-        if (seq->QueryInterface(IID_IInStream, (void **)&split_inner_stream) != S_OK || !split_inner_stream) {
-            set_err(err_buf, err_cap, "split inner stream not seekable");
-            return MD7Z_ERR_OPEN_FAILED;
-        }
+        if (!get_split_stream(split_arc, split_inner_stream, err_buf, err_cap)) return MD7Z_ERR_OPEN_FAILED;
         outer_stream = split_inner_stream;
     }
 
-    HRESULT ohr = S_OK;
-    if (!try_open_with_format(*outer_fmt, outer_stream, ocb, outer_arc, &ohr)) {
+    if (!try_open_with_format(*outer_fmt, outer_stream, ocb, outer_arc)) {
         set_err(err_buf, err_cap, "failed to reopen outer compressed stream");
         return MD7Z_ERR_OPEN_FAILED;
     }
@@ -1232,32 +1181,25 @@ static int run_chained_tar_stream(
         pipe->CloseWrite(final_hr);
     });
 
+    auto fail = [&](const char *msg) {
+        pipe->Abort();
+        producer.join();
+        set_err(err_buf, err_cap, msg);
+        return MD7Z_ERR_OPEN_FAILED;
+    };
+
     CMyComPtr<IInArchive> tar_arc;
     HRESULT thr = CreateObject(&tar_fmt->clsid, &IID_IInArchive, (void **)&tar_arc);
     int rc = MD7Z_OK;
-    if (thr != S_OK || !tar_arc) {
-        pipe->Abort();
-        producer.join();
-        set_err(err_buf, err_cap, "failed to create tar handler");
-        return MD7Z_ERR_OPEN_FAILED;
-    }
+    if (thr != S_OK || !tar_arc) return fail("failed to create tar handler");
 
     CMyComPtr<IArchiveOpenSeq> open_seq;
     if (tar_arc->QueryInterface(IID_IArchiveOpenSeq, (void **)&open_seq) != S_OK || !open_seq) {
-        pipe->Abort();
-        producer.join();
-        set_err(err_buf, err_cap, "tar handler lacks IArchiveOpenSeq");
-        return MD7Z_ERR_OPEN_FAILED;
+        return fail("tar handler lacks IArchiveOpenSeq");
     }
 
     CMyComPtr<ISequentialInStream> pipe_in = new CPipeInStream(pipe);
-    thr = open_seq->OpenSeq(pipe_in);
-    if (thr != S_OK) {
-        pipe->Abort();
-        producer.join();
-        set_err(err_buf, err_cap, "tar OpenSeq failed");
-        return MD7Z_ERR_OPEN_FAILED;
-    }
+    if (open_seq->OpenSeq(pipe_in) != S_OK) return fail("tar OpenSeq failed");
 
     if (list_mode) {
         auto *lcb = new CTarListCallback(tar_arc, out_list_entries);
@@ -1326,18 +1268,8 @@ extern "C" const char *md7z_format_exts(uint32_t index) {
     return g_formats[index].exts_raw.c_str();
 }
 
-extern "C" int md7z_has_rar(void) {
-#ifdef DISABLE_RAR
-    return 0;
-#else
-    md7z_init();
-    return find_format_by_name("rar") != nullptr ? 1 : 0;
-#endif
-}
-
 extern "C" int md7z_open(
     const char *path,
-    const char *forced_format,
     md7z_password_cb pw_cb,
     void *pw_ctx,
     Md7zArchive **out_handle,
@@ -1355,48 +1287,25 @@ extern "C" int md7z_open(
     }
 
     int err = 0;
-    struct stat st;
-    if (stat(path, &st) != 0) {
-        set_err(err_buf, err_cap, strerror(errno));
-        return MD7Z_ERR_IO;
-    }
     CFdInStream *raw_spec = CFdInStream::OpenPath(path, &err);
     if (!raw_spec) {
         set_err(err_buf, err_cap, strerror(err));
         return MD7Z_ERR_IO;
     }
     CMyComPtr<IInStream> raw_stream = raw_spec;
-    auto *open_cb = new COpenCallback(path, (UInt64)st.st_size, pw_cb, pw_ctx);
+    auto *open_cb = new COpenCallback(path, raw_spec->Size(), pw_cb, pw_ctx);
     CMyComPtr<IArchiveOpenCallback> open_cb_keep = open_cb;
 
     CMyComPtr<IInArchive> outer_arc;
     bool pw_failed = false, pw_cancelled = false;
     std::string missing_vol;
     const FormatInfo *fmt = detect_and_open(
-        raw_stream, path, forced_format, open_cb, outer_arc, &pw_failed, &pw_cancelled, &missing_vol
+        raw_stream, path, open_cb, outer_arc, &pw_failed, &pw_cancelled, &missing_vol
     );
-    if (!fmt) {
-        if (!missing_vol.empty()) {
-            std::string msg = "missing volume: " + missing_vol;
-            set_err(err_buf, err_cap, msg.c_str());
-            return MD7Z_ERR_MISSING_VOLUME;
-        }
-        if (pw_cancelled) {
-            set_err(err_buf, err_cap, "password cancelled");
-            return MD7Z_ERR_CANCELLED;
-        }
-        if (pw_failed) {
-            set_err(err_buf, err_cap, "wrong password or encrypted headers");
-            return MD7Z_ERR_WRONG_PASSWORD;
-        }
-        set_err(err_buf, err_cap, "unrecognized or invalid archive format");
-        return MD7Z_ERR_NOT_ARCHIVE;
-    }
+    if (!fmt) return open_failure(missing_vol, pw_cancelled, pw_failed, err_buf, err_cap);
 
     std::unique_ptr<Md7zArchive> h(new Md7zArchive());
     h->path = path;
-    h->is_multivolume = (open_cb->volume_count > 1);
-    h->volume_count = open_cb->volume_count;
 
     bool is_split_outer = false;
     IInStream *stage_stream = raw_stream;
@@ -1406,50 +1315,23 @@ extern "C" int md7z_open(
     // Handle Split handler chaining (.7z.001, .zip.001, .tar.gz.001, etc.)
     if (fmt->name_lower == "split") {
         is_split_outer = true;
-        h->is_multivolume = true;
         h->outer_arc = outer_arc;
         h->outer_fmt = fmt;
 
-        // Check if Split found all expected volumes by inspecting kpidNumVolumes / Open
-        CMyComPtr<IInArchiveGetStream> gs;
-        if (outer_arc->QueryInterface(IID_IInArchiveGetStream, (void **)&gs) != S_OK || !gs) {
-            set_err(err_buf, err_cap, "split handler does not expose combined stream");
-            return MD7Z_ERR_OPEN_FAILED;
-        }
-        CMyComPtr<ISequentialInStream> seq;
-        if (gs->GetStream(0, &seq) != S_OK || !seq) {
-            set_err(err_buf, err_cap, "failed to obtain split volume stream");
-            return MD7Z_ERR_OPEN_FAILED;
-        }
-        if (seq->QueryInterface(IID_IInStream, (void **)&split_inner_stream) != S_OK || !split_inner_stream) {
-            set_err(err_buf, err_cap, "split volume stream is not seekable");
-            return MD7Z_ERR_OPEN_FAILED;
-        }
+        if (!get_split_stream(outer_arc, split_inner_stream, err_buf, err_cap)) return MD7Z_ERR_OPEN_FAILED;
         stage_stream = split_inner_stream;
         stage_name = strip_last_ext(path); // drop .001
 
         CMyComPtr<IInArchive> inner_arc;
         const FormatInfo *inner_fmt = detect_and_open(
-            stage_stream, stage_name, nullptr, open_cb, inner_arc, &pw_failed, &pw_cancelled, &missing_vol
+            stage_stream, stage_name, open_cb, inner_arc, &pw_failed, &pw_cancelled, &missing_vol
         );
         if (!inner_fmt) {
-            if (!missing_vol.empty()) {
-                std::string msg = "missing volume: " + missing_vol;
-                set_err(err_buf, err_cap, msg.c_str());
-                return MD7Z_ERR_MISSING_VOLUME;
-            }
-            if (pw_cancelled) {
-                set_err(err_buf, err_cap, "password cancelled");
-                return MD7Z_ERR_CANCELLED;
-            }
-            if (pw_failed) {
-                set_err(err_buf, err_cap, "wrong password");
-                return MD7Z_ERR_WRONG_PASSWORD;
+            if (!missing_vol.empty() || pw_cancelled || pw_failed) {
+                return open_failure(missing_vol, pw_cancelled, pw_failed, err_buf, err_cap);
             }
             // Fall back to exposing raw split file if inner format unknown
             h->arc = outer_arc;
-            h->arc_fmt = fmt;
-            h->format_name = fmt->name;
             goto enumerate_direct;
         }
         outer_arc = inner_arc;
@@ -1457,7 +1339,7 @@ extern "C" int md7z_open(
     }
 
     // Check if wrapper format contains a tar archive (.tar.gz, .tar.xz, .tar.bz2, .tar.zst, etc.)
-    if (is_wrapper_format(fmt->name_lower) && !forced_format) {
+    if (is_wrapper_format(fmt->name_lower)) {
         UInt32 num_items = 0;
         outer_arc->GetNumberOfItems(&num_items);
         if (num_items == 1) {
@@ -1468,18 +1350,16 @@ extern "C" int md7z_open(
                 if (!pn.empty()) inner_name = pn;
             }
             bool looks_tar = has_tar_double_ext(stage_name) ||
-                             lower_ascii(path_ext_lower(inner_name)) == "tar";
+                             path_ext_lower(inner_name) == "tar";
             if (!looks_tar) {
                 looks_tar = probe_inner_is_tar(outer_arc);
             }
             if (looks_tar) {
                 h->is_chained_tar = true;
-                h->is_solid_archive = true;
                 h->outer_fmt = fmt;
                 h->outer_arc = outer_arc;
-                h->format_name = "tar+" + fmt->name_lower;
                 int lrc = run_chained_tar_stream(
-                    fmt, raw_stream, path, (UInt64)st.st_size, is_split_outer,
+                    fmt, raw_stream, path, raw_spec->Size(), is_split_outer,
                     pw_cb, pw_ctx, nullptr, 0, true, &h->entries,
                     nullptr, nullptr, nullptr, nullptr, err_buf, err_cap
                 );
@@ -1489,40 +1369,15 @@ extern "C" int md7z_open(
                 }
                 // If tar probe failed, fall back to direct compressed file
                 h->is_chained_tar = false;
-                h->is_solid_archive = false;
                 h->entries.clear();
             }
         }
     }
 
     h->arc = outer_arc;
-    h->arc_fmt = fmt;
-    h->format_name = is_split_outer ? ("split+" + fmt->name_lower) : fmt->name_lower;
 
 enumerate_direct:
     {
-        NCOM::CPropVariant ap;
-        if (h->arc->GetArchiveProperty(kpidSolid, &ap) == S_OK && ap.vt == VT_BOOL) {
-            h->is_solid_archive = (ap.boolVal != VARIANT_FALSE);
-        }
-        ap.Clear();
-        if (h->arc->GetArchiveProperty(kpidNumVolumes, &ap) == S_OK) {
-            if (ap.vt == VT_UI4 && ap.ulVal > 1) {
-                h->is_multivolume = true;
-                h->volume_count = ap.ulVal;
-            }
-        }
-        ap.Clear();
-        if (open_cb->pw_asked) {
-            h->has_encrypted_headers = true;
-        }
-        // Check for missing start / unavailable volume error flags
-        if (h->arc->GetArchiveProperty(kpidErrorFlags, &ap) == S_OK && ap.vt == VT_UI4) {
-            if (ap.ulVal & kpv_ErrorFlags_EncryptedHeadersError) {
-                h->has_encrypted_headers = true;
-            }
-        }
-
         UInt32 num = 0;
         if (h->arc->GetNumberOfItems(&num) != S_OK) {
             set_err(err_buf, err_cap, "failed to get item count");
@@ -1534,7 +1389,6 @@ enumerate_direct:
         uint32_t next_block = 0;
         for (UInt32 i = 0; i < num; i++) {
             EntryData e = read_entry_props(h->arc, i, (num == 1 ? fallback_inner : ""), false, &prev_block, &next_block);
-            if (e.is_solid) h->is_solid_archive = true;
             h->entries.push_back(std::move(e));
         }
     }
@@ -1556,26 +1410,6 @@ extern "C" void md7z_close(Md7zArchive *handle) {
     delete handle;
 }
 
-extern "C" const char *md7z_archive_format(const Md7zArchive *handle) {
-    return handle ? handle->format_name.c_str() : "";
-}
-
-extern "C" int md7z_archive_is_solid(const Md7zArchive *handle) {
-    return (handle && handle->is_solid_archive) ? 1 : 0;
-}
-
-extern "C" int md7z_archive_is_multivolume(const Md7zArchive *handle) {
-    return (handle && handle->is_multivolume) ? 1 : 0;
-}
-
-extern "C" uint32_t md7z_archive_volume_count(const Md7zArchive *handle) {
-    return handle ? handle->volume_count : 0;
-}
-
-extern "C" int md7z_archive_has_encrypted_headers(const Md7zArchive *handle) {
-    return (handle && handle->has_encrypted_headers) ? 1 : 0;
-}
-
 extern "C" int md7z_archive_is_chained_tar(const Md7zArchive *handle) {
     return (handle && handle->is_chained_tar) ? 1 : 0;
 }
@@ -1593,17 +1427,13 @@ extern "C" int md7z_get_entry(const Md7zArchive *handle, uint32_t index, Md7zEnt
     out->symlink_target = e.symlink_target.c_str();
     out->symlink_len = e.symlink_target.size();
     out->size = e.size;
-    out->pack_size = e.pack_size;
     out->mtime_sec = e.mtime_sec;
     out->mtime_nsec = e.mtime_nsec;
     out->posix_mode = e.posix_mode;
-    out->win_attrib = e.win_attrib;
     out->block_index = e.block_index;
     out->has_size = e.has_size ? 1 : 0;
     out->has_mtime = e.has_mtime ? 1 : 0;
     out->has_posix_mode = e.has_posix_mode ? 1 : 0;
-    out->has_win_attrib = e.has_win_attrib ? 1 : 0;
-    out->has_block = e.has_block ? 1 : 0;
     out->is_dir = e.is_dir ? 1 : 0;
     out->is_encrypted = e.is_encrypted ? 1 : 0;
     out->is_symlink = e.is_symlink ? 1 : 0;
@@ -1630,11 +1460,6 @@ extern "C" int md7z_extract(
     }
 
     if (handle->is_chained_tar) {
-        struct stat st;
-        if (stat(handle->path.c_str(), &st) != 0) {
-            set_err(err_buf, err_cap, strerror(errno));
-            return MD7Z_ERR_IO;
-        }
         int err = 0;
         CFdInStream *raw_spec = CFdInStream::OpenPath(handle->path, &err);
         if (!raw_spec) {
@@ -1644,7 +1469,7 @@ extern "C" int md7z_extract(
         CMyComPtr<IInStream> raw_stream = raw_spec;
         bool is_split = (path_ext_lower(handle->path) == "001");
         return run_chained_tar_stream(
-            handle->outer_fmt, raw_stream, handle->path, (UInt64)st.st_size, is_split,
+            handle->outer_fmt, raw_stream, handle->path, raw_spec->Size(), is_split,
             pw_cb, pw_ctx, indices, count, false, nullptr,
             on_data, on_done, user_ctx, cancel_flag, err_buf, err_cap
         );
@@ -1683,11 +1508,7 @@ extern "C" int md7z_extract(
     if (ecb->aborted || hr == E_ABORT) {
         return MD7Z_ERR_CANCELLED;
     }
-    if (ecb->last_op_res != MD7Z_OP_OK) {
-        set_err(err_buf, err_cap, "extraction failed");
-        return MD7Z_ERR_EXTRACT_FAILED;
-    }
-    if (hr != S_OK) {
+    if (ecb->last_op_res != MD7Z_OP_OK || hr != S_OK) {
         set_err(err_buf, err_cap, "extraction failed");
         return MD7Z_ERR_EXTRACT_FAILED;
     }
@@ -1736,7 +1557,7 @@ public:
     }
 
     Z7_COM7F_IMF(SetCompleted(const UInt64 *completeValue)) {
-        if (_cancel && __atomic_load_n(_cancel, __ATOMIC_RELAXED) != 0) return E_ABORT;
+        if (is_cancelled(_cancel)) return E_ABORT;
         if (_progress && completeValue) {
             if (_progress(_ctx, *completeValue, _total) != 0) return E_ABORT;
         }
@@ -1793,7 +1614,7 @@ public:
 
     Z7_COM7F_IMF(GetStream(UInt32 index, ISequentialInStream **inStream)) {
         *inStream = nullptr;
-        if (_cancel && __atomic_load_n(_cancel, __ATOMIC_RELAXED) != 0) return E_ABORT;
+        if (is_cancelled(_cancel)) return E_ABORT;
         if (index >= _count) return E_INVALIDARG;
         const Md7zCreateItem &it = _items[index];
         if (it.is_dir || it.is_symlink) return S_OK;
@@ -1843,7 +1664,7 @@ public:
 
     Z7_COM7F_IMF(SetTotal(UInt64)) { return S_OK; }
     Z7_COM7F_IMF(SetCompleted(const UInt64 *completeValue)) {
-        if (_cancel && __atomic_load_n(_cancel, __ATOMIC_RELAXED) != 0) return E_ABORT;
+        if (is_cancelled(_cancel)) return E_ABORT;
         if (_progress && completeValue) {
             if (_progress(_ctx, *completeValue, _est_size) != 0) return E_ABORT;
         }
@@ -1921,21 +1742,6 @@ static void set_archive_props(IOutArchive *out_arc, const std::string &fmt_lower
     }
 }
 
-extern "C" int md7z_can_create_format(const char *format) {
-    if (!format) return 0;
-    md7z_init();
-    std::string l = lower_ascii(format);
-    if (l == "zip" || l == "7z" || l == "tar" ||
-        l == "tar.gz" || l == "tgz" ||
-        l == "tar.xz" || l == "txz" ||
-        l == "tar.bz2" || l == "tbz2" ||
-        l == "gz" || l == "gzip" ||
-        l == "xz" || l == "bz2" || l == "bzip2") {
-        return 1;
-    }
-    return 0;
-}
-
 extern "C" int md7z_create(
     const char *out_path,
     const char *format,
@@ -1965,8 +1771,6 @@ extern "C" int md7z_create(
     if (fl == "tar.gz" || fl == "tgz") { is_tar_chained = true; outer_name = "gzip"; }
     else if (fl == "tar.xz" || fl == "txz") { is_tar_chained = true; outer_name = "xz"; }
     else if (fl == "tar.bz2" || fl == "tbz2" || fl == "tbz") { is_tar_chained = true; outer_name = "bzip2"; }
-    else if (fl == "gz") { outer_name = "gzip"; }
-    else if (fl == "bz2") { outer_name = "bzip2"; }
     else if (fl == "tar.zst" || fl == "tzst" || fl == "zst" || fl == "zstd") {
         set_err(err_buf, err_cap, "zstd creation is not supported by vendored 7-Zip (read-only)");
         return MD7Z_ERR_UNSUPPORTED;
@@ -2013,7 +1817,6 @@ extern "C" int md7z_create(
         auto pipe = std::make_shared<CSeqPipe>(256 * 1024);
         std::atomic<HRESULT> tar_hr{S_OK};
         std::thread tar_thread([&]() {
-            CMyComPtr<IOutStream> dummy_unused;
             CMyComPtr<ISequentialOutStream> p_out = new CPipeOutStream(pipe);
             auto *ucb = new CUpdateCallback(
                 items, item_count, nullptr, nullptr, nullptr, cancel_flag

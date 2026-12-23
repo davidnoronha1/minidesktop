@@ -3,10 +3,6 @@ const zutil = @import("zutil.zig");
 
 const c = @import("c");
 
-fn fileExists(path_z: [:0]const u8) bool {
-    return c.access(path_z.ptr, c.F_OK) == 0;
-}
-
 /// Checks if `s` consists entirely of ASCII digits.
 fn allDigits(s: []const u8) bool {
     if (s.len == 0) return false;
@@ -24,13 +20,6 @@ fn dirName(path: []const u8) []const u8 {
     return ".";
 }
 
-fn baseName(path: []const u8) []const u8 {
-    if (std.mem.lastIndexOfScalar(u8, path, '/')) |idx| {
-        return path[idx + 1 ..];
-    }
-    return path;
-}
-
 fn joinDirBase(allocator: std.mem.Allocator, dir: []const u8, base: []const u8) ![]u8 {
     if (std.mem.eql(u8, dir, "/")) {
         return std.fmt.allocPrint(allocator, "/{s}", .{base});
@@ -41,9 +30,37 @@ fn joinDirBase(allocator: std.mem.Allocator, dir: []const u8, base: []const u8) 
     return std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir, base });
 }
 
-fn endsWithIgnoreCase(s: []const u8, suffix: []const u8) bool {
-    if (s.len < suffix.len) return false;
-    return std.ascii.eqlIgnoreCase(s[s.len - suffix.len ..], suffix);
+/// Joins `dir` and `base`; returns the path if a file exists there.
+fn existingPath(allocator: std.mem.Allocator, dir: []const u8, base: []const u8) !?[]u8 {
+    const path = try joinDirBase(allocator, dir, base);
+    errdefer allocator.free(path);
+    const path_z = try allocator.dupeSentinel(u8, path, 0);
+    defer allocator.free(path_z);
+    if (c.access(path_z.ptr, c.F_OK) == 0) return path;
+    allocator.free(path);
+    return null;
+}
+
+/// The first volume's name, if `base` is a later volume of the form
+/// `name.002` or `name.part2.rar` (any zero padding, which is preserved).
+fn firstVolumeName(allocator: std.mem.Allocator, base: []const u8) !?[]u8 {
+    const one: u32 = 1;
+    if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| {
+        const ext = base[dot + 1 ..];
+        if (ext.len >= 3 and allDigits(ext) and (std.fmt.parseInt(u64, ext, 10) catch 0) > 1) {
+            return try std.fmt.allocPrint(allocator, "{s}.{d:0>[2]}", .{ base[0..dot], one, ext.len });
+        }
+    }
+    if (std.ascii.endsWithIgnoreCase(base, ".rar")) {
+        const stem = base[0 .. base.len - 4];
+        if (std.mem.lastIndexOf(u8, stem, ".part")) |pidx| {
+            const digits = stem[pidx + 5 ..];
+            if (allDigits(digits) and (std.fmt.parseInt(u64, digits, 10) catch 0) > 1) {
+                return try std.fmt.allocPrint(allocator, "{s}.part{d:0>[3]}{s}", .{ stem[0..pidx], one, base[stem.len..], digits.len });
+            }
+        }
+    }
+    return null;
 }
 
 /// Resolves any non-first multivolume path to its first volume path:
@@ -55,77 +72,28 @@ fn endsWithIgnoreCase(s: []const u8, suffix: []const u8) bool {
 /// Returns an owned slice (always allocated with `allocator`).
 pub fn resolveFirstVolume(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
     const dir = dirName(path);
-    const base = baseName(path);
+    const base = zutil.basename(path);
 
-    // 1. Split numeric volumes: *.001, *.002, ...
-    if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| {
-        const ext = base[dot + 1 ..];
-        if (ext.len >= 3 and allDigits(ext)) {
-            const num = std.fmt.parseInt(u64, ext, 10) catch 0;
-            if (num > 1) {
-                var first_buf: [64]u8 = undefined;
-                if (ext.len <= first_buf.len) {
-                    @memset(first_buf[0 .. ext.len - 1], '0');
-                    first_buf[ext.len - 1] = '1';
-                    const first_base = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ base[0..dot], first_buf[0..ext.len] });
-                    defer allocator.free(first_base);
-                    const cand = try joinDirBase(allocator, dir, first_base);
-                    const cand_z = try zutil.dupeZ(allocator, cand);
-                    defer allocator.free(cand_z);
-                    if (fileExists(cand_z)) return cand;
-                    allocator.free(cand);
-                }
-            }
-        }
+    // Numeric split volumes and RAR partN.rar
+    if (try firstVolumeName(allocator, base)) |first_base| {
+        defer allocator.free(first_base);
+        if (try existingPath(allocator, dir, first_base)) |found| return found;
     }
 
-    // 2. RAR partN.rar: *.part2.rar, *.part02.rar, *.part003.rar
-    if (endsWithIgnoreCase(base, ".rar")) {
-        const stem = base[0 .. base.len - 4];
-        if (std.mem.lastIndexOf(u8, stem, ".part")) |pidx| {
-            const digits = stem[pidx + 5 ..];
-            if (allDigits(digits)) {
-                const num = std.fmt.parseInt(u64, digits, 10) catch 0;
-                if (num > 1) {
-                    var first_buf: [32]u8 = undefined;
-                    if (digits.len <= first_buf.len) {
-                        @memset(first_buf[0 .. digits.len - 1], '0');
-                        first_buf[digits.len - 1] = '1';
-                        const ext = base[base.len - 4 ..];
-                        const first_base = try std.fmt.allocPrint(allocator, "{s}.part{s}{s}", .{ stem[0..pidx], first_buf[0..digits.len], ext });
-                        defer allocator.free(first_base);
-                        const cand = try joinDirBase(allocator, dir, first_base);
-                        const cand_z = try zutil.dupeZ(allocator, cand);
-                        defer allocator.free(cand_z);
-                        if (fileExists(cand_z)) return cand;
-                        allocator.free(cand);
-                    }
-                }
-            }
-        }
-    }
-
-    // 3. Split zip: *.z01, *.z02 -> *.zip
+    // Split zip (*.z01 -> *.zip) and old RAR (*.r00 -> *.rar)
     if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| {
         const ext = base[dot + 1 ..];
-        if (ext.len >= 3 and (ext[0] == 'z' or ext[0] == 'Z') and allDigits(ext[1..])) {
-            const first_base = try std.fmt.allocPrint(allocator, "{s}.zip", .{base[0..dot]});
-            defer allocator.free(first_base);
-            const cand = try joinDirBase(allocator, dir, first_base);
-            const cand_z = try zutil.dupeZ(allocator, cand);
-            defer allocator.free(cand_z);
-            if (fileExists(cand_z)) return cand;
-            allocator.free(cand);
-        }
-        // 4. Old RAR: *.r00, *.r01 -> *.rar
-        if (ext.len >= 3 and (ext[0] == 'r' or ext[0] == 'R') and allDigits(ext[1..])) {
-            const first_base = try std.fmt.allocPrint(allocator, "{s}.rar", .{base[0..dot]});
-            defer allocator.free(first_base);
-            const cand = try joinDirBase(allocator, dir, first_base);
-            const cand_z = try zutil.dupeZ(allocator, cand);
-            defer allocator.free(cand_z);
-            if (fileExists(cand_z)) return cand;
-            allocator.free(cand);
+        if (ext.len >= 3 and allDigits(ext[1..])) {
+            const main_ext: ?[]const u8 = switch (ext[0]) {
+                'z', 'Z' => "zip",
+                'r', 'R' => "rar",
+                else => null,
+            };
+            if (main_ext) |me| {
+                const first_base = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ base[0..dot], me });
+                defer allocator.free(first_base);
+                if (try existingPath(allocator, dir, first_base)) |found| return found;
+            }
         }
     }
 
@@ -135,98 +103,40 @@ pub fn resolveFirstVolume(allocator: std.mem.Allocator, path: []const u8) ![]u8 
 /// Checks if a `.001` archive is missing its first volume when given `.002`, etc.
 /// Returns the expected missing volume name (allocated) or null if ok / not applicable.
 pub fn missingFirstVolumeName(allocator: std.mem.Allocator, path: []const u8) !?[]u8 {
-    const dir = dirName(path);
-    const base = baseName(path);
-
-    if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| {
-        const ext = base[dot + 1 ..];
-        if (ext.len >= 3 and allDigits(ext)) {
-            const num = std.fmt.parseInt(u64, ext, 10) catch 0;
-            if (num > 1) {
-                var first_buf: [64]u8 = undefined;
-                if (ext.len <= first_buf.len) {
-                    @memset(first_buf[0 .. ext.len - 1], '0');
-                    first_buf[ext.len - 1] = '1';
-                    const first_base = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ base[0..dot], first_buf[0..ext.len] });
-                    const cand = try joinDirBase(allocator, dir, first_base);
-                    defer allocator.free(cand);
-                    const cand_z = try zutil.dupeZ(allocator, cand);
-                    defer allocator.free(cand_z);
-                    if (!fileExists(cand_z)) return first_base;
-                    allocator.free(first_base);
-                }
-            }
-        }
+    const first_base = try firstVolumeName(allocator, zutil.basename(path)) orelse return null;
+    errdefer allocator.free(first_base);
+    if (try existingPath(allocator, dirName(path), first_base)) |found| {
+        allocator.free(found);
+        allocator.free(first_base);
+        return null;
     }
-
-    if (endsWithIgnoreCase(base, ".rar")) {
-        const stem = base[0 .. base.len - 4];
-        if (std.mem.lastIndexOf(u8, stem, ".part")) |pidx| {
-            const digits = stem[pidx + 5 ..];
-            if (allDigits(digits)) {
-                const num = std.fmt.parseInt(u64, digits, 10) catch 0;
-                if (num > 1) {
-                    var first_buf: [32]u8 = undefined;
-                    if (digits.len <= first_buf.len) {
-                        @memset(first_buf[0 .. digits.len - 1], '0');
-                        first_buf[digits.len - 1] = '1';
-                        const ext = base[base.len - 4 ..];
-                        const first_base = try std.fmt.allocPrint(allocator, "{s}.part{s}{s}", .{ stem[0..pidx], first_buf[0..digits.len], ext });
-                        const cand = try joinDirBase(allocator, dir, first_base);
-                        defer allocator.free(cand);
-                        const cand_z = try zutil.dupeZ(allocator, cand);
-                        defer allocator.free(cand_z);
-                        if (!fileExists(cand_z)) return first_base;
-                        allocator.free(first_base);
-                    }
-                }
-            }
-        }
-    }
-    return null;
+    return first_base;
 }
 
 /// Checks a `.001` sequence for gaps (e.g. `.001` and `.003` exist, `.002` missing).
 /// Returns the missing volume basename if a gap is found, else null.
 pub fn checkSplitGap(allocator: std.mem.Allocator, first_path: []const u8) !?[]u8 {
     const dir = dirName(first_path);
-    const base = baseName(first_path);
+    const base = zutil.basename(first_path);
 
-    if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| {
-        const ext = base[dot + 1 ..];
-        if (ext.len >= 3 and allDigits(ext)) {
-            const num = std.fmt.parseInt(u64, ext, 10) catch 0;
-            if (num == 1) {
-                var i: u64 = 2;
-                var seen_gap = false;
-                var first_gap: ?[]u8 = null;
-                errdefer if (first_gap) |g| allocator.free(g);
-                // Check up to 10 consecutive missing after last found (bounded scan up to 999)
-                var consecutive_missing: usize = 0;
-                while (i <= 999 and consecutive_missing < 8) : (i += 1) {
-                    const vol_base = try std.fmt.allocPrint(allocator, "{s}.{d:0>3}", .{ base[0..dot], i });
-                    const vol_path = try joinDirBase(allocator, dir, vol_base);
-                    defer allocator.free(vol_path);
-                    const vol_z = try zutil.dupeZ(allocator, vol_path);
-                    defer allocator.free(vol_z);
-                    if (fileExists(vol_z)) {
-                        allocator.free(vol_base);
-                        if (seen_gap) {
-                            return first_gap;
-                        }
-                        consecutive_missing = 0;
-                    } else {
-                        if (!seen_gap) {
-                            seen_gap = true;
-                            first_gap = vol_base;
-                        } else {
-                            allocator.free(vol_base);
-                        }
-                        consecutive_missing += 1;
-                    }
-                }
-                if (first_gap) |g| allocator.free(g);
-            }
+    const dot = std.mem.lastIndexOfScalar(u8, base, '.') orelse return null;
+    const ext = base[dot + 1 ..];
+    if (ext.len < 3 or !allDigits(ext) or (std.fmt.parseInt(u64, ext, 10) catch 0) != 1) return null;
+
+    // Bounded scan: stop after 8 consecutive missing volumes, or at 999.
+    var first_gap: ?u64 = null;
+    var consecutive_missing: usize = 0;
+    var i: u64 = 2;
+    while (i <= 999 and consecutive_missing < 8) : (i += 1) {
+        const vol_base = try std.fmt.allocPrint(allocator, "{s}.{d:0>3}", .{ base[0..dot], i });
+        defer allocator.free(vol_base);
+        if (try existingPath(allocator, dir, vol_base)) |found| {
+            allocator.free(found);
+            if (first_gap) |g| return try std.fmt.allocPrint(allocator, "{s}.{d:0>3}", .{ base[0..dot], g });
+            consecutive_missing = 0;
+        } else {
+            if (first_gap == null) first_gap = i;
+            consecutive_missing += 1;
         }
     }
     return null;
@@ -260,7 +170,7 @@ pub fn deduplicateSelection(allocator: std.mem.Allocator, paths: []const []const
 
 /// Strips archive extensions to derive a clean folder name for smart extraction.
 pub fn archiveStem(path: []const u8) []const u8 {
-    var base = baseName(path);
+    var base = zutil.basename(path);
     // Strip .001 if split
     if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| {
         if (base[dot + 1 ..].len >= 3 and allDigits(base[dot + 1 ..])) {
@@ -269,11 +179,11 @@ pub fn archiveStem(path: []const u8) []const u8 {
     }
     // Double tar extensions
     const double_exts = [_][]const u8{
-        ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lzma", ".tar.z",
+        ".tar.gz",    ".tar.xz",     ".tar.bz2",     ".tar.zst", ".tar.lzma", ".tar.z",
         ".part1.rar", ".part01.rar", ".part001.rar",
     };
     for (double_exts) |ext| {
-        if (endsWithIgnoreCase(base, ext)) return base[0 .. base.len - ext.len];
+        if (std.ascii.endsWithIgnoreCase(base, ext)) return base[0 .. base.len - ext.len];
     }
     // Single extension
     if (std.mem.lastIndexOfScalar(u8, base, '.')) |dot| {

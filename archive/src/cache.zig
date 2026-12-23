@@ -34,22 +34,18 @@ const EntrySlot = struct {
     err_code: ?sz.ExtractError = null,
     is_solid: bool = false,
     block_index: u32 = 0,
-    expected_size: u64 = 0,
-    is_encrypted: bool = false,
 };
 
 const BlockState = struct {
     mu: sync.Mutex = .{},
     cond: sync.Cond = .{},
     running: bool = false,
-    max_target_index: u32 = 0,
     cancel_flag: i32 = 0,
 };
 
 pub const CacheManager = struct {
     allocator: std.mem.Allocator,
     archive_path: []u8,
-    forced_format: ?[]u8,
     cache_dir: []u8,
     cache_cap: u64,
     slots: []EntrySlot,
@@ -61,14 +57,9 @@ pub const CacheManager = struct {
     cached_password: [1024]u8 = std.mem.zeroes([1024]u8),
     has_cached_password: bool = false,
     pw_failed_once: bool = false,
-    allow_dialog: bool = true,
-    is_chained_tar: bool = false,
     shutting_down: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     workers_mu: sync.Mutex = .{},
     workers: std.ArrayList(std.Thread) = .empty,
-    // Stats for tests/diagnostics
-    stat_decoder_starts: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
-    stat_evictions: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -76,14 +67,13 @@ pub const CacheManager = struct {
         cache_dir: []const u8,
         cache_cap: u64,
         initial_password: ?[]const u8,
-        allow_dialog: bool,
     ) !*CacheManager {
-        try mkdirRecursive(cache_dir);
+        try zutil.makePath(cache_dir, 0o700);
 
         const self = try allocator.create(CacheManager);
         errdefer allocator.destroy(self);
 
-        const entries = archive.entries();
+        const entries = archive.entries;
         const slots = try allocator.alloc(EntrySlot, entries.len);
         errdefer allocator.free(slots);
 
@@ -91,8 +81,6 @@ pub const CacheManager = struct {
             slots[i] = .{
                 .is_solid = e.is_solid or archive.is_chained_tar,
                 .block_index = if (archive.is_chained_tar) 0 else e.block_index,
-                .expected_size = e.size,
-                .is_encrypted = e.is_encrypted,
             };
             slots[i].mu.init();
             slots[i].cond.init();
@@ -106,13 +94,10 @@ pub const CacheManager = struct {
         self.* = .{
             .allocator = allocator,
             .archive_path = path_dup,
-            .forced_format = null,
             .cache_dir = dir_dup,
             .cache_cap = cache_cap,
             .slots = slots,
             .blocks = std.AutoHashMap(u32, *BlockState).init(allocator),
-            .allow_dialog = allow_dialog,
-            .is_chained_tar = archive.is_chained_tar,
         };
         self.blocks_mu.init();
         self.evict_mu.init();
@@ -140,11 +125,7 @@ pub const CacheManager = struct {
         }
         self.blocks_mu.unlock();
 
-        for (self.slots) |*s| {
-            s.mu.lock();
-            s.cond.broadcast();
-            s.mu.unlock();
-        }
+        self.wakeAll();
 
         // Join all worker threads
         self.workers_mu.lock();
@@ -174,21 +155,19 @@ pub const CacheManager = struct {
         self.blocks.deinit();
 
         // Remove cache dir (best effort)
-        if (zutil.dupeZ(self.allocator, self.cache_dir)) |dz| {
+        if (self.allocator.dupeSentinel(u8, self.cache_dir, 0)) |dz| {
             _ = c.rmdir(dz.ptr);
             self.allocator.free(dz);
         } else |_| {}
 
         // Zero cached password in memory
         std.crypto.secureZero(u8, &self.cached_password);
-        self.has_cached_password = false;
 
         self.workers_mu.deinit();
         self.pw_mu.deinit();
         self.evict_mu.deinit();
         self.blocks_mu.deinit();
 
-        if (self.forced_format) |ff| self.allocator.free(ff);
         self.allocator.free(self.cache_dir);
         self.allocator.free(self.archive_path);
         self.allocator.destroy(self);
@@ -252,7 +231,6 @@ pub const CacheManager = struct {
                 } else {
                     self.total_cache_bytes = 0;
                 }
-                _ = self.stat_evictions.fetchAdd(1, .monotonic);
             } else {
                 vs.mu.unlock();
                 break;
@@ -267,12 +245,8 @@ pub const CacheManager = struct {
 
         if (self.has_cached_password and !self.pw_failed_once) {
             const len = std.mem.indexOfScalar(u8, &self.cached_password, 0) orelse self.cached_password.len;
-            const take = @min(len, out_buf.len -| 1);
-            @memcpy(out_buf[0..take], self.cached_password[0..take]);
-            out_buf[take] = 0;
-            return .provided;
+            return sz.providePassword(out_buf, self.cached_password[0..len]);
         }
-        if (!self.allow_dialog) return .unavailable;
 
         const title = if (self.pw_failed_once)
             "Wrong password — try again"
@@ -310,24 +284,8 @@ pub const CacheManager = struct {
         };
     }
 
-    const WorkerJob = struct {
-        cache: *CacheManager,
-        indices: []u32,
-        is_solid_block: bool,
-        block_state: ?*BlockState,
-        target_index: u32,
-    };
-
-    const ExtractState = struct {
-        cache: *CacheManager,
-        job: *WorkerJob,
-        cur_open_index: ?u32 = null,
-        cur_fd: i32 = -1,
-    };
-
     fn onExtractData(ctx: ?*anyopaque, item_idx: u32, data: []const u8) bool {
-        const es: *ExtractState = @ptrCast(@alignCast(ctx.?));
-        const cache = es.cache;
+        const cache: *CacheManager = @ptrCast(@alignCast(ctx.?));
         if (cache.shutting_down.load(.acquire)) return false;
         if (item_idx >= cache.slots.len) return true;
         const slot = &cache.slots[item_idx];
@@ -387,8 +345,7 @@ pub const CacheManager = struct {
     }
 
     fn onExtractDone(ctx: ?*anyopaque, item_idx: u32, op_res: i32) bool {
-        const es: *ExtractState = @ptrCast(@alignCast(ctx.?));
-        const cache = es.cache;
+        const cache: *CacheManager = @ptrCast(@alignCast(ctx.?));
         if (item_idx >= cache.slots.len) return true;
         const slot = &cache.slots[item_idx];
 
@@ -418,17 +375,17 @@ pub const CacheManager = struct {
         return true;
     }
 
-    fn workerMain(job: *WorkerJob) void {
-        const cache = job.cache;
+    /// Decodes `indices` on a worker thread and frees them. `block_state` is set
+    /// for a solid block's pass.
+    fn workerMain(cache: *CacheManager, indices: []u32, block_state: ?*BlockState) void {
         defer {
-            if (job.block_state) |bs| {
+            if (block_state) |bs| {
                 bs.mu.lock();
                 bs.running = false;
                 bs.cond.broadcast();
                 bs.mu.unlock();
             }
-            cache.allocator.free(job.indices);
-            cache.allocator.destroy(job);
+            cache.allocator.free(indices);
         }
 
         const pw_prov = sz.PasswordProvider{
@@ -439,7 +396,6 @@ pub const CacheManager = struct {
         var arc = sz.Archive.open(
             cache.allocator,
             cache.archive_path,
-            cache.forced_format,
             &pw_prov,
             &err_buf,
         ) catch |err| {
@@ -448,7 +404,7 @@ pub const CacheManager = struct {
                 error.Cancelled => error.Cancelled,
                 else => error.ExtractFailed,
             };
-            for (job.indices) |idx| {
+            for (indices) |idx| {
                 const s = &cache.slots[idx];
                 s.mu.lock();
                 if (s.state == .decoding) {
@@ -462,31 +418,26 @@ pub const CacheManager = struct {
         };
         defer arc.deinit();
 
-        var es = ExtractState{
-            .cache = cache,
-            .job = job,
-        };
-
         var local_cancel: i32 = 0;
-        const cancel_ptr: *volatile i32 = if (job.block_state) |bs| &bs.cancel_flag else &local_cancel;
+        const cancel_ptr: *volatile i32 = if (block_state) |bs| &bs.cancel_flag else &local_cancel;
 
         var attempt: usize = 0;
         while (attempt < 5) : (attempt += 1) {
             arc.extract(
-                job.indices,
+                indices,
                 &pw_prov,
                 onExtractData,
                 onExtractDone,
-                &es,
+                cache,
                 cancel_ptr,
                 &err_buf,
             ) catch |err| {
-                if (err == error.WrongPassword and cache.allow_dialog and attempt + 1 < 5 and !cache.shutting_down.load(.acquire)) {
+                if (err == error.WrongPassword and attempt + 1 < 5 and !cache.shutting_down.load(.acquire)) {
                     cache.pw_mu.lock();
                     cache.pw_failed_once = true;
                     cache.pw_mu.unlock();
                     // Reset failed slots back to decoding for retry
-                    for (job.indices) |idx| {
+                    for (indices) |idx| {
                         const s = &cache.slots[idx];
                         s.mu.lock();
                         if (s.state == .failed and s.err_code != null and s.err_code.? == error.WrongPassword) {
@@ -498,7 +449,7 @@ pub const CacheManager = struct {
                     continue;
                 }
                 // Mark any still-decoding slots as failed
-                for (job.indices) |idx| {
+                for (indices) |idx| {
                     const s = &cache.slots[idx];
                     s.mu.lock();
                     if (s.state == .decoding) {
@@ -514,7 +465,7 @@ pub const CacheManager = struct {
         }
 
         // Ensure all requested slots transitioned out of .decoding (e.g. 0-byte items)
-        for (job.indices) |idx| {
+        for (indices) |idx| {
             const s = &cache.slots[idx];
             s.mu.lock();
             if (s.state == .decoding) {
@@ -555,16 +506,7 @@ pub const CacheManager = struct {
 
             const idxs = try self.allocator.alloc(u32, 1);
             idxs[0] = entry_idx;
-            const job = try self.allocator.create(WorkerJob);
-            job.* = .{
-                .cache = self,
-                .indices = idxs,
-                .is_solid_block = false,
-                .block_state = null,
-                .target_index = entry_idx,
-            };
-            _ = self.stat_decoder_starts.fetchAdd(1, .monotonic);
-            const t = try std.Thread.spawn(.{}, workerMain, .{job});
+            const t = try std.Thread.spawn(.{}, workerMain, .{ self, idxs, null });
             self.trackWorker(t);
             return;
         }
@@ -584,7 +526,7 @@ pub const CacheManager = struct {
         // If a previous solid-block worker is already running, wait for it to finish
         // so we don't spin on idle slots that weren't in its batch.
         while (bs.running and !self.shutting_down.load(.acquire)) {
-            _ = bs.cond.timedWaitMs(&bs.mu, 100);
+            bs.cond.timedWaitMs(&bs.mu, 100);
         }
         if (self.shutting_down.load(.acquire)) return;
 
@@ -627,16 +569,7 @@ pub const CacheManager = struct {
         bs.running = true;
         @atomicStore(i32, &bs.cancel_flag, 0, .release);
         const owned = try block_list.toOwnedSlice(self.allocator);
-        const job = try self.allocator.create(WorkerJob);
-        job.* = .{
-            .cache = self,
-            .indices = owned,
-            .is_solid_block = true,
-            .block_state = bs,
-            .target_index = entry_idx,
-        };
-        _ = self.stat_decoder_starts.fetchAdd(1, .monotonic);
-        const t = try std.Thread.spawn(.{}, workerMain, .{job});
+        const t = try std.Thread.spawn(.{}, workerMain, .{ self, owned, bs });
         self.trackWorker(t);
     }
 
@@ -705,7 +638,7 @@ pub const CacheManager = struct {
                 }
 
                 // Wait briefly so we can also notice INTERRUPT flags promptly
-                _ = slot.cond.timedWaitMs(&slot.mu, 100);
+                slot.cond.timedWaitMs(&slot.mu, 100);
             }
         }
         return error.IoError;
@@ -719,25 +652,3 @@ pub const CacheManager = struct {
         }
     }
 };
-
-fn mkdirRecursive(path: []const u8) !void {
-    if (path.len == 0) return;
-    var buf: [4096]u8 = undefined;
-    if (path.len >= buf.len) return error.PathTooLong;
-    @memcpy(buf[0..path.len], path);
-    buf[path.len] = 0;
-
-    var i: usize = 1;
-    while (i <= path.len) : (i += 1) {
-        if (i == path.len or buf[i] == '/') {
-            const saved = buf[i];
-            buf[i] = 0;
-            const rc = c.mkdir(&buf, 0o700);
-            if (rc != 0 and std.c._errno().* != c.EEXIST) {
-                buf[i] = saved;
-                return error.IoError;
-            }
-            buf[i] = saved;
-        }
-    }
-}

@@ -6,7 +6,6 @@ const volume = @import("volume.zig");
 const safety = @import("safety.zig");
 const fuse_mount = @import("fuse_mount.zig");
 const fuse_fs = @import("fuse_fs.zig");
-const cache_mod = @import("cache.zig");
 const sync = @import("sync.zig");
 
 const c = @import("c");
@@ -16,18 +15,21 @@ const Alloc = std.mem.Allocator;
 fn stderrPrint(comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    _ = c.write(c.STDERR_FILENO, msg.ptr, msg.len);
+    _ = zutil.writeAll(c.STDERR_FILENO, msg);
 }
 
 fn stdoutPrint(comptime fmt: []const u8, args: anytype) void {
     var buf: [8192]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    var written: usize = 0;
-    while (written < msg.len) {
-        const n = c.write(c.STDOUT_FILENO, msg.ptr + written, msg.len - written);
-        if (n <= 0) break;
-        written += @intCast(n);
-    }
+    _ = zutil.writeAll(c.STDOUT_FILENO, msg);
+}
+
+/// Reports an error on stderr with --no-dialog, otherwise in a dialog.
+fn report(allocator: Alloc, no_dialog: bool, comptime fmt: []const u8, args: anytype) void {
+    const owned = std.fmt.allocPrint(allocator, fmt, args) catch null;
+    defer if (owned) |m| allocator.free(m);
+    const msg = owned orelse "out of memory";
+    if (no_dialog) stderrPrint("md-archive: {s}\n", .{msg}) else dialog.showError(allocator, "md-archive", msg);
 }
 
 fn usage() void {
@@ -47,11 +49,7 @@ fn usage() void {
         \\  --version        Show version
         \\
     ;
-    _ = c.write(c.STDERR_FILENO, text, text.len);
-}
-
-fn realpathAlloc(allocator: Alloc, path: []const u8) ![]u8 {
-    return fuse_mount.realpathAlloc(allocator, path);
+    _ = zutil.writeAll(c.STDERR_FILENO, text);
 }
 
 fn isDir(path_z: [:0]const u8) bool {
@@ -60,100 +58,43 @@ fn isDir(path_z: [:0]const u8) bool {
     return c.S_ISDIR(st.st_mode);
 }
 
-fn fileExistsZ(path_z: [:0]const u8) bool {
-    return c.access(path_z.ptr, c.F_OK) == 0;
-}
-
-fn mkdirP(path: []const u8) !void {
-    var buf: [4096]u8 = undefined;
-    if (path.len >= buf.len) return error.PathTooLong;
-    @memcpy(buf[0..path.len], path);
-    buf[path.len] = 0;
-    var i: usize = 1;
-    while (i <= path.len) : (i += 1) {
-        if (i == path.len or buf[i] == '/') {
-            const saved = buf[i];
-            buf[i] = 0;
-            if (c.mkdir(&buf, 0o755) != 0 and std.c._errno().* != c.EEXIST) return error.IoError;
-            buf[i] = saved;
-        }
-    }
-}
-
-fn basename(path: []const u8) []const u8 {
-    return if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| path[i + 1 ..] else path;
-}
-
-fn dirname(path: []const u8) []const u8 {
-    if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| {
-        if (i == 0) return "/";
-        return path[0..i];
-    }
-    return ".";
-}
-
 fn archiveRealPath(allocator: Alloc, path: []const u8) ![]u8 {
     // Resolve non-first volume to first volume for opening
     const first = try volume.resolveFirstVolume(allocator, path);
     defer allocator.free(first);
-    return realpathAlloc(allocator, first);
+    return fuse_mount.realpathAlloc(allocator, first);
 }
 
 fn ensureNotMissingVolume(allocator: Alloc, path: []const u8, no_dialog: bool) !void {
-    if (try volume.missingFirstVolumeName(allocator, path)) |missing| {
-        defer allocator.free(missing);
-        var buf: [1024]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "Missing volume: {s}\nOpen the first volume of the archive instead.", .{missing}) catch "Missing archive volume";
-        if (no_dialog) {
-            stderrPrint("md-archive error: {s}\n", .{msg});
-        } else {
-            dialog.showError(allocator, "md-archive", msg);
-        }
-        return error.MissingVolume;
+    var hint: []const u8 = "\nOpen the first volume of the archive instead.";
+    const missing = try volume.missingFirstVolumeName(allocator, path) orelse blk: {
+        hint = "";
+        break :blk try volume.checkSplitGap(allocator, path) orelse return;
+    };
+    defer allocator.free(missing);
+    var buf: [1024]u8 = undefined;
+    const msg = std.fmt.bufPrint(&buf, "Missing volume: {s}{s}", .{ missing, hint }) catch "Missing archive volume";
+    if (no_dialog) {
+        stderrPrint("md-archive error: {s}\n", .{msg});
+    } else {
+        dialog.showError(allocator, "md-archive", msg);
     }
-    if (try volume.checkSplitGap(allocator, path)) |missing| {
-        defer allocator.free(missing);
-        var buf: [1024]u8 = undefined;
-        const msg = std.fmt.bufPrint(&buf, "Missing volume: {s}", .{missing}) catch "Missing archive volume";
-        if (no_dialog) {
-            stderrPrint("md-archive error: {s}\n", .{msg});
-        } else {
-            dialog.showError(allocator, "md-archive", msg);
-        }
-        return error.MissingVolume;
+    return error.MissingVolume;
+}
+
+/// In a forked child: points stdin/stdout/stderr at /dev/null.
+fn detachStdio() void {
+    const devnull = c.open("/dev/null", c.O_RDWR);
+    if (devnull >= 0) {
+        _ = c.dup2(devnull, c.STDIN_FILENO);
+        _ = c.dup2(devnull, c.STDOUT_FILENO);
+        _ = c.dup2(devnull, c.STDERR_FILENO);
+        if (devnull > 2) _ = c.close(devnull);
     }
-}
-
-fn askPasswordOnce(allocator: Alloc, archive_path: []const u8) ?[]u8 {
-    var out: [1024]u8 = undefined;
-    @memset(&out, 0);
-    const title_buf = std.fmt.allocPrint(allocator, "Password for {s}", .{basename(archive_path)}) catch return null;
-    defer allocator.free(title_buf);
-    const status = dialog.askPassword(allocator, title_buf, &out);
-    if (status != .provided) return null;
-    const len = std.mem.indexOfScalar(u8, &out, 0) orelse 0;
-    if (len == 0) return null;
-    return allocator.dupe(u8, out[0..len]) catch null;
-}
-
-const MountInfo = struct {
-    mountpoint: []u8,
-    archive_real: []u8,
-};
-
-fn computeMountpoint(allocator: Alloc, archive_real: []const u8) ![]u8 {
-    return fuse_mount.defaultMountpoint(allocator, archive_real);
-}
-
-fn mountIsOurs(allocator: Alloc, mountpoint: []const u8, archive_real: []const u8) bool {
-    // We consider it "ours" if mounted and the mountpoint matches our deterministic scheme.
-    const mp = computeMountpoint(allocator, archive_real) catch return false;
-    defer allocator.free(mp);
-    return std.mem.eql(u8, mp, mountpoint);
 }
 
 fn launchThunar(allocator: Alloc, mountpoint: []const u8) void {
-    const mp_z = zutil.dupeZ(allocator, mountpoint) catch return;
+    const mp_z = allocator.dupeSentinel(u8, mountpoint, 0) catch return;
     defer allocator.free(mp_z);
     const pid = c.fork();
     if (pid < 0) return;
@@ -163,13 +104,7 @@ fn launchThunar(allocator: Alloc, mountpoint: []const u8) void {
         if (pid2 < 0) c._exit(127);
         if (pid2 > 0) c._exit(0);
         // Detach stdio in grandchild so caller never blocks on Thunar
-        const devnull = c.open("/dev/null", c.O_RDWR);
-        if (devnull >= 0) {
-            _ = c.dup2(devnull, c.STDIN_FILENO);
-            _ = c.dup2(devnull, c.STDOUT_FILENO);
-            _ = c.dup2(devnull, c.STDERR_FILENO);
-            if (devnull > 2) _ = c.close(devnull);
-        }
+        detachStdio();
         var argv = [_:null]?[*:0]const u8{ "thunar", mp_z.ptr, null };
         _ = c.execvp("thunar", @ptrCast(&argv));
         // Fallback: xdg-open
@@ -180,40 +115,27 @@ fn launchThunar(allocator: Alloc, mountpoint: []const u8) void {
     _ = c.waitpid(pid, null, 0);
 }
 
-fn getSelfExe(allocator: Alloc) ![]u8 {
-    var buf: [4096]u8 = undefined;
-    const n = c.readlink("/proc/self/exe", &buf, buf.len);
-    if (n < 0) return error.SelfExeFailed;
-    return allocator.dupe(u8, buf[0..@intCast(n)]);
-}
-
 fn spawnMountDaemon(allocator: Alloc, archive_real: []const u8, idle_timeout_sec: u64, cache_cap_mb: u64) !c.pid_t {
     // Re-exec self as: md-archive mount --foreground --idle-timeout N --cache-cap-mb M <archive>
-    const self_exe = getSelfExe(allocator) catch try allocator.dupe(u8, "md-archive");
+    const self_exe = readSymlinkAlloc(allocator, "/proc/self/exe") catch try allocator.dupe(u8, "md-archive");
     defer allocator.free(self_exe);
 
-    const self_z = try zutil.dupeZ(allocator, self_exe);
+    const self_z = try allocator.dupeSentinel(u8, self_exe, 0);
     defer allocator.free(self_z);
-    const arch_z = try zutil.dupeZ(allocator, archive_real);
+    const arch_z = try allocator.dupeSentinel(u8, archive_real, 0);
     defer allocator.free(arch_z);
 
     var timeout_buf: [32]u8 = undefined;
-    const timeout_s = std.fmt.bufPrintSentinel(&timeout_buf, "{d}", .{idle_timeout_sec}, 0) catch "300";
+    const timeout_s = std.fmt.bufPrintSentinel(&timeout_buf, "{d}", .{idle_timeout_sec}, 0) catch unreachable;
     var cache_buf: [32]u8 = undefined;
-    const cache_s = std.fmt.bufPrintSentinel(&cache_buf, "{d}", .{cache_cap_mb}, 0) catch "512";
+    const cache_s = std.fmt.bufPrintSentinel(&cache_buf, "{d}", .{cache_cap_mb}, 0) catch unreachable;
 
     const pid = c.fork();
     if (pid < 0) return error.ForkFailed;
     if (pid == 0) {
         // New session so we don't die with caller
         _ = c.setsid();
-        const devnull = c.open("/dev/null", c.O_RDWR);
-        if (devnull >= 0) {
-            _ = c.dup2(devnull, c.STDIN_FILENO);
-            _ = c.dup2(devnull, c.STDOUT_FILENO);
-            _ = c.dup2(devnull, c.STDERR_FILENO);
-            if (devnull > 2) _ = c.close(devnull);
-        }
+        detachStdio();
         var argv = [_:null]?[*:0]const u8{
             self_z.ptr,
             "mount",
@@ -234,15 +156,8 @@ fn spawnMountDaemon(allocator: Alloc, archive_real: []const u8, idle_timeout_sec
 fn waitForMount(allocator: Alloc, mountpoint: []const u8, daemon_pid: c.pid_t, timeout_ms: i64) bool {
     const deadline = sync.monotonicMs() + timeout_ms;
     while (sync.monotonicMs() < deadline) {
-        const st = fuse_mount.checkMountStatus(allocator, mountpoint);
-        if (st == .mounted_alive) return true;
-        if (daemon_pid > 0) {
-            var wstatus: c_int = 0;
-            const wr = c.waitpid(daemon_pid, &wstatus, c.WNOHANG);
-            if (wr == daemon_pid) {
-                return fuse_mount.checkMountStatus(allocator, mountpoint) == .mounted_alive;
-            }
-        }
+        if (fuse_mount.checkMountStatus(allocator, mountpoint) == .mounted_alive) return true;
+        if (c.waitpid(daemon_pid, null, c.WNOHANG) == daemon_pid) break;
         _ = c.usleep(50 * 1000);
     }
     return fuse_mount.checkMountStatus(allocator, mountpoint) == .mounted_alive;
@@ -289,7 +204,7 @@ fn cmdMount(allocator: Alloc, args: []const []const u8) !u8 {
     };
     defer allocator.free(archive_real);
 
-    const mountpoint = computeMountpoint(allocator, archive_real) catch {
+    const mountpoint = fuse_mount.defaultMountpoint(allocator, archive_real) catch {
         stderrPrint("md-archive: failed to compute mountpoint\n", .{});
         return 1;
     };
@@ -325,10 +240,7 @@ fn cmdMount(allocator: Alloc, args: []const []const u8) !u8 {
 
     // For header-encrypted archives, ask password once up front (retrying on wrong password).
     var password: ?[]u8 = null;
-    defer if (password) |p| {
-        std.crypto.secureZero(u8, p);
-        allocator.free(p);
-    };
+    defer if (password) |p| zutil.freeSecret(allocator, p);
 
     var archive: sz.Archive = undefined;
     var opened = false;
@@ -339,30 +251,26 @@ fn cmdMount(allocator: Alloc, args: []const []const u8) !u8 {
             pub fn f(ctx: ?*anyopaque, out_buf: []u8) sz.PasswordStatus {
                 const self: *@This() = @ptrCast(@alignCast(ctx.?));
                 const p = self.pw orelse return .unavailable;
-                const n = @min(p.len, out_buf.len -| 1);
-                @memcpy(out_buf[0..n], p[0..n]);
-                out_buf[n] = 0;
-                return .provided;
+                return sz.providePassword(out_buf, p);
             }
         }{ .pw = password };
         const pw_prov = sz.PasswordProvider{ .ctx = @ptrCast(&pw_ctx), .func = @TypeOf(pw_ctx).f };
         const prov_ptr: ?*const sz.PasswordProvider = if (password != null) &pw_prov else null;
 
-        if (sz.Archive.open(allocator, archive_real, null, prov_ptr, &err_buf)) |a| {
+        if (sz.Archive.open(allocator, archive_real, prov_ptr, &err_buf)) |a| {
             archive = a;
             opened = true;
             break;
         } else |err| {
             if (err == error.WrongPassword) {
                 if (password) |old| {
-                    std.crypto.secureZero(u8, old);
-                    allocator.free(old);
+                    zutil.freeSecret(allocator, old);
                     password = null;
                 }
                 const title = if (attempt == 0)
-                    std.fmt.allocPrint(allocator, "Password for {s}", .{basename(archive_real)}) catch null
+                    std.fmt.allocPrint(allocator, "Password for {s}", .{zutil.basename(archive_real)}) catch null
                 else
-                    std.fmt.allocPrint(allocator, "Wrong password — retry for {s}", .{basename(archive_real)}) catch null;
+                    std.fmt.allocPrint(allocator, "Wrong password — retry for {s}", .{zutil.basename(archive_real)}) catch null;
                 defer if (title) |t| allocator.free(t);
                 var pw_buf: [1024]u8 = undefined;
                 defer std.crypto.secureZero(u8, &pw_buf);
@@ -401,9 +309,7 @@ fn cmdMount(allocator: Alloc, args: []const []const u8) !u8 {
         password,
         .{
             .idle_timeout_sec = idle_timeout_sec,
-            .num_workers = 8,
             .cache_cap = cache_cap_mb * 1024 * 1024,
-            .allow_dialog = true,
         },
     ) catch |err| {
         stderrPrint("md-archive: failed to initialize FUSE server: {s}\n", .{@errorName(err)});
@@ -411,7 +317,7 @@ fn cmdMount(allocator: Alloc, args: []const []const u8) !u8 {
     };
     defer server.deinit();
 
-    const fsname = basename(archive_real);
+    const fsname = zutil.basename(archive_real);
     server.mount(fsname) catch |err| {
         stderrPrint("md-archive: FUSE mount failed: {s}\n", .{@errorName(err)});
         dialog.showError(allocator, "md-archive", "Failed to mount archive (is FUSE available? is fusermount3 installed?)");
@@ -421,119 +327,68 @@ fn cmdMount(allocator: Alloc, args: []const []const u8) !u8 {
     // Serve until unmounted / idle / destroyed
     server.serve();
 
-    // Cleanup: unmount if still mounted, remove cache
-    const st = fuse_mount.checkMountStatus(allocator, mountpoint);
-    if (st == .mounted_stale) {
-        fuse_mount.unmount(allocator, mountpoint, true) catch {};
-    } else if (st == .mounted_alive) {
+    // Unmount if still mounted; server.deinit removes the cache.
+    if (fuse_mount.checkMountStatus(allocator, mountpoint) != .not_mounted) {
         fuse_mount.unmount(allocator, mountpoint, true) catch {};
     }
 
-    // Best-effort cleanup of cache dir contents and dir
-    cleanupCacheDir(cache_dir);
-
     // Try to remove mountpoint dir (only if empty)
-    const mp_z = zutil.dupeZ(allocator, mountpoint) catch return 0;
+    const mp_z = allocator.dupeSentinel(u8, mountpoint, 0) catch return 0;
     defer allocator.free(mp_z);
     _ = c.rmdir(mp_z.ptr);
 
     return 0;
 }
 
-fn cleanupCacheDir(cache_dir: []const u8) void {
-    var buf: [4096]u8 = undefined;
-    if (cache_dir.len + 32 >= buf.len) return;
-    // remove files inside
-    const dir_z = std.fmt.bufPrintSentinel(&buf, "{s}", .{cache_dir}, 0) catch return;
-    const dir = c.opendir(dir_z.ptr) orelse return;
-    defer _ = c.closedir(dir);
-    while (c.readdir(dir)) |ent| {
-        const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&ent.*.d_name)), 0);
-        if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-        var fbuf: [4352]u8 = undefined;
-        const fp = std.fmt.bufPrintSentinel(&fbuf, "{s}/{s}", .{ cache_dir, name }, 0) catch continue;
-        _ = c.unlink(fp.ptr);
-    }
-    _ = c.rmdir(dir_z.ptr);
-}
-
 // ---------------- Password provider for CLI operations ----------------
 
-const CliPwState = struct {
+/// The password typed for one archive, kept for further opens and extraction.
+const CliPassword = struct {
     allocator: Alloc,
     archive_path: []const u8,
     password: ?[]u8 = null,
     failed_once: bool = false,
-    locked: bool = false,
-};
 
-const CliPwCtx = struct {
-    state: *CliPwState,
-    password: ?[*:0]const u8,
+    fn deinit(self: *CliPassword) void {
+        if (self.password) |pw| zutil.freeSecret(self.allocator, pw);
+    }
 };
 
 fn cliPasswordThunk(ctx: ?*anyopaque, out_buf: []u8) sz.PasswordStatus {
-    if (ctx == null) return .unavailable;
-    const cc: *CliPwCtx = @ptrCast(@alignCast(ctx.?));
-    if (cc.password) |pw| {
-        const s = std.mem.span(pw);
-        const n = @min(s.len, out_buf.len -| 1);
-        @memcpy(out_buf[0..n], s[0..n]);
-        out_buf[n] = 0;
-        return .provided;
+    const st: *CliPassword = @ptrCast(@alignCast(ctx.?));
+    if (st.password) |pw| {
+        if (!st.failed_once) return sz.providePassword(out_buf, pw);
     }
-    const st = cc.state;
-    if (st.password != null and !st.failed_once) {
-        const pw = st.password.?;
-        const n = @min(pw.len, out_buf.len -| 1);
-        @memcpy(out_buf[0..n], pw[0..n]);
-        out_buf[n] = 0;
-        return .provided;
-    }
-    if (st.locked) return .cancelled;
-    st.locked = true;
-    defer st.locked = false;
     var tmp: [1024]u8 = undefined;
     defer std.crypto.secureZero(u8, &tmp);
     @memset(&tmp, 0);
     const title = if (st.failed_once)
-        std.fmt.allocPrint(st.allocator, "Wrong password — retry for {s}", .{basename(st.archive_path)}) catch return .unavailable
+        std.fmt.allocPrint(st.allocator, "Wrong password — retry for {s}", .{zutil.basename(st.archive_path)}) catch return .unavailable
     else
-        std.fmt.allocPrint(st.allocator, "{s} needs a password", .{basename(st.archive_path)}) catch return .unavailable;
+        std.fmt.allocPrint(st.allocator, "{s} needs a password", .{zutil.basename(st.archive_path)}) catch return .unavailable;
     defer st.allocator.free(title);
     const status = dialog.askPassword(st.allocator, title, &tmp);
     if (status != .provided) return status;
     const len = std.mem.indexOfScalar(u8, &tmp, 0) orelse 0;
     if (len == 0) return .cancelled;
     if (st.password) |old| {
-        std.crypto.secureZero(u8, old);
-        st.allocator.free(old);
+        zutil.freeSecret(st.allocator, old);
         st.password = null;
     }
     st.password = st.allocator.dupe(u8, tmp[0..len]) catch return .unavailable;
     st.failed_once = false;
-    const n = @min(st.password.?.len, out_buf.len -| 1);
-    @memcpy(out_buf[0..n], st.password.?[0..n]);
-    out_buf[n] = 0;
-    return .provided;
+    return sz.providePassword(out_buf, st.password.?);
 }
 
-const OpenCtx = struct {
-    allocator: Alloc,
-    archive_path: []const u8,
-    pw_state: CliPwState,
-};
-
-fn openArchiveCli(ctx: *OpenCtx, path: []const u8, err_buf: []u8) !sz.Archive {
-    var pw_ctx = CliPwCtx{ .state = &ctx.pw_state, .password = null };
-    const prov = sz.PasswordProvider{ .ctx = &pw_ctx, .func = cliPasswordThunk };
+fn openArchiveCli(pw: *CliPassword, err_buf: []u8) !sz.Archive {
+    const prov = sz.PasswordProvider{ .ctx = pw, .func = cliPasswordThunk };
     var attempt: usize = 0;
     while (attempt < 5) : (attempt += 1) {
-        if (sz.Archive.open(ctx.allocator, path, null, &prov, err_buf)) |arc| {
+        if (sz.Archive.open(pw.allocator, pw.archive_path, &prov, err_buf)) |arc| {
             return arc;
         } else |err| {
             if (err == error.WrongPassword and attempt + 1 < 5) {
-                ctx.pw_state.failed_once = true;
+                pw.failed_once = true;
                 continue;
             }
             return err;
@@ -551,21 +406,20 @@ fn cmdList(allocator: Alloc, args: []const []const u8) !u8 {
     }
     const path = args[0];
     var oerr: [512]u8 = undefined;
-    if (archiveRealPath(allocator, path)) |rp| {
-        defer allocator.free(rp);
-        var ctx = OpenCtx{ .allocator = allocator, .archive_path = rp, .pw_state = .{ .allocator = allocator, .archive_path = rp } };
-        defer if (ctx.pw_state.password) |pw| { std.crypto.secureZero(u8, pw); allocator.free(pw); };
-        var arc = openArchiveCli(&ctx, rp, &oerr) catch |e| {
-            stderrPrint("md-archive list: {s}: {s}\n", .{ path, friendlyError(e, &oerr) });
-            return 1;
-        };
-        defer arc.deinit();
-        listEntries(&arc);
-        return 0;
-    } else |e| {
+    const rp = archiveRealPath(allocator, path) catch |e| {
+        stderrPrint("md-archive list: {s}: {s}\n", .{ path, friendlyError(e, "") });
+        return 1;
+    };
+    defer allocator.free(rp);
+    var pw = CliPassword{ .allocator = allocator, .archive_path = rp };
+    defer pw.deinit();
+    var arc = openArchiveCli(&pw, &oerr) catch |e| {
         stderrPrint("md-archive list: {s}: {s}\n", .{ path, friendlyError(e, &oerr) });
         return 1;
-    }
+    };
+    defer arc.deinit();
+    listEntries(&arc);
+    return 0;
 }
 
 fn friendlyError(e: anyerror, detail: []const u8) []const u8 {
@@ -585,7 +439,7 @@ fn friendlyError(e: anyerror, detail: []const u8) []const u8 {
 fn listEntries(arc: *const sz.Archive) void {
     var total: u64 = 0;
     var count: u64 = 0;
-    for (arc.entries()) |e| {
+    for (arc.entries) |e| {
         if (e.unsafe_path) continue;
         count += 1;
         total += e.size;
@@ -595,13 +449,6 @@ fn listEntries(arc: *const sz.Archive) void {
         stdoutPrint("{s} {d:>12} {s}{s}{s}\n", .{ kind, e.size, e.path, enc, sol });
     }
     stdoutPrint("{d} entries, {d} bytes\n", .{ count, total });
-}
-
-fn listEntriesToBuf(arc: *const sz.Archive, out: *std.ArrayList(u8), allocator: Alloc) !void {
-    // unused helper stub kept minimal
-    _ = arc;
-    _ = out;
-    _ = allocator;
 }
 
 // ---------------- open ----------------
@@ -658,7 +505,7 @@ fn cmdOpen(allocator: Alloc, args: []const []const u8) !u8 {
         };
         defer allocator.free(archive_real);
 
-        const mountpoint = computeMountpoint(allocator, archive_real) catch {
+        const mountpoint = fuse_mount.defaultMountpoint(allocator, archive_real) catch {
             rc = 1;
             continue;
         };
@@ -677,7 +524,7 @@ fn cmdOpen(allocator: Alloc, args: []const []const u8) !u8 {
             };
             if (!waitForMount(allocator, mountpoint, daemon_pid, 15000)) {
                 stderrPrint("md-archive open: mount did not become ready ({s})\n", .{mountpoint});
-                const msg = std.fmt.allocPrint(allocator, "Failed to mount {s}\n(is fusermount3 installed?)", .{basename(p)}) catch null;
+                const msg = std.fmt.allocPrint(allocator, "Failed to mount {s}\n(is fusermount3 installed?)", .{zutil.basename(p)}) catch null;
                 defer if (msg) |m| allocator.free(m);
                 dialog.showError(allocator, "md-archive", msg orelse "Failed to mount archive");
                 rc = 1;
@@ -699,7 +546,7 @@ fn cmdUmount(allocator: Alloc, args: []const []const u8) !u8 {
     var rc: u8 = 0;
     for (args) |arg| {
         if (arg.len == 0 or arg[0] == '-') continue;
-        const arg_z = zutil.dupeZ(allocator, arg) catch continue;
+        const arg_z = allocator.dupeSentinel(u8, arg, 0) catch continue;
         defer allocator.free(arg_z);
 
         var target_mp: ?[]u8 = null;
@@ -708,21 +555,21 @@ fn cmdUmount(allocator: Alloc, args: []const []const u8) !u8 {
         if (isDir(arg_z)) {
             if (fuse_mount.checkMountStatus(allocator, arg) != .not_mounted) {
                 target_mp = allocator.dupe(u8, arg) catch null;
-            } else if (realpathAlloc(allocator, arg)) |rp| {
+            } else if (fuse_mount.realpathAlloc(allocator, arg)) |rp| {
                 defer allocator.free(rp);
-                target_mp = computeMountpoint(allocator, rp) catch null;
+                target_mp = fuse_mount.defaultMountpoint(allocator, rp) catch null;
             } else |_| {}
         } else {
             if (volume.resolveFirstVolume(allocator, arg)) |first| {
                 defer allocator.free(first);
-                if (realpathAlloc(allocator, first)) |rp| {
+                if (fuse_mount.realpathAlloc(allocator, first)) |rp| {
                     defer allocator.free(rp);
-                    target_mp = computeMountpoint(allocator, rp) catch null;
+                    target_mp = fuse_mount.defaultMountpoint(allocator, rp) catch null;
                 } else |_| {
-                    target_mp = computeMountpoint(allocator, arg) catch null;
+                    target_mp = fuse_mount.defaultMountpoint(allocator, arg) catch null;
                 }
             } else |_| {
-                target_mp = computeMountpoint(allocator, arg) catch null;
+                target_mp = fuse_mount.defaultMountpoint(allocator, arg) catch null;
             }
         }
         const mp = target_mp orelse {
@@ -746,7 +593,7 @@ fn cmdUmount(allocator: Alloc, args: []const []const u8) !u8 {
         var tries: usize = 0;
         while (tries < 20) : (tries += 1) {
             _ = c.usleep(50 * 1000);
-            const mp_z = zutil.dupeZ(allocator, mp) catch break;
+            const mp_z = allocator.dupeSentinel(u8, mp, 0) catch break;
             defer allocator.free(mp_z);
             if (fuse_mount.checkMountStatus(allocator, mp) == .not_mounted) {
                 _ = c.rmdir(mp_z.ptr);
@@ -764,40 +611,25 @@ const ExtractSink = struct {
     root_fd: i32,
     entries: []const sz.Entry,
     dest_paths: [](?[]u8), // per entry index, null if skipped
-    open_fds: std.AutoHashMap(u32, i32),
     current_idx: ?u32 = null,
     current_fd: i32 = -1,
     failed: bool = false,
-    err_msg: ?[]const u8 = null,
+    wrong_password: bool = false,
     bytes_written: u64 = 0,
     total_bytes: u64 = 0,
     progress: ?*dialog.Progress = null,
-    cancel_flag: ?*volatile i32 = null,
-
-    fn deinit(self: *ExtractSink) void {
-        var it = self.open_fds.valueIterator();
-        while (it.next()) |fd| {
-            if (fd.* >= 0) _ = c.close(fd.*);
-        }
-        self.open_fds.deinit();
-    }
+    cancel_flag: *volatile i32,
 
     fn closeCurrent(self: *ExtractSink) void {
         if (self.current_fd >= 0) {
             _ = c.close(self.current_fd);
             self.current_fd = -1;
         }
-        if (self.current_idx) |idx| {
-            _ = self.open_fds.remove(idx);
-        }
         self.current_idx = null;
     }
 
-    fn fail(self: *ExtractSink, msg: []const u8) bool {
-        if (!self.failed) {
-            self.failed = true;
-            self.err_msg = msg;
-        }
+    fn fail(self: *ExtractSink) bool {
+        self.failed = true;
         return false;
     }
 
@@ -811,40 +643,15 @@ const ExtractSink = struct {
 
         if (self.current_idx != index or self.current_fd < 0) {
             self.closeCurrent();
-            const fd = safety.openFileBeneathNoFollow(self.allocator, self.root_fd, rel, true, 0o644) catch |e| {
-                self.failed = true;
-                self.err_msg = switch (e) {
-                    error.UnsafePath => "unsafe path during extraction",
-                    error.IsDir => "entry collides with directory",
-                    error.AccessDenied => "permission denied",
-                    else => "failed to create file",
-                };
-                return false;
-            };
-            self.current_fd = fd;
+            self.current_fd = safety.openFileBeneathNoFollow(self.allocator, self.root_fd, rel) catch return self.fail();
             self.current_idx = index;
-            self.open_fds.put(index, fd) catch {};
         }
 
-        var off: usize = 0;
-        while (off < data.len) {
-            const n = c.write(self.current_fd, data.ptr + off, data.len - off);
-            if (n < 0) {
-                if (std.c._errno().* == c.EINTR) continue;
-                return self.fail("write failed");
-            }
-            if (n == 0) return self.fail("write failed");
-            off += @intCast(n);
-        }
+        if (!zutil.writeAll(self.current_fd, data)) return self.fail();
         self.bytes_written += data.len;
         if (self.progress) |p| {
-            if (self.total_bytes > 0) {
-                const pct: u32 = @intCast(@min(@as(u64, 99), (self.bytes_written * 100) / self.total_bytes));
-                p.setPercent(pct);
-            }
-            if (self.cancel_flag) |cf| {
-                if (p.pollCancelled()) cf.* = 1;
-            }
+            p.setFraction(self.bytes_written, self.total_bytes);
+            if (p.pollCancelled()) self.cancel_flag.* = 1;
         }
         return true;
     }
@@ -856,14 +663,8 @@ const ExtractSink = struct {
             self.closeCurrent();
         }
         if (op_res != sz.c.MD7Z_OP_OK) {
-            if (op_res == sz.c.MD7Z_OP_WRONG_PASSWORD) {
-                self.failed = true;
-                self.err_msg = "wrong password";
-            } else if (!self.failed) {
-                self.failed = true;
-                self.err_msg = "extraction failed (corrupt or unsupported data)";
-            }
-            return false;
+            if (op_res == sz.c.MD7Z_OP_WRONG_PASSWORD) self.wrong_password = true;
+            return self.fail();
         }
         if (self.failed) return false;
         if (index >= self.entries.len) return true;
@@ -872,11 +673,7 @@ const ExtractSink = struct {
         // Ensure zero-length files exist.
         if (!had_stream) {
             if (self.dest_paths[index]) |rel| {
-                const fd = safety.openFileBeneathNoFollow(self.allocator, self.root_fd, rel, true, 0o644) catch {
-                    self.failed = true;
-                    self.err_msg = "failed to create file";
-                    return false;
-                };
+                const fd = safety.openFileBeneathNoFollow(self.allocator, self.root_fd, rel) catch return self.fail();
                 _ = c.fchmod(fd, 0o644);
                 _ = c.close(fd);
             }
@@ -885,61 +682,45 @@ const ExtractSink = struct {
     }
 };
 
-fn nonClashName(allocator: Alloc, dir_fd: i32, dir_path: []const u8, name: []const u8, is_dir: bool) ![]u8 {
-    var buf: [512]u8 = undefined;
+/// `name`, or `name.N` for the Nth retry after a clash.
+fn clashCandidate(allocator: Alloc, name: []const u8, n: u32) ![:0]u8 {
+    if (n == 0) return allocator.dupeSentinel(u8, name, 0);
+    return std.fmt.allocPrintSentinel(allocator, "{s}.{d}", .{ name, n }, 0);
+}
+
+fn nonClashName(allocator: Alloc, dir_fd: i32, name: []const u8) ![:0]u8 {
     var i: u32 = 0;
     while (i < 10000) : (i += 1) {
-        const cand = if (i == 0)
-            try allocator.dupe(u8, name)
-        else
-            try std.fmt.allocPrint(allocator, "{s}.{d}", .{ name, i });
-        if (cand.len >= buf.len) {
+        const cand = try clashCandidate(allocator, name, i);
+        if (cand.len >= 512) {
             allocator.free(cand);
             return error.PathTooLong;
         }
-        @memcpy(buf[0..cand.len], cand);
-        buf[cand.len] = 0;
-        const exists = blk: {
-            var st: c.struct_stat = undefined;
-            const rc = c.fstatat(dir_fd, @ptrCast(&buf), &st, c.AT_SYMLINK_NOFOLLOW);
-            break :blk rc == 0;
-        };
-        if (!exists) {
-            _ = dir_path;
-            _ = is_dir;
-            return cand;
-        }
+        var st: c.struct_stat = undefined;
+        if (c.fstatat(dir_fd, cand.ptr, &st, c.AT_SYMLINK_NOFOLLOW) != 0) return cand;
         allocator.free(cand);
     }
     return error.NameConflict;
 }
 
-fn openDirFd(path: []const u8) !i32 {
-    const z = try zutil.dupeZ(std.heap.page_allocator, path);
-    defer std.heap.page_allocator.free(z);
+fn openDirFd(allocator: Alloc, path: []const u8) !i32 {
+    const z = try allocator.dupeSentinel(u8, path, 0);
+    defer allocator.free(z);
     const fd = c.open(z.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
     if (fd < 0) return error.OpenDirFailed;
     return fd;
 }
 
-fn createDirClashFree(allocator: Alloc, parent_fd: i32, parent_path: []const u8, base_name: []const u8) !struct { name: []u8, path: []u8 } {
+/// Creates a new directory named after `base_name` in the parent and returns its path.
+fn createDirClashFree(allocator: Alloc, parent_fd: i32, parent_path: []const u8, base_name: []const u8) ![]u8 {
     var i: u32 = 0;
     while (i < 10000) : (i += 1) {
-        const cand = if (i == 0)
-            try allocator.dupe(u8, base_name)
-        else
-            try std.fmt.allocPrint(allocator, "{s}.{d}", .{ base_name, i });
-        errdefer allocator.free(cand);
-        const cand_z = try zutil.dupeZ(allocator, cand);
-        defer allocator.free(cand_z);
-        const rc = c.mkdirat(parent_fd, cand_z.ptr, 0o755);
-        if (rc == 0) {
-            const full = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ parent_path, cand });
-            return .{ .name = cand, .path = full };
+        const cand = try clashCandidate(allocator, base_name, i);
+        defer allocator.free(cand);
+        if (c.mkdirat(parent_fd, cand.ptr, 0o755) == 0) {
+            return std.fmt.allocPrint(allocator, "{s}/{s}", .{ parent_path, cand });
         }
-        const e = std.c._errno().*;
-        allocator.free(cand);
-        if (e != c.EEXIST) return error.MkdirFailed;
+        if (std.c._errno().* != c.EEXIST) return error.MkdirFailed;
     }
     return error.NameConflict;
 }
@@ -980,7 +761,7 @@ const PreparedExtract = struct {
         for (self.dest_paths) |p| if (p) |s| self.allocator.free(s);
         self.allocator.free(self.dest_paths);
         self.indices.deinit(self.allocator);
-        if (self.root_fd >= 0) _ = c.close(self.root_fd);
+        _ = c.close(self.root_fd);
         self.allocator.free(self.root_path);
     }
 };
@@ -994,12 +775,9 @@ fn prepareExtract(
     dest_dir: []const u8,
     mode: ExtractMode,
 ) !PreparedExtract {
-    const entries = archive.entries();
-    const dest_z = try zutil.dupeZ(allocator, dest_dir);
-    defer allocator.free(dest_z);
-    try mkdirP(dest_dir);
-    const dest_fd = c.open(dest_z.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
-    if (dest_fd < 0) return error.OpenDirFailed;
+    const entries = archive.entries;
+    try zutil.makePath(dest_dir, 0o755);
+    const dest_fd = try openDirFd(allocator, dest_dir);
     defer _ = c.close(dest_fd);
 
     // Top-level names in order
@@ -1007,7 +785,7 @@ fn prepareExtract(
     defer top_names.deinit(allocator);
     for (entries) |e| {
         if (e.unsafe_path or e.path.len == 0) continue;
-        const top = if (std.mem.indexOfScalar(u8, e.path, '/')) |s| e.path[0..s] else e.path;
+        const top = std.mem.sliceTo(e.path, '/');
         var seen = false;
         for (top_names.items) |t| if (std.mem.eql(u8, t, top)) {
             seen = true;
@@ -1017,72 +795,49 @@ fn prepareExtract(
     }
     if (top_names.items.len == 0) return error.NoSafeEntries;
 
-    var root_path: []u8 = undefined;
-    var prefix_map = std.StringHashMap([]u8).init(allocator);
+    // What each top-level name is renamed to, so nothing is overwritten.
+    var renames = std.StringHashMap([:0]u8).init(allocator);
     defer {
-        var it = prefix_map.valueIterator();
+        var it = renames.valueIterator();
         while (it.next()) |v| allocator.free(v.*);
-        prefix_map.deinit();
+        renames.deinit();
     }
-    var single_nonclash: ?[]u8 = null;
-    defer if (single_nonclash) |s| allocator.free(s);
 
-    if (mode == .here and top_names.items.len > 1) {
-        const base = basename(archive_path);
-        const stem = volume.archiveStem(base);
-        const created = try createDirClashFree(allocator, dest_fd, dest_dir, if (stem.len > 0) stem else "archive");
-        allocator.free(created.name);
-        root_path = created.path;
-    } else {
-        root_path = try allocator.dupe(u8, dest_dir);
-        if (mode == .here and top_names.items.len == 1) {
-            single_nonclash = try nonClashName(allocator, dest_fd, dest_dir, top_names.items[0], false);
-        } else {
+    var prep = blk: {
+        // --here with several top-level names extracts into a new folder.
+        const root_path = if (mode == .here and top_names.items.len > 1) root: {
+            const stem = volume.archiveStem(archive_path);
+            break :root try createDirClashFree(allocator, dest_fd, dest_dir, if (stem.len > 0) stem else "archive");
+        } else root: {
             for (top_names.items) |top| {
-                const nc = try nonClashName(allocator, dest_fd, dest_dir, top, false);
-                try prefix_map.put(top, nc);
+                try renames.put(top, try nonClashName(allocator, dest_fd, top));
             }
-        }
-    }
-    errdefer allocator.free(root_path);
+            break :root try allocator.dupe(u8, dest_dir);
+        };
+        errdefer allocator.free(root_path);
 
-    const root_fd = try openDirFd(root_path);
-    errdefer _ = c.close(root_fd);
+        const root_fd = try openDirFd(allocator, root_path);
+        errdefer _ = c.close(root_fd);
 
-    var prep = PreparedExtract{
-        .allocator = allocator,
-        .dest_paths = try allocator.alloc(?[]u8, entries.len),
-        .indices = .empty,
-        .root_path = root_path,
-        .root_fd = root_fd,
+        break :blk PreparedExtract{
+            .allocator = allocator,
+            .dest_paths = try allocator.alloc(?[]u8, entries.len),
+            .indices = .empty,
+            .root_path = root_path,
+            .root_fd = root_fd,
+        };
     };
-    for (prep.dest_paths) |*p| p.* = null;
+    @memset(prep.dest_paths, null);
     errdefer prep.deinit();
+    const root_fd = prep.root_fd;
 
     for (entries, 0..) |e, idx| {
         if (e.unsafe_path or e.path.len == 0) continue;
-        if (safety.checkEntrySize(e.size)) |_| {} else |_| continue;
+        if (e.size > safety.Limits.max_single_entry_size) continue;
 
-        const mapped: []u8 = blk: {
-            if (mode == .here and top_names.items.len == 1) {
-                if (std.mem.indexOfScalar(u8, e.path, '/')) |s| {
-                    break :blk try std.fmt.allocPrint(allocator, "{s}{s}", .{ single_nonclash.?, e.path[s..] });
-                } else {
-                    break :blk try allocator.dupe(u8, single_nonclash.?);
-                }
-            } else if (mode == .here and top_names.items.len > 1) {
-                break :blk try allocator.dupe(u8, e.path);
-            } else {
-                const top = if (std.mem.indexOfScalar(u8, e.path, '/')) |s| e.path[0..s] else e.path;
-                const rep = prefix_map.get(top) orelse top;
-                if (std.mem.indexOfScalar(u8, e.path, '/')) |s| {
-                    break :blk try std.fmt.allocPrint(allocator, "{s}{s}", .{ rep, e.path[s..] });
-                } else {
-                    break :blk try allocator.dupe(u8, rep);
-                }
-            }
-        };
-        prep.dest_paths[idx] = mapped;
+        const top = std.mem.sliceTo(e.path, '/');
+        const new_top: []const u8 = renames.get(top) orelse top;
+        prep.dest_paths[idx] = try std.fmt.allocPrint(allocator, "{s}{s}", .{ new_top, e.path[top.len..] });
         try prep.indices.append(allocator, @intCast(idx));
     }
     if (prep.indices.items.len == 0) return error.NoSafeEntries;
@@ -1094,9 +849,9 @@ fn prepareExtract(
             safety.ensureDirBeneath(root_fd, rel) catch {};
         } else if (e.is_symlink) {
             if (e.symlink_target.len > 0 and safeSymlinkTarget(rel, e.symlink_target)) {
-                const rel_z = try zutil.dupeZ(allocator, rel);
+                const rel_z = try allocator.dupeSentinel(u8, rel, 0);
                 defer allocator.free(rel_z);
-                const tgt_z = try zutil.dupeZ(allocator, e.symlink_target);
+                const tgt_z = try allocator.dupeSentinel(u8, e.symlink_target, 0);
                 defer allocator.free(tgt_z);
                 if (std.mem.lastIndexOfScalar(u8, rel, '/')) |slash| {
                     safety.ensureDirBeneath(root_fd, rel[0..slash]) catch continue;
@@ -1127,11 +882,10 @@ fn cmdExtract(allocator: Alloc, args: []const []const u8) !u8 {
             mode = .here;
         } else if (!end_opts and std.mem.eql(u8, a, "--to")) {
             mode = .to;
+            dest_dir = null; // ask via dialog later
             if (i + 1 < args.len and (args[i + 1].len == 0 or args[i + 1][0] != '-')) {
                 i += 1;
                 dest_dir = args[i];
-            } else {
-                dest_dir = null; // ask via dialog later
             }
         } else if (!end_opts and std.mem.eql(u8, a, "--folder")) {
             i += 1;
@@ -1192,34 +946,25 @@ fn cmdExtract(allocator: Alloc, args: []const []const u8) !u8 {
             continue;
         };
         const archive_real = archiveRealPath(allocator, arch_path) catch |e| {
-            const msg = std.fmt.allocPrint(allocator, "Cannot extract {s}: {s}", .{ arch_path, @errorName(e) }) catch null;
-            defer if (msg) |m| allocator.free(m);
-            if (no_dialog) stderrPrint("md-archive: {s}\n", .{msg orelse "cannot extract"}) else dialog.showError(allocator, "md-archive", msg orelse "Cannot extract archive");
+            report(allocator, no_dialog, "Cannot extract {s}: {s}", .{ arch_path, @errorName(e) });
             rc = 1;
             continue;
         };
         defer allocator.free(archive_real);
 
         var err_buf: [512]u8 = undefined;
-        var open_ctx = OpenCtx{ .allocator = allocator, .archive_path = archive_real, .pw_state = .{ .allocator = allocator, .archive_path = archive_real } };
-        defer if (open_ctx.pw_state.password) |pw| {
-            std.crypto.secureZero(u8, pw);
-            allocator.free(pw);
-        };
+        var pw = CliPassword{ .allocator = allocator, .archive_path = archive_real };
+        defer pw.deinit();
 
-        var arc = openArchiveCli(&open_ctx, archive_real, &err_buf) catch |e| {
-            const msg = std.fmt.allocPrint(allocator, "Cannot extract {s}: {s}", .{ basename(arch_path), friendlyError(e, std.mem.sliceTo(&err_buf, 0)) }) catch null;
-            defer if (msg) |m| allocator.free(m);
-            if (no_dialog) stderrPrint("md-archive: {s}\n", .{msg orelse "cannot open"}) else dialog.showError(allocator, "md-archive", msg orelse "Cannot extract archive");
+        var arc = openArchiveCli(&pw, &err_buf) catch |e| {
+            report(allocator, no_dialog, "Cannot extract {s}: {s}", .{ zutil.basename(arch_path), friendlyError(e, std.mem.sliceTo(&err_buf, 0)) });
             rc = 1;
             continue;
         };
         defer arc.deinit();
 
-        extractArchiveTo(allocator, &arc, archive_real, chosen_dir.?, eff_mode, &open_ctx.pw_state, no_dialog) catch |e| {
-            const msg = std.fmt.allocPrint(allocator, "Extraction failed: {s}", .{@errorName(e)}) catch null;
-            defer if (msg) |m| allocator.free(m);
-            if (no_dialog) stderrPrint("md-archive: {s}\n", .{msg orelse "extraction failed"}) else dialog.showError(allocator, "md-archive", msg orelse "Extraction failed");
+        extractArchiveTo(allocator, &arc, chosen_dir.?, eff_mode, &pw, no_dialog) catch |e| {
+            report(allocator, no_dialog, "Extraction failed: {s}", .{@errorName(e)});
             rc = 1;
             continue;
         };
@@ -1229,52 +974,41 @@ fn cmdExtract(allocator: Alloc, args: []const []const u8) !u8 {
 
 fn extractArchiveTo(
     allocator: Alloc,
-    arc: *const sz.Archive,
-    archive_real: []const u8,
+    arc: *sz.Archive,
     dest_dir: []const u8,
     mode: ExtractMode,
-    pw_state: *CliPwState,
+    pw: *CliPassword,
     no_dialog: bool,
 ) !void {
-    var prep = try prepareExtract(allocator, arc, archive_real, dest_dir, mode);
+    var prep = try prepareExtract(allocator, arc, pw.archive_path, dest_dir, mode);
     defer prep.deinit();
 
     var total_bytes: u64 = 0;
     for (prep.indices.items) |idx| {
-        const e = &arc.entries()[idx];
+        const e = &arc.entries[idx];
         if (!e.is_dir) total_bytes += e.size;
     }
 
+    var cancel_flag: i32 = 0;
     var sink = ExtractSink{
         .allocator = allocator,
         .root_fd = prep.root_fd,
-        .entries = arc.entries(),
+        .entries = arc.entries,
         .dest_paths = prep.dest_paths,
-        .open_fds = std.AutoHashMap(u32, i32).init(allocator),
         .total_bytes = total_bytes,
+        .cancel_flag = &cancel_flag,
     };
-    defer sink.deinit();
+    defer sink.closeCurrent();
 
-    var progress: ?*dialog.Progress = null;
-    if (!no_dialog) {
-        progress = dialog.Progress.start(allocator, "Extracting", basename(archive_real), 0);
-        sink.progress = progress;
-    }
-    defer if (progress) |p| p.finish();
+    if (!no_dialog) sink.progress = dialog.Progress.start(allocator, "Extracting", zutil.basename(pw.archive_path));
+    defer if (sink.progress) |p| p.finish();
 
-    var cancel_flag: i32 = 0;
-    sink.cancel_flag = &cancel_flag;
-
-    var pw_ctx = CliPwCtx{ .state = pw_state, .password = null };
-    const pw_prov = sz.PasswordProvider{ .ctx = &pw_ctx, .func = cliPasswordThunk };
+    const pw_prov = sz.PasswordProvider{ .ctx = pw, .func = cliPasswordThunk };
     var err_buf: [512]u8 = undefined;
 
-    // Use a copy of the Archive handle? Arc handle is opened once; extraction on it is fine.
-    // But `arc` parameter is const; extract needs mutable. We pass through pointer cast: caller allows mutation.
-    var arc_mut: *sz.Archive = @constCast(arc);
     var attempt: usize = 0;
     while (attempt < 5) : (attempt += 1) {
-        arc_mut.extract(
+        arc.extract(
             prep.indices.items,
             &pw_prov,
             ExtractSink.onData,
@@ -1283,11 +1017,11 @@ fn extractArchiveTo(
             &cancel_flag,
             &err_buf,
         ) catch |e| {
-            const wrong_pw = (e == error.WrongPassword) or (sink.err_msg != null and std.mem.eql(u8, sink.err_msg.?, "wrong password"));
+            const wrong_pw = e == error.WrongPassword or sink.wrong_password;
             if (wrong_pw and !no_dialog and attempt + 1 < 5) {
-                pw_state.failed_once = true;
+                pw.failed_once = true;
                 sink.failed = false;
-                sink.err_msg = null;
+                sink.wrong_password = false;
                 sink.closeCurrent();
                 continue;
             }
@@ -1299,7 +1033,7 @@ fn extractArchiveTo(
     if (sink.failed) return error.ExtractFailed;
     if (cancel_flag != 0) return error.Cancelled;
 
-    if (progress) |p| p.setPercent(100);
+    if (sink.progress) |p| p.setPercent(100);
 }
 
 // ---------------- create ----------------
@@ -1316,7 +1050,7 @@ const OwnedCreate = struct {
     }
 
     fn keep(self: *OwnedCreate, s: []const u8) ![:0]u8 {
-        const z = try zutil.dupeZ(self.allocator, s);
+        const z = try self.allocator.dupeSentinel(u8, s, 0);
         try self.owned.append(self.allocator, z);
         return z;
     }
@@ -1328,7 +1062,7 @@ fn statMtime(st: *const c.struct_stat) struct { sec: i64, nsec: u32 } {
 
 fn readSymlinkAlloc(allocator: Alloc, path: []const u8) ![]u8 {
     var buf: [4096]u8 = undefined;
-    const z = try zutil.dupeZ(allocator, path);
+    const z = try allocator.dupeSentinel(u8, path, 0);
     defer allocator.free(z);
     const n = c.readlink(z.ptr, &buf, buf.len);
     if (n < 0) return error.ReadlinkFailed;
@@ -1336,7 +1070,7 @@ fn readSymlinkAlloc(allocator: Alloc, path: []const u8) ![]u8 {
 }
 
 fn collectPath(allocator: Alloc, oc: *OwnedCreate, fs_path: []const u8, arc_path: []const u8) !void {
-    const z = try zutil.dupeZ(allocator, fs_path);
+    const z = try allocator.dupeSentinel(u8, fs_path, 0);
     defer allocator.free(z);
     var st: c.struct_stat = undefined;
     if (c.lstat(z.ptr, &st) != 0) return error.StatFailed;
@@ -1421,35 +1155,22 @@ fn normalizeFormat(fmt: []const u8) []const u8 {
 }
 
 const CreateProgressCtx = struct {
-    progress: ?*dialog.Progress = null,
+    progress: ?*dialog.Progress,
     cancel_flag: *volatile i32,
-    allocator: Alloc,
 };
 
 fn createProgressFn(ctx: ?*anyopaque, completed: u64, total: u64) bool {
     const pc: *CreateProgressCtx = @ptrCast(@alignCast(ctx.?));
-    var cancelled = false;
-    if (pc.progress) |p| {
-        if (total > 0) {
-            const pct: u32 = @intCast(@min(@as(u64, 99), (completed * 100) / total));
-            p.setPercent(pct);
-        }
-        if (p.pollCancelled()) cancelled = true;
-    }
-    if (cancelled) {
-        pc.cancel_flag.* = 1;
-        return false;
-    }
-    return true;
+    const p = pc.progress orelse return true;
+    p.setFraction(completed, total);
+    if (!p.pollCancelled()) return true;
+    pc.cancel_flag.* = 1;
+    return false;
 }
 
 fn finishName(allocator: Alloc, input_name: []const u8, format: []const u8) ![]u8 {
     const ext = extensionForFormat(format);
-    if (ext.len == 0) return allocator.dupe(u8, input_name);
-    if (input_name.len >= ext.len and std.ascii.eqlIgnoreCase(input_name[input_name.len - ext.len ..], ext)) {
-        return allocator.dupe(u8, input_name);
-    }
-    // Avoid duplicate obvious archive extension like name.zip + .7z? If name ends with known archive ext and user picked another, still append? Keep simple append.
+    if (ext.len == 0 or std.ascii.endsWithIgnoreCase(input_name, ext)) return allocator.dupe(u8, input_name);
     return std.fmt.allocPrint(allocator, "{s}{s}", .{ input_name, ext });
 }
 
@@ -1467,11 +1188,9 @@ fn readPasswordFromFd(allocator: Alloc, fd: i32) ?[]u8 {
         total += @intCast(n);
         if (std.mem.indexOfScalar(u8, buf[0..total], '\n') != null) break;
     }
-    var len = total;
-    if (std.mem.indexOfScalar(u8, buf[0..len], '\n')) |nl| len = nl;
-    while (len > 0 and buf[len - 1] == '\r') len -= 1;
-    if (len == 0) return null;
-    return allocator.dupe(u8, buf[0..len]) catch null;
+    const line = std.mem.trimEnd(u8, std.mem.sliceTo(buf[0..total], '\n'), "\r");
+    if (line.len == 0) return null;
+    return allocator.dupe(u8, line) catch null;
 }
 
 fn cmdCreate(allocator: Alloc, args: []const []const u8) !u8 {
@@ -1533,8 +1252,7 @@ fn cmdCreate(allocator: Alloc, args: []const []const u8) !u8 {
         return 2;
     }
 
-    const first_base = basename(files.items[0]);
-    const first_stem = volume.archiveStem(first_base);
+    const first_stem = volume.archiveStem(files.items[0]);
     const default_name = try allocator.dupe(u8, if (first_stem.len > 0) first_stem else "archive");
     defer allocator.free(default_name);
 
@@ -1543,10 +1261,7 @@ fn cmdCreate(allocator: Alloc, args: []const []const u8) !u8 {
     var chosen_format: ?[]u8 = null;
     defer if (chosen_format) |f| allocator.free(f);
     var own_password: ?[]u8 = null;
-    defer if (own_password) |p| {
-        std.crypto.secureZero(u8, p);
-        allocator.free(p);
-    };
+    defer if (own_password) |p| zutil.freeSecret(allocator, p);
 
     if (password_stdin) {
         own_password = readPasswordFromFd(allocator, c.STDIN_FILENO);
@@ -1563,7 +1278,6 @@ fn cmdCreate(allocator: Alloc, args: []const []const u8) !u8 {
             "Create Archive",
             "Archive name and format",
             "Name",
-            default_name,
             "Format",
             "zip|7z|tar.gz|tar.xz|tar.bz2",
         );
@@ -1575,7 +1289,7 @@ fn cmdCreate(allocator: Alloc, args: []const []const u8) !u8 {
                 chosen_name = try allocator.dupe(u8, nm);
             }
             if (chosen_format == null) {
-                const fm = normalizeFormat(trimSpaces(r.combo));
+                const fm = normalizeFormat(std.mem.trim(u8, r.combo, " \t\r\n"));
                 chosen_format = try allocator.dupe(u8, if (fm.len > 0) fm else "zip");
             }
         } else {
@@ -1606,44 +1320,34 @@ fn cmdCreate(allocator: Alloc, args: []const []const u8) !u8 {
     if (chosen_format == null) chosen_format = try allocator.dupe(u8, "zip");
 
     const fmt_slice: []const u8 = chosen_format.?;
-    // Match requested extension: if name ends with known format and user didn't select format explicitly, infer? Keep given format.
     const final_name = try finishName(allocator, chosen_name.?, fmt_slice);
     defer allocator.free(final_name);
 
-    // Ensure folder exists
-    mkdirP(folder) catch {};
-
     // Pick non-clashing output path in folder
-    var out_final: []u8 = undefined;
-    {
-        const folder_z = try zutil.dupeZ(allocator, folder);
-        defer allocator.free(folder_z);
-        try mkdirP(folder);
-        const dfd = c.open(folder_z.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
-        if (dfd < 0) {
+    try zutil.makePath(folder, 0o755);
+    const out_final = blk: {
+        const dfd = openDirFd(allocator, folder) catch {
             stderrPrint("md-archive create: cannot open folder '{s}'\n", .{folder});
             return 1;
-        }
+        };
         defer _ = c.close(dfd);
-        const nc = nonClashName(allocator, dfd, folder, final_name, false) catch {
+        const nc = nonClashName(allocator, dfd, final_name) catch {
             stderrPrint("md-archive create: cannot choose output name\n", .{});
             return 1;
         };
         defer allocator.free(nc);
-        out_final = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ folder, nc });
-    }
+        break :blk try std.fmt.allocPrintSentinel(allocator, "{s}/{s}", .{ folder, nc }, 0);
+    };
     defer allocator.free(out_final);
 
     // Collect items
     var oc = OwnedCreate{ .allocator = allocator };
     defer oc.deinit();
     for (files.items) |fpath| {
-        const base = basename(fpath);
+        const base = zutil.basename(fpath);
         if (base.len == 0) continue;
         collectPath(allocator, &oc, fpath, base) catch |e| {
-            const msg = std.fmt.allocPrint(allocator, "Cannot add {s}: {s}", .{ fpath, @errorName(e) }) catch null;
-            defer if (msg) |m| allocator.free(m);
-            if (no_dialog) stderrPrint("md-archive: {s}\n", .{msg orelse "cannot add file"}) else dialog.showError(allocator, "md-archive", msg orelse "Cannot add file");
+            report(allocator, no_dialog, "Cannot add {s}: {s}", .{ fpath, @errorName(e) });
             return 1;
         };
     }
@@ -1652,17 +1356,14 @@ fn cmdCreate(allocator: Alloc, args: []const []const u8) !u8 {
         return 1;
     }
 
-    const pw_slice: ?[:0]u8 = if (own_password) |p| (try zutil.dupeZ(allocator, p)) else null;
-    defer if (pw_slice) |p| {
-        std.crypto.secureZero(u8, p);
-        allocator.free(p);
-    };
+    const pw_slice: ?[:0]u8 = if (own_password) |p| try allocator.dupeSentinel(u8, p, 0) else null;
+    defer if (pw_slice) |p| zutil.freeSecret(allocator, p[0 .. p.len + 1]);
 
     const use_encrypt_headers = encrypt_headers and std.mem.eql(u8, fmt_slice, "7z");
 
     var progress: ?*dialog.Progress = null;
     if (!no_dialog) {
-        progress = dialog.Progress.start(allocator, "Creating Archive", final_name, 0);
+        progress = dialog.Progress.start(allocator, "Creating Archive", final_name);
     }
     defer if (progress) |p| p.finish();
 
@@ -1670,7 +1371,6 @@ fn cmdCreate(allocator: Alloc, args: []const []const u8) !u8 {
     var pctx = CreateProgressCtx{
         .progress = progress,
         .cancel_flag = &cancel_flag,
-        .allocator = allocator,
     };
     var err_buf: [512]u8 = undefined;
     sz.create(
@@ -1694,25 +1394,15 @@ fn cmdCreate(allocator: Alloc, args: []const []const u8) !u8 {
         }
         if (e == error.Cancelled) {
             // Remove partial output
-            const z = zutil.dupeZ(allocator, out_final) catch null;
-            if (z) |zz| {
-                _ = c.unlink(zz.ptr);
-                allocator.free(zz);
-            }
+            _ = c.unlink(out_final.ptr);
             return 1;
         }
-        const msg = std.fmt.allocPrint(allocator, "Failed to create archive: {s}", .{@errorName(e)}) catch null;
-        defer if (msg) |m| allocator.free(m);
-        if (no_dialog) stderrPrint("md-archive: {s}\n", .{msg orelse "failed"}) else dialog.showError(allocator, "md-archive", msg orelse "Failed to create archive");
+        report(allocator, no_dialog, "Failed to create archive: {s}", .{@errorName(e)});
         return 1;
     };
     if (progress) |p| p.setPercent(100);
     stdoutPrint("{s}\n", .{out_final});
     return 0;
-}
-
-fn trimSpaces(s: []const u8) []const u8 {
-    return std.mem.trim(u8, s, " \t\r\n");
 }
 
 // ---------------- entry point ----------------
@@ -1771,11 +1461,10 @@ pub fn main(init: std.process.Init) !void {
             break :blk 1;
         };
     } else if (std.mem.eql(u8, cmd, "formats")) {
-        try sz.init();
-        const n = sz.formatCount();
+        if (c.md7z_init() != c.MD7Z_OK) return error.OpenFailed;
         var i: u32 = 0;
-        while (i < n) : (i += 1) {
-            stdoutPrint("{s}: {s}\n", .{ sz.formatName(i), c.md7z_format_exts(i) });
+        while (i < c.md7z_format_count()) : (i += 1) {
+            stdoutPrint("{s}: {s}\n", .{ c.md7z_format_name(i), c.md7z_format_exts(i) });
         }
         code = 0;
     } else {
@@ -1789,6 +1478,4 @@ pub fn main(init: std.process.Init) !void {
 test {
     _ = safety;
     _ = volume;
-    _ = sync;
-    _ = @import("sevenzip.zig");
 }
