@@ -386,13 +386,7 @@ function renderUI() {
 }
 
 function applyWindowSize(spec) {
-  const width = { file_selection: 680, forms: 440, progress: 400 }[spec.mode] || 380;
-  const height =
-    spec.mode === "file_selection" ? 520 :
-    spec.mode === "forms" ? Math.min(580, 180 + spec.form_fields.length * 46) :
-    spec.mode === "entry" || spec.mode === "password" ? 215 :
-    spec.mode === "progress" ? 195 : 205;
-  window.resizeTo(spec.width || width, spec.height || height);
+  window.resizeTo(spec.width, spec.height);
 }
 
 function onProgress(data) {

@@ -80,7 +80,7 @@ def wait_until(condition, what, timeout=20.0):
 def targets():
     port = (PROFILE / "DevToolsActivePort").read_text().split()[0]
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as reply:
-        return [t for t in json.load(reply) if t["type"] == "page" and "/md-dialog?k=" in t["url"]]
+        return [t for t in json.load(reply) if t["type"] == "page" and "/md-dialog-" in t["url"]]
 
 
 class Dialog:
@@ -335,7 +335,8 @@ def file_dialogs():
 def access_control():
     d = Dialog("--password").page()
     base = d.url.split("?")[0].rsplit("/", 1)[0]
-    for path in ("/md-dialog", "/md-dialog?k=" + "0" * 32, "/_md/spec", "/index.html", "/daemon.log"):
+    page = d.url.split("?")[0].rsplit("/", 1)[1]
+    for path in (f"/{page}", f"/{page}?k=" + "0" * 32, "/_md/spec", "/index.html", "/daemon.log"):
         try:
             code = urllib.request.urlopen(base + path, timeout=5).status
         except urllib.error.HTTPError as err:

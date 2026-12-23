@@ -66,8 +66,12 @@ pub const Rule = struct {
     }
 };
 
+pub const DialogSize = struct { width: u31, height: u31 };
+
 pub const Config = struct {
     rules: []Rule,
+    /// See schema.File.dialogs.
+    dialogs: []const []const u8 = (schema.File{}).dialogs,
     arena: std.heap.ArenaAllocator,
 
     pub fn empty(alloc: std.mem.Allocator) Config {
@@ -99,6 +103,19 @@ pub const Config = struct {
     pub fn match(self: *const Config, app_id: []const u8) ?*const Rule {
         for (self.rules) |*r| {
             if (r.matches(app_id)) return r;
+        }
+        return null;
+    }
+
+    /// The size to hold a dialog window at, or null if `app_id` names no dialog.
+    pub fn dialogSize(self: *const Config, app_id: []const u8) ?DialogSize {
+        for (self.dialogs) |prefix| {
+            const rest = std.mem.cutPrefix(u8, app_id, prefix) orelse continue;
+            const size = rest[0 .. std.mem.findScalar(u8, rest, '-') orelse rest.len];
+            const width, const height = std.mem.cutScalar(u8, size, 'x') orelse continue;
+            const w = std.fmt.parseInt(u31, width, 10) catch continue;
+            const h = std.fmt.parseInt(u31, height, 10) catch continue;
+            if (w > 0 and h > 0) return .{ .width = w, .height = h };
         }
         return null;
     }
@@ -136,7 +153,7 @@ pub const Config = struct {
         for (rules, file.widgets, 0..) |*rule, widget, i| {
             rule.* = try compile(aa, widget, i, err_out);
         }
-        return .{ .rules = rules, .arena = arena };
+        return .{ .rules = rules, .dialogs = file.dialogs, .arena = arena };
     }
 
     /// Say where the JSON is wrong, quoting the last string read: the unknown field, the bad

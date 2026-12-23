@@ -40,4 +40,8 @@ pub const Widget = struct {
 /// The whole file.
 pub const File = struct {
     widgets: []const Widget = &.{},
+    /// Dialog windows, which keep one size, so niri and sway float them. Each entry is an app_id
+    /// prefix that the size follows: `<prefix><width>x<height>`, then nothing or `-...`. The
+    /// default is md-dialog's windows, so every config covers them.
+    dialogs: []const []const u8 = &.{"chrome-localhost__md-dialog-"},
 };

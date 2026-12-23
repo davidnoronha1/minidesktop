@@ -98,6 +98,7 @@ const ObjectInfo = union(enum) {
     xdg_wm_base,
     xdg_surface,
     xdg_toplevel,
+    dialog, // a toplevel held at the size its app_id gives
     xdg_popup,
     decoration_manager,
     layer_shell: *WidgetState, // A
@@ -801,7 +802,25 @@ pub const Translator = struct {
                     try c2s_out.appendSlice(self.alloc, msg);
                 }
             },
+            .dialog => switch (hdr.opcode) {
+                // The client's own limits would undo the fixed size.
+                wire.xdg_toplevel.req_set_min_size, wire.xdg_toplevel.req_set_max_size => {},
+                else => try c2s_out.appendSlice(self.alloc, msg),
+            },
             .xdg_toplevel => {
+                if (hdr.opcode == wire.xdg_toplevel.req_set_app_id) {
+                    var r = try wire.Reader.init(msg);
+                    const app_id = (try r.readString()) orelse "";
+                    if (self.config.dialogSize(app_id)) |size| {
+                        try self.putObject(hdr.object_id, .dialog);
+                        try c2s_out.appendSlice(self.alloc, msg);
+                        for ([_]u16{ wire.xdg_toplevel.req_set_min_size, wire.xdg_toplevel.req_set_max_size }) |request| {
+                            try wire.writeMessage(c2s_out, self.alloc, hdr.object_id, request, &.{ size.width, size.height });
+                        }
+                        self.log("toplevel#{d} is a dialog, fixed at {d}x{d}", .{ hdr.object_id, size.width, size.height });
+                        return;
+                    }
+                }
                 if (hdr.opcode == wire.xdg_toplevel.req_set_parent) {
                     var r = try wire.Reader.init(msg);
                     const parent_id = try r.readU32();

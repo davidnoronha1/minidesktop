@@ -97,6 +97,30 @@ pub const DialogSpec = struct {
     // --forms
     form_fields: []const FormField = &.{},
 
+    /// The window's size: `--width` and `--height`, else what the mode's content needs.
+    pub fn windowSize(self: DialogSpec) struct { width: i32, height: i32 } {
+        const width: i32 = switch (self.mode) {
+            .file_selection => 680,
+            .forms => 440,
+            .progress => 400,
+            else => 380,
+        };
+        const height: i32 = switch (self.mode) {
+            .file_selection => 520,
+            .forms => @intCast(@min(580, 180 + self.form_fields.len * 46)),
+            .entry, .password => 215,
+            .progress => 195,
+            else => 205,
+        };
+        // 0 is as good as not given.
+        const asked_width = self.width orelse 0;
+        const asked_height = self.height orelse 0;
+        return .{
+            .width = if (asked_width > 0) asked_width else width,
+            .height = if (asked_height > 0) asked_height else height,
+        };
+    }
+
     pub fn hasSensitiveOutput(self: *const DialogSpec) bool {
         return switch (self.mode) {
             .password => true,

@@ -13,9 +13,6 @@ const spec = @import("spec.zig");
 
 const page_html = @embedFile("ui/dialog.html");
 
-/// The window's app_id comes from this path: chrome-localhost__md-dialog-Default.
-const page_path = "/md-dialog";
-
 const js_mime = "text/javascript; charset=utf-8";
 const css_mime = "text/css; charset=utf-8";
 const Asset = struct { path: []const u8, mime: []const u8, body: []const u8 };
@@ -58,6 +55,9 @@ const Host = struct {
     allocator: Allocator,
     io: std.Io,
     spec: spec.DialogSpec,
+    /// `/md-dialog-<width>x<height>`. The window's app_id comes from it
+    /// (chrome-localhost__md-dialog-400x205-Default), and md-layer-proxy reads the size there.
+    page_path: []const u8 = "",
     app: ?*aerogel.App = null,
     /// Required to fetch the page and for every request the page makes.
     token: [32]u8,
@@ -183,7 +183,7 @@ const Host = struct {
         }
 
         // The page carries the bridge's secret, so it needs the token too (`?k=`).
-        if (get and std.mem.eql(u8, req.path, page_path)) {
+        if (get and std.mem.eql(u8, req.path, self.page_path)) {
             if (!std.mem.startsWith(u8, req.query, "k=") or !self.tokenMatches(req.query["k=".len..])) {
                 return res.send(403, "text/plain; charset=utf-8", "forbidden");
             }
@@ -258,7 +258,12 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
         shown.filename = try std.fs.path.resolve(arena, &.{ try std.process.currentPathAlloc(io, arena), name });
     }
 
+    const size = shown.windowSize();
+    shown.width = size.width;
+    shown.height = size.height;
+
     var host = Host.init(init.gpa, io, shown);
+    host.page_path = try std.fmt.allocPrint(arena, "/md-dialog-{d}x{d}", .{ size.width, size.height });
     host.outcomes = .init(&host.outcome_buf);
 
     const file_chooser = shown.mode == .file_selection;
@@ -288,7 +293,7 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
     try app.server.?.useFirst(&host, Host.middleware);
     try app.start();
 
-    const url = try std.fmt.allocPrint(arena, "{s}" ++ page_path ++ "?k={s}", .{ app.origin.?, &host.token });
+    const url = try std.fmt.allocPrint(arena, "{s}{s}?k={s}", .{ app.origin.?, host.page_path, &host.token });
     try start(serve, .{&host});
     try start(showWindow, .{ &host, init, url });
     if (shown.mode == .progress) try start(readStdin, .{&host});

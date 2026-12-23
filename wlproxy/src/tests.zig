@@ -163,6 +163,44 @@ test "normal window passes through byte-identical" {
     try std.testing.expectEqual(@as(usize, 0), s2c_out.items.len);
 }
 
+test "a dialog window is held at the size in its app_id" {
+    const alloc = std.testing.allocator;
+    var cfg = try config_mod.Config.parse(alloc, "{}", null);
+    defer cfg.deinit();
+    try std.testing.expect(cfg.dialogSize("chrome-localhost__md-dialog-Default") == null);
+    try std.testing.expect(cfg.dialogSize("chrome-localhost__md-dialog-0x200-Default") == null);
+
+    var t = translator_mod.Translator.init(alloc, &cfg);
+    defer t.deinit();
+    try setupGlobals(&t, alloc, true);
+
+    const app_id = "chrome-localhost__md-dialog-400x205-Default";
+    var req: std.ArrayList(u8) = .empty;
+    defer req.deinit(alloc);
+    var want: std.ArrayList(u8) = .empty;
+    defer want.deinit(alloc);
+    try appendGetXdgSurface(&req, alloc, 6, 44, 39);
+    try appendGetToplevel(&req, alloc, 44, 45);
+    try appendSetAppId(&req, alloc, 45, app_id);
+    try want.appendSlice(alloc, req.items);
+    try wire.writeMessage(&want, alloc, 45, wire.xdg_toplevel.req_set_min_size, &.{ 400, 205 });
+    try wire.writeMessage(&want, alloc, 45, wire.xdg_toplevel.req_set_max_size, &.{ 400, 205 });
+    // The client's own limits are dropped; everything else still passes.
+    try wire.writeMessage(&req, alloc, 45, wire.xdg_toplevel.req_set_min_size, &.{ 100, 100 });
+    try wire.writeMessage(&req, alloc, 45, wire.xdg_toplevel.req_set_max_size, &.{ 0, 0 });
+    const tail = req.items.len;
+    try appendSetTitle(&req, alloc, 45, "Question");
+    try want.appendSlice(alloc, req.items[tail..]);
+
+    var c2s_out: std.ArrayList(u8) = .empty;
+    defer c2s_out.deinit(alloc);
+    var s2c_out: std.ArrayList(u8) = .empty;
+    defer s2c_out.deinit(alloc);
+    try t.feedClient(req.items, 10, &c2s_out, &s2c_out);
+
+    try std.testing.expectEqualSlices(u8, want.items, c2s_out.items);
+}
+
 test "widget stays normal window without layer-shell global" {
     const alloc = std.testing.allocator;
     var cfg = try config_mod.Config.parse(alloc, "{\"widgets\":[{\"app_id\":\"chrome-widget-Default\",\"size\":{\"width\":300,\"height\":200}}]}", null);

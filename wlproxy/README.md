@@ -77,6 +77,13 @@ Fields of a widget (only `app_id` is required):
   as `to` in the client's shm buffers, for see-through widgets. Frames stay blank until one
   contains a key.
 
+## Dialogs
+
+Beside `widgets`, `dialogs` lists app_id prefixes of windows to keep at one size, so niri and sway
+float them as dialogs. The size follows the prefix: `<prefix><width>x<height>`, then nothing or
+`-...`. The proxy sends it as both the minimum and the maximum size and drops the window's own
+limits. The default is `["chrome-localhost__md-dialog-"]`; `[]` turns this off.
+
 ## Behavior notes
 
 - Open widgets as plain app windows (`chromium --app=URL`), not installed PWAs.
