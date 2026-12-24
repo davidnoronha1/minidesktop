@@ -1,4 +1,4 @@
-# Shared by the two daemon-hosted viewers.
+# Shared by the daemon-hosted viewers.
 PREFIX ?= $(HOME)/.local
 BINDIR := $(PREFIX)/bin
 SHARE := $(PREFIX)/share

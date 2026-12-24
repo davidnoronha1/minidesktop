@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Font Viewer
+Comment=Preview installed fonts and font files
+Exec=md-font %F
+Icon=md-font
+Terminal=false
+MimeType=font/ttf;font/otf;font/woff;font/woff2;
+Categories=Graphics;Viewer;
+StartupNotify=true

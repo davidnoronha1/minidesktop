@@ -1,0 +1,16 @@
+{
+  "name": "md-font",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aerogel/ui": "workspace:*",
+    "@radix-ui/themes": "^3.3.0",
+    "fontkit": "^3.1.1",
+    "lucide-preact": "^1.96.0"
+  }
+}

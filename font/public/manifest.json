@@ -1,0 +1,12 @@
+{
+  "id": "/",
+  "name": "Font Viewer",
+  "short_name": "Fonts",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay"],
+  "background_color": "#12121b",
+  "theme_color": "#1e1e2e",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

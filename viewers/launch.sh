@@ -9,7 +9,7 @@ if [ "$name" = launch.sh ]; then
 fi
 
 case "$name" in
-    md-pdf|md-wallpaper) ;;
+    md-pdf|md-wallpaper|md-font) ;;
     *) printf 'Unknown viewer: %s\n' "$name" >&2; exit 2 ;;
 esac
 
@@ -35,10 +35,14 @@ if [ "$name" = md-pdf ] && [ "$#" -gt 0 ]; then
         "$aerogel" launch --app-dir "$app_dir" "--file-rw=$path" >/dev/null
     done
 else
-    # Keep a batch of images together in one window for navigation.
+    # Keep read-only files together in one window.
     for path do
         shift
         set -- "$@" "--file=$path"
     done
+    if [ "$name" = md-font ]; then
+        # The desktop variant also avoids the original viewer's cached config.
+        set -- --variant desktop "$@"
+    fi
     exec "$aerogel" launch --app-dir "$app_dir" "$@" >/dev/null
 fi

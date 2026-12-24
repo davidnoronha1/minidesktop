@@ -1,7 +1,7 @@
 # All the tools at once. Each folder has the same targets for its own tool, and more.
 # PREFIX=... changes where they are installed (default ~/.local).
 
-TOOLS := dialog launch bar archive pdf wallpaper
+TOOLS := dialog launch bar archive pdf wallpaper font
 PREFIX ?= $(HOME)/.local
 
 .PHONY: all build test install uninstall clean
