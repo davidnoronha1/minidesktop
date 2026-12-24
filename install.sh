@@ -32,13 +32,15 @@ for tool; do row "$tool" waiting; done >"$tmp/rows"
     for tool; do
         row "$tool" running
         start=$(date +%s) state=done
-        make -C "$tool" install >"$tmp/log" 2>&1 || { state=failed; echo "$tool" >>"$tmp/failed"; }
+        # Lines with "| " are for "Show output". The dialog takes up to 4095 bytes a line.
+        { make -C "$tool" install 2>&1 || echo "$tool" >>"$tmp/failed"; } | tee "$tmp/log" | sed -u 's/.\{1000\}/&\n/g; s/^/| /; s/\n/&| /g'
+        ! grep -qsx "$tool" "$tmp/failed" || state=failed
         row "$tool" $state $(($(date +%s) - start))
         n=$((n + 1))
         echo $((100 * n / $#))
     done
     if [ -e "$tmp/failed" ]; then echo "# Some tools were not installed."; else echo "# Installed."; fi
-} | "$dialog" --progress --title "Install minidesktop" --text "Installing..." --width 480 --height $((190 + 33 * $#)) 2>"$tmp/dialog"
+} | "$dialog" --progress --title "Install minidesktop" --text "Installing..." --width 640 --height $((400 + 33 * $#)) 2>"$tmp/dialog"
 code=$?
 
 # No window, for example without a display: the same in the terminal.

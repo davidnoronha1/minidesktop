@@ -1,6 +1,7 @@
-import { Button, Code, Flex, Progress as ProgressBar, ScrollArea, Spinner, Text } from "@radix-ui/themes";
-import { Circle, CircleAlert, CircleCheck, CircleX } from "lucide-preact";
-import { progress } from "../app";
+import { Box, Button, Code, Flex, Progress as ProgressBar, ScrollArea, Spinner, Text } from "@radix-ui/themes";
+import { signal } from "@aerogel/ui/signals";
+import { ChevronDown, ChevronRight, Circle, CircleAlert, CircleCheck, CircleX } from "lucide-preact";
+import { output, progress } from "../app";
 import { CancelButton, Frame, Label } from "../Frame";
 
 const icons: Record<string, any> = {
@@ -40,6 +41,37 @@ function Step({ step: { label, state, detail, seconds, log } }: any) {
   );
 }
 
+const showOutput = signal(false);
+
+function Output() {
+  const open = showOutput.value;
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        color="gray"
+        aria-expanded={open}
+        style={{ alignSelf: "start", margin: 0, flexShrink: 0 }}
+        onClick={() => (showOutput.value = !open)}
+      >
+        {open ? <ChevronDown /> : <ChevronRight />}
+        {open ? "Hide output" : "Show output"}
+      </Button>
+      {open && (
+        // Reversed, so that it stays at the end as lines are added, unless scrolled up.
+        <Flex direction="column-reverse" data-testid="output" style={{ flex: "1 0 160px", overflow: "auto", background: "var(--gray-a3)", borderRadius: "var(--radius-2)" }}>
+          <Box p="2" asChild>
+            <Text as="div" size="1" style={{ fontFamily: "var(--code-font-family)", whiteSpace: "pre-wrap", wordBreak: "break-word", userSelect: "text" }}>
+              {output.value.join("\n")}
+            </Text>
+          </Box>
+        </Flex>
+      )}
+    </>
+  );
+}
+
 export function Progress({ spec }: any) {
   const { percent, text, done, steps } = progress.value;
   return (
@@ -62,6 +94,7 @@ export function Progress({ spec }: any) {
           </Flex>
         </ScrollArea>
       )}
+      {output.value.length > 0 && <Output />}
     </Frame>
   );
 }

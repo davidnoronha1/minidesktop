@@ -40,6 +40,9 @@ the step with the same `step`. A line can be 4095 bytes long. [install.sh](../in
 `state` is `waiting`, `running`, `done`, `warning` or `failed`. `detail` and `seconds` are optional,
 as is `log`, text shown below the step. Give the window room with `--width` and `--height`.
 
+A line that starts with `| ` is terminal output. All of it is behind a **Show output** toggle, and
+new lines appear as they arrive: `make 2>&1 | sed -u 's/^/| /' | md-dialog --progress`.
+
 ## Exit codes
 
 | Code | Meaning |

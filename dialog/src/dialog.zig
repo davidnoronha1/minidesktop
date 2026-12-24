@@ -60,6 +60,9 @@ pub const Host = struct {
     /// The strings of the step with the same index.
     step_arenas: std.ArrayList(std.heap.ArenaAllocator) = .empty,
     steps: std.ArrayList(spec.Step) = .empty,
+    /// The text of the `| ` lines. The page has been sent the first `output_sent`.
+    output: std.ArrayList([]const u8) = .empty,
+    output_sent: usize = 0,
     /// Where `--progress` input comes from, until its end.
     input: ?std.posix.fd_t = null,
     /// The part of an input line read so far.
@@ -142,8 +145,17 @@ pub const Host = struct {
         bridge.outbox.sendEvent("progress", self.progress);
     }
 
+    /// Only the new lines, and where they go: the whole output can be long.
+    fn pushOutput(self: *Host) void {
+        if (self.output_sent == self.output.items.len) return;
+        const bridge = (self.app orelse return).bridge orelse return;
+        bridge.outbox.sendEvent("output", .{ .from = self.output_sent, .lines = self.output.items[self.output_sent..] });
+        self.output_sent = self.output.items.len;
+    }
+
     /// Some `--progress` input, which can end in the middle of a line.
     pub fn progressInput(self: *Host, bytes: []const u8) void {
+        defer self.pushOutput();
         var rest = bytes;
         while (std.mem.findScalar(u8, rest, '\n')) |end| {
             self.addToLine(rest[0..end]);
@@ -176,6 +188,12 @@ pub const Host = struct {
         }
         switch (spec.parseProgressLine(self.line.items)) {
             .none => return,
+            .output => |text| {
+                // Commands can print any bytes, but JSON strings are UTF-8.
+                const line = std.fmt.allocPrint(self.allocator, "{f}", .{std.unicode.fmtUtf8(text)}) catch return;
+                self.output.append(self.allocator, line) catch self.allocator.free(line);
+                return;
+            },
             .text => |text| {
                 self.progress_text.clearRetainingCapacity();
                 self.progress_text.appendSlice(self.allocator, text) catch return;
@@ -207,6 +225,7 @@ pub const Host = struct {
     /// The `--progress` input has ended.
     pub fn progressEnd(self: *Host) void {
         self.progressLine();
+        self.pushOutput();
         if (self.spec.auto_close) return self.finish(.{ .ok = null });
         // With steps, some may have failed or been skipped.
         if (self.steps.items.len == 0) self.progress.percent = 100;
@@ -269,7 +288,7 @@ pub const Host = struct {
         }
 
         if (get and std.mem.eql(u8, req.path, "/_md/spec")) {
-            const body = try std.json.Stringify.valueAlloc(req.arena, .{ .spec = self.spec, .progress = self.progress }, .{});
+            const body = try std.json.Stringify.valueAlloc(req.arena, .{ .spec = self.spec, .progress = self.progress, .output = self.output.items }, .{});
             return res.send(200, "application/json", body);
         }
         if (post and std.mem.eql(u8, req.path, "/_md/submit")) {

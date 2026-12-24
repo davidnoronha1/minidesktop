@@ -239,6 +239,23 @@ def progress_dialogs():
     d.click("Cancel")
     d.result("progress with steps", 1)
 
+    shown = "document.querySelector('[data-testid=output]')?.innerText"
+    d = Dialog("--progress", "--text", "Installing", stdin=subprocess.PIPE).page()
+    check("no output toggle without output", "Show output" not in d.js("document.body.innerText"))
+    feed(d, "| first <b>\n")
+    d.wait("document.body.innerText.includes('Show output')", "the output toggle")
+    check("output starts hidden", d.js(shown) is None, d.js(shown))
+    d.click("Show output")
+    d.wait(f"{shown}?.trim() === 'first <b>'", "the output")
+    feed(d, "".join(f"| line {i}\n" for i in range(2000)))
+    d.wait(f"{shown}.trim().split('\\n').length === 2001 && {shown}.trim().endsWith('line 1999')", "all of the output")
+    check("output stays at its end", d.js("document.querySelector('[data-testid=output]').scrollTop") == 0)
+    d.shot("output")
+    d.click("Hide output")
+    d.wait(f"{shown} === undefined", "the output to hide")
+    d.click("Cancel")
+    d.result("progress with output", 1)
+
     lines = tmp / "progress.txt"
     lines.write_text("# Reading\n" * 1000 + "30\n# Last line")
     with lines.open() as file:

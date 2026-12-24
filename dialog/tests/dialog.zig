@@ -13,6 +13,20 @@ fn freeInput(host: *Host) void {
     for (host.step_arenas.items) |arena| arena.deinit();
     host.step_arenas.deinit(host.allocator);
     host.steps.deinit(host.allocator);
+    for (host.output.items) |line| host.allocator.free(line);
+    host.output.deinit(host.allocator);
+}
+
+test "progress: output lines keep their spaces, and are valid UTF-8" {
+    var host = testHost(.{ .mode = .progress });
+    defer freeInput(&host);
+
+    host.progressInput("|   indented\n|\n| 50\n| a\xffb\n");
+    try std.testing.expectEqual(4, host.output.items.len);
+    try std.testing.expectEqualStrings("  indented", host.output.items[0]);
+    try std.testing.expectEqualStrings("", host.output.items[1]);
+    try std.testing.expectEqualStrings("a\u{fffd}b", host.output.items[3]);
+    try std.testing.expectEqual(0, host.progress.percent);
 }
 
 test "progress: --auto-close ends at 100, ignoring the rest" {

@@ -366,6 +366,8 @@ pub fn formatJoined(allocator: Allocator, items: []const []const u8, separator: 
 }
 
 pub const ProgressUpdate = union(enum) {
+    /// From a `| text` line: a line of terminal output.
+    output: []const u8,
     none,
     percent: f64, // clamped to 0.0..100.0
     text: []const u8,
@@ -376,6 +378,7 @@ pub fn parseProgressLine(raw_line: []const u8) ProgressUpdate {
     const line = std.mem.trimEnd(u8, raw_line, "\r");
     const trimmed = std.mem.trim(u8, line, " \t");
     if (trimmed.len == 0) return .none;
+    if (line[0] == '|') return .{ .output = if (std.mem.startsWith(u8, line, "| ")) line[2..] else line[1..] };
     if (trimmed[0] == '#') {
         const after_hash = std.mem.trimStart(u8, trimmed[1..], " \t");
         return .{ .text = after_hash };
