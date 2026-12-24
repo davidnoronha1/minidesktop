@@ -4,21 +4,19 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [preact()],
   resolve: {
-    dedupe: ["preact", "preact/hooks", "preact/compat", "preact/jsx-runtime", "react", "react-dom"],
+    // @aerogel/ui has its own node_modules: without this there are two of each, and two theme contexts.
+    dedupe: ["preact", "preact/hooks", "preact/compat", "preact/jsx-runtime", "react", "react-dom", "@radix-ui/themes", "@preact/signals", "lucide-preact"],
   },
   build: {
     outDir: "dist-ui",
     emptyOutDir: true,
     cssCodeSplit: false,
-    lib: {
-      entry: "src/main.tsx",
-      formats: ["es"],
-      fileName: () => "md-pdf.js",
-    },
     rollupOptions: {
-      external: ["./build/pdf.mjs"],
+      input: "src/main.tsx",
+      external: ["/build/pdf.mjs"],
       output: {
-        assetFileNames: (info) => (info.name?.endsWith(".css") ? "md-pdf.css" : "assets/[name][extname]"),
+        entryFileNames: "md-pdf.js",
+        assetFileNames: "md-pdf[extname]",
       },
     },
   },

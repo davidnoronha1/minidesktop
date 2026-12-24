@@ -1,0 +1,5 @@
+/* md-pdf above, pdf.js's viewer below. The viewer is isolated, so that the z-indexes inside it
+   don't compete with md-pdf's. */
+:root { --ui-titlebar-h: 38px; }
+#mdpdf-ui { position: fixed; inset: 0 0 auto; z-index: 1; }
+body > #outerContainer { position: relative; top: var(--ui-titlebar-h); height: calc(100% - var(--ui-titlebar-h)); isolation: isolate; }

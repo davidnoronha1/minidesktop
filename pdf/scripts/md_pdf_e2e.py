@@ -274,7 +274,7 @@ def open_by_drop(ws, path):
 
 
 def start_page_visible(ws):
-    return ws.evaluate("(() => { const el = document.getElementById('mdpdf-open-screen'); return !!el && !el.classList.contains('hidden'); })()")
+    return ws.evaluate("(() => { const el = document.getElementById('mdpdf-open-screen'); return !!el; })()")
 
 
 def add_ink(ws, x0=150, y0=400):
@@ -298,12 +298,12 @@ def toast(ws):
 
 
 def modal_title(ws):
-    return ws.evaluate("(() => { const h = document.querySelector('[role=dialog] h2'); return h ? h.textContent : ''; })()") or ""
+    return ws.evaluate("(() => { const h = document.querySelector('[role=alertdialog] h1'); return h ? h.textContent : ''; })()") or ""
 
 
 def click_modal(ws, label):
     return ws.evaluate(
-        "(() => { const b = [...document.querySelectorAll('[role=dialog] button')]"
+        "(() => { const b = [...document.querySelectorAll('[role=alertdialog] button')]"
         f".find(x => x.textContent.startsWith({json.dumps(label)})); if (!b) return false; b.click(); return true; }})()"
     )
 
@@ -535,7 +535,7 @@ def test_folder(ws, tmp):
     reload(ws)
     drop(ws, [folder])
     shown = wait_for(lambda: ws.evaluate(
-        "(() => { const p = document.getElementById('mdpdf-folder-panel'); return !!p && !p.classList.contains('hidden'); })()"), 30)
+        "(() => { const p = document.getElementById('mdpdf-folder-panel'); return !!p; })()"), 30)
     check("drop of a folder shows its folder panel", shown)
     names = ws.evaluate("[...document.querySelectorAll('#mdpdf-folder-list button')].map(b => b.textContent)")
     check("folder list has only the PDFs, sorted", names == ["a first.pdf", "b second.pdf"], repr(names))
@@ -546,7 +546,7 @@ def test_folder(ws, tmp):
     check("a file opened from a folder still saves in place",
           wait_for(lambda: has_saved_ink(folder / "b second.pdf"), 60))
     drop(ws, [folder])
-    wait_for(lambda: ws.evaluate("!document.getElementById('mdpdf-open-screen').classList.contains('hidden')"), 10)
+    wait_for(lambda: start_page_visible(ws), 10)
     ws.evaluate("document.getElementById('mdpdf-back-btn').click(); 1")
     check("Back from a folder while a document is open returns to the document",
           wait_for(lambda: not start_page_visible(ws), 10))
@@ -564,7 +564,7 @@ def test_browse_folder(ws, tmp):
     check("Browse folder: the folder's files are given to the page's file input",
           set_input_files(ws, "#mdpdf-dir-input", [folder]))
     shown = wait_for(lambda: ws.evaluate(
-        "(() => { const p = document.getElementById('mdpdf-folder-panel'); return !!p && !p.classList.contains('hidden'); })()"), 30)
+        "(() => { const p = document.getElementById('mdpdf-folder-panel'); return !!p; })()"), 30)
     names = ws.evaluate("[...document.querySelectorAll('#mdpdf-folder-list button')].map(b => b.textContent)") or []
     check("Browse folder lists the top-level PDFs only", bool(shown) and names == ["only.pdf"], repr(names))
     ws.evaluate("document.querySelector('#mdpdf-folder-list button').click(); 1")

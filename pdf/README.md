@@ -24,8 +24,8 @@ Files are read with `File.slice()`, so large PDFs load by range.
 
 | Part | Where |
 |---|---|
-| Web app (pdf.js viewer plus md-pdf glue) | `src/main.tsx`, `src/md-pdf.module.css`, `web/manifest.json`, `web/icon.svg` |
-| Shared title bar, buttons, modal and toast (Preact) | `@aerogel/ui`, in [`../aerogel/ui`](../aerogel/ui) |
+| Web app (pdf.js viewer plus md-pdf glue) | `src/`, `web/manifest.json`, `web/icon.svg` |
+| Shared theme, title bar and start card (Preact, Radix Themes) | `@aerogel/ui`, in [`../aerogel/ui`](../aerogel/ui) |
 | Service worker template (precaches every asset, offline) | `../pwa/sw.js` |
 | Assembled app | `dist/` (from `scripts/build_dist.sh`: POSIX sh and awk, no compiler) |
 | Launcher script template | `../pwa/launcher.in` (sh; becomes `$PREFIX/bin/md-pdf`) |

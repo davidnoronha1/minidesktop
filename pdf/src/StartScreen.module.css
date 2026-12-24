@@ -1,0 +1,2 @@
+.screen { position: fixed; inset: var(--ui-titlebar-h) 0 0; background: var(--color-background); }
+.file { flex: none; justify-content: flex-start; font-weight: inherit; }
