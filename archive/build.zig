@@ -125,6 +125,11 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(exe);
 
+    // Compiles without writing a binary, for `make watch`. Its own artifact: the installed one would
+    // be linked and, under --watch -fincremental, not copied again (Zig 0.17.1).
+    const check = b.addExecutable(.{ .name = "md-archive", .root_module = exe.root_module });
+    b.step("check", "Check that md-archive compiles").dependOn(&check.step);
+
     // Unit tests
     const unit_tests = b.addTest(.{
         .root_module = appModule(b, app_options),

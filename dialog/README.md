@@ -103,6 +103,7 @@ make                # zig-out/bin/md-dialog, and the aerogel daemon
 make run            # shows a sample dialog from this checkout (opens a window)
 make install        # installs md-dialog and aerogel-prod to ~/.local/bin
 make uninstall      # removes ~/.local/bin/md-dialog
+make watch          # compile errors as you save; does not update zig-out
 make test           # unit tests, CLI tests and tests/e2e.py
 ```
 

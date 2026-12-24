@@ -10,7 +10,7 @@ RAR ?= true
 
 ZIG_FLAGS = -Doptimize=$(OPTIMIZE) -Drar=$(RAR)
 
-.PHONY: all build run test test-unit test-integration install install-tap uninstall clean
+.PHONY: all build run test test-unit test-integration install install-tap uninstall clean watch
 
 all: build
 
@@ -27,6 +27,10 @@ run: build
 		python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("hello.txt","Hello from make run\n"); z.writestr("folder/notes.txt","Sample archive written by make run.\n"); z.close()' "$$f"; \
 	fi; \
 	./zig-out/bin/md-archive open "$$f"
+
+# Shows compile errors as you save, in milliseconds. Does not update zig-out: run make build for that.
+watch:
+	$(ZIG) build check --watch -fincremental
 
 test: test-unit test-integration
 

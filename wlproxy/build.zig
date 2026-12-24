@@ -22,6 +22,11 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(exe);
 
+    // Compiles without writing a binary, for `make watch`. Its own artifact: the installed one would
+    // be linked and, under --watch -fincremental, not copied again (Zig 0.17.1).
+    const check = b.addExecutable(.{ .name = "md-layer-proxy", .root_module = exe.root_module });
+    b.step("check", "Check that md-layer-proxy compiles").dependOn(&check.step);
+
     const test_module = b.createModule(.{
         .root_source_file = b.path("src/tests.zig"),
         .target = target,

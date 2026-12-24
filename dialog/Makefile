@@ -7,7 +7,7 @@ AEROGEL_SRC := $(CURDIR)/../aerogel
 # The shared daemon that opens the windows.
 DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 
-.PHONY: all build build-ui install uninstall run test test-unit test-integration clean
+.PHONY: all build build-ui install uninstall run test test-unit test-integration clean watch
 
 all: build
 
@@ -31,6 +31,10 @@ uninstall:
 run: build
 	AEROGEL_DAEMON="$(DAEMON)" ./$(BIN) --info --title "md-dialog" \
 		--text "Sample dialog from make run. Press OK to close."
+
+# Shows compile errors as you save, in milliseconds. Does not update zig-out: run make build for that.
+watch:
+	$(ZIG) build check --watch -fincremental
 
 test-unit:
 	$(ZIG) build test

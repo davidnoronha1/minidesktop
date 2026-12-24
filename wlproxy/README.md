@@ -18,6 +18,7 @@ Requires Zig 0.17.1 on Linux. Defaults to `ReleaseSmall`, stripped.
 make build      # builds zig-out/bin/md-layer-proxy
 make test       # runs zig build test (unit + recorded fixture replay)
 make test-live  # runs nested-niri live test scenarios in parallel
+make watch      # compile errors as you save; does not update zig-out
 make install    # installs to $(PREFIX)/bin/md-layer-proxy (default ~/.local)
 make uninstall
 ```
