@@ -1,4 +1,4 @@
-//! What the computer is doing: sound, screen and keyboard light, Bluetooth, batteries,
+//! What the computer is doing: sound, screen and keyboard light, Bluetooth, Tailscale, batteries,
 //! CPU, memory and VRAM. It knows nothing about who is asking: a program gives `System.start` a
 //! listener, receives an `Event` whenever something changes, and changes things with `Command`s.
 //!
@@ -18,6 +18,7 @@ pub const keyboard = @import("keyboard.zig");
 const Sources = @import("sources.zig").Sources;
 pub const power = @import("power.zig");
 pub const spawn = @import("spawn.zig");
+pub const tailscale = @import("tailscale.zig");
 pub const usage = @import("usage.zig");
 pub const os = @import("os.zig");
 
@@ -28,6 +29,7 @@ pub const Event = union(enum) {
     bluetooth: ?bluetooth.State,
     keyboard: ?keyboard.State,
     power: []const power.Battery,
+    tailscale: ?tailscale.State,
     /// CPU, memory and VRAM right now.
     usage: usage.Now,
     /// Their last two minutes, and the largest applications. Only sent while watched.
@@ -134,6 +136,7 @@ test {
     _ = devices;
     _ = keyboard;
     _ = power;
+    _ = tailscale;
     _ = usage;
     _ = @import("vendor/asus_keyboard.zig");
     _ = @import("vendor/nothing_earbuds.zig");

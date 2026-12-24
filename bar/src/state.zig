@@ -22,7 +22,7 @@ pub const Window = struct {
 
 /// The page's state, one JSON value each. The names are the ones the page sees; those from
 /// `audio` on are sysinfo's topics.
-pub const Key = enum { workspaces, windows, tray, audio, backlight, bluetooth, keyboard, power, usage, activity };
+pub const Key = enum { workspaces, windows, tray, audio, backlight, bluetooth, keyboard, power, tailscale, usage, activity };
 const keys = std.meta.fieldNames(Key);
 
 fn emptyValue(key: Key) []const u8 {
@@ -176,7 +176,7 @@ test "Store emits only changed keys and suppresses unchanged" {
     const full = try store.fullStateJson(alloc);
     defer alloc.free(full);
     try std.testing.expectEqualStrings(
-        "{\"workspaces\":[],\"windows\":[],\"tray\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"keyboard\":null,\"power\":null,\"usage\":null,\"activity\":null}",
+        "{\"workspaces\":[],\"windows\":[],\"tray\":[],\"audio\":null,\"backlight\":null,\"bluetooth\":null,\"keyboard\":null,\"power\":null,\"tailscale\":null,\"usage\":null,\"activity\":null}",
         full,
     );
 }

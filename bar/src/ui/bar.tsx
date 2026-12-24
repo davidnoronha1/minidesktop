@@ -16,7 +16,7 @@ import {
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { batteryColor, command, connect, lowestBattery, sendAction, state, wholeBattery } from "./common";
-import { BatteryIcon, DeviceIcon, VolumeIcon } from "./icons";
+import { BatteryIcon, DeviceIcon, TailscaleIcon, VolumeIcon } from "./icons";
 import { Popout } from "./panels/Popout";
 import { readout, watchPanels } from "./popout";
 import styles from "./bar.module.css";
@@ -177,6 +177,16 @@ function Bluetooth() {
   );
 }
 
+function Tailscale() {
+  const tailscale = state.tailscale.value;
+  if (!tailscale) return null;
+  return (
+    <Item {...readout("tailscale")}>
+      <TailscaleIcon off={!tailscale.connected} />
+    </Item>
+  );
+}
+
 function Audio() {
   const outputs = state.audio.value?.outputs;
   const output = outputs?.find((d: any) => d.default) ?? outputs?.[0];
@@ -240,6 +250,7 @@ function App() {
         <Flex align="center" justify="end">
           <Tray />
           <System />
+          <Tailscale />
           <Bluetooth />
           <Audio />
           <Backlight />

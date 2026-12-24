@@ -16,6 +16,7 @@ export const state = {
   bluetooth: signal<any>(undefined),
   keyboard: signal<any>(undefined),
   power: signal<any>(undefined),
+  tailscale: signal<any>(undefined),
   usage: signal<any>(undefined),
   activity: signal<any>(undefined),
   tray: signal<any>(undefined),

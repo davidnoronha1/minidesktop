@@ -1,5 +1,5 @@
 //! Puts each source on one of the program's two loops. What should react at once (sound, lights,
-//! Bluetooth) is on the main one; what takes a while (batteries, CPU, memory and process
+//! Bluetooth) is on the main one; what takes a while (batteries, Tailscale, CPU, memory and process
 //! figures) on its worker, where it delays nothing else.
 
 const std = @import("std");
@@ -12,6 +12,7 @@ const devices = @import("devices.zig");
 const keyboard = @import("keyboard.zig");
 const power = @import("power.zig");
 const usage = @import("usage.zig");
+const tailscale = @import("tailscale.zig");
 
 pub const Sources = struct {
     allocator: Allocator,
@@ -22,6 +23,7 @@ pub const Sources = struct {
     bluetooth: bluetooth.Watcher,
     devices: devices.Watcher,
     power: power.Reader,
+    tailscale: tailscale.Watcher,
     usage: usage.Monitor,
 
     pub fn start(allocator: Allocator, io: std.Io, main: *aerogel.Tasks, listener: sysinfo.Listener) !*Sources {
@@ -35,12 +37,14 @@ pub const Sources = struct {
             .bluetooth = .init(allocator, io, listener),
             .devices = .init(allocator, io, listener, &self.power),
             .power = .{ .allocator = allocator, .io = io, .listener = listener, .loop = worker },
+            .tailscale = .{ .allocator = allocator, .io = io, .listener = listener },
             .usage = .init(allocator, io, listener),
         };
         errdefer self.stop();
         try main.add(.init(&self.audio));
         try main.add(.init(&self.bluetooth));
         try main.add(.init(&self.devices));
+        try worker.add(.init(&self.tailscale));
         try worker.add(.init(&self.usage));
         return self;
     }
@@ -48,7 +52,9 @@ pub const Sources = struct {
     /// Returns once nothing of it is running any more.
     pub fn stop(self: *Sources) void {
         for ([_]*anyopaque{ self, &self.audio, &self.bluetooth, &self.devices }) |ctx| self.main.remove(ctx);
+        for ([_]*anyopaque{ self, &self.power, &self.tailscale, &self.usage }) |ctx| self.worker.remove(ctx);
         self.usage.deinit();
+        self.tailscale.deinit();
         self.devices.deinit();
         self.bluetooth.deinit();
         self.audio.deinit();
@@ -66,6 +72,7 @@ pub const Sources = struct {
     }
 
     fn watchOnWorker(self: *Sources, topics: sysinfo.Topics) void {
+        self.tailscale.watch(topics.contains(.tailscale));
         self.usage.watch(topics.contains(.activity), self.worker.now());
     }
 

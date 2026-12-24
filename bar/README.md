@@ -24,6 +24,7 @@ so opening one costs no new window.
 | CPU, memory, VRAM | on hover | two minutes of history and the five largest applications, sent every 2 s while open |
 | Tray icon | on hover | the application's own menu (D-Bus `com.canonical.dbusmenu`): checkboxes, icons, submenus; kept up to date while open |
 | Bluetooth (with each connected device's battery) | on hover | power, connect, disconnect, pair, forget, scan |
+| Tailscale (its logo, dimmed when not connected) | on hover | status, this computer's address, the other devices that are connected |
 | Volume | on hover | output and input: volume along its dB curve, mute, default device (scroll: volume, right-click: mute) |
 | Brightness | on hover | slider; keyboard backlight level, effect and colour |
 | Battery | on hover | health, capacity, power draw, time left, Bluetooth device batteries |
@@ -110,7 +111,7 @@ other program. The `watch` command lists what someone is looking at; figures tha
 an event are kept fresh only for those topics. The page sends it as panels open and close.
 
 The program lends it an event loop (`aerogel.Tasks`): `md-bar` lends the one that serves its
-page, so sound, lights and Bluetooth add no thread. Slower work (the batteries, and the
+page, so sound, lights and Bluetooth add no thread. Slower work (the batteries, Tailscale, and the
 CPU, memory and process figures) runs on that loop's `worker()`, so it delays nothing.
 `sources.zig` puts each source on one of the two. What only some hardware has is in
 `vendor/`: Nothing and CMF earbuds, ASUS keyboard effects and NVIDIA GPUs.
@@ -122,6 +123,7 @@ CPU, memory and process figures) runs on that loop's `worker()`, so it delays no
 | `keyboard` | inotify on its `brightness` file, being watched | `/sys/class/leds/*kbd_backlight` | none |
 | `power` | kernel uevent (charger, battery), read again 1.5 s later because the first figures can be old | `/sys/class/power_supply` | 5 s while watched, for the power draw; else after 60 s of silence, for firmware that doesn't report |
 | `bluetooth` | BlueZ's D-Bus signals | BlueZ's objects, over D-Bus | none; 5 s to connect again if D-Bus goes away |
+| `tailscale` | tailscaled's change notifications, being watched | tailscaled's status, over its local socket (about 1 ms) | none; while it isn't running, waits for its socket to appear |
 | earbud parts | connecting, a new BlueZ battery figure, being watched | the earbuds, over RFCOMM | 5 min while connected; after a failure, 30 s up to three times |
 | `usage`: CPU, memory | nothing: the kernel only has counters | `/proc/stat`, `/proc/meminfo` | 2 s |
 | `usage`: VRAM | inotify on `/dev/nvidia0` and `/dev/nvidiactl`: programs opening or closing the GPU | `nvidia-smi` | 4 s for 10 s after such a change or while watched, else 60 s; never while the GPU is switched off |

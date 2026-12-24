@@ -8,11 +8,13 @@ import { Battery } from "./Battery";
 import { Bluetooth } from "./Bluetooth";
 import { Brightness } from "./Brightness";
 import { Cpu, Memory, Vram } from "./Stats";
+import { Tailscale } from "./Tailscale";
 import { TrayMenu } from "./TrayMenu";
 import styles from "./Popout.module.css";
 
 const panels: Record<string, any> = {
   bluetooth: Bluetooth,
+  tailscale: Tailscale,
   audio: Audio,
   brightness: Brightness,
   battery: Battery,

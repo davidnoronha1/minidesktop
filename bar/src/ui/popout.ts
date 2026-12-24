@@ -8,6 +8,7 @@ const GAP = 6;
 // Each panel's width, and what md-bar should watch closely while it is open.
 const panels: Record<string, { width: number; watch: string[] }> = {
   bluetooth: { width: 360, watch: ["bluetooth"] },
+  tailscale: { width: 340, watch: ["tailscale"] },
   audio: { width: 360, watch: [] },
   brightness: { width: 360, watch: ["keyboard"] },
   battery: { width: 340, watch: ["power", "bluetooth"] },
