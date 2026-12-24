@@ -12,13 +12,16 @@ test "draw fills any size, through size changes, and stays inside it" {
         defer drawing.deinit();
         for ([_][2]u32{ .{ 1, 1 }, .{ 7, 3 }, .{ 16, 2 }, .{ 333, 211 }, .{ 1080, 1920 } }) |size| {
             const width, const height = size;
+            const stride = width + 5;
             // One guard row.
-            const pixels = try alloc.alloc(u32, width * (height + 1));
+            const pixels = try alloc.alloc(u32, stride * (height + 1));
             defer alloc.free(pixels);
             @memset(pixels, untouched);
-            _ = try drawing.draw(.{ .pixels = pixels[0 .. width * height], .width = width, .height = height, .seconds = 0 });
-            for (pixels[0 .. width * height]) |pixel| try std.testing.expect(pixel <= 0xffffff);
-            for (pixels[width * height ..]) |pixel| try std.testing.expectEqual(untouched, pixel);
+            _ = try drawing.draw(.{ .pixels = pixels[0 .. stride * height], .width = width, .height = height, .stride = stride, .seconds = 0 });
+            for (pixels, 0..) |pixel, i| {
+                const inside = i % stride < width and i / stride < height;
+                try std.testing.expect(if (inside) pixel <= 0xffffff else pixel == untouched);
+            }
         }
     }
 }

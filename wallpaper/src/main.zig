@@ -16,12 +16,26 @@ const Options = @import("draw.zig").Options;
 const alloc = std.heap.smp_allocator;
 
 const Buffer = struct {
-    id: u32,
+    /// 0 until the compositor has accepted a dmabuf.
+    id: u32 = 0,
+    /// The request to accept it, until then.
+    params: u32 = 0,
+    /// Our own descriptor of the dmabuf. -1 for shared memory, which the compositor copies.
+    dmabuf: linux.fd_t = -1,
     pixels: []align(std.heap.page_size_min) u32,
     width: u32,
     height: u32,
+    stride: u32,
     /// The compositor may still read it.
     busy: bool = false,
+
+    /// Around writing to the pixels: waits for the GPU to finish reading, and shows it the result.
+    fn sync(buffer: Buffer, edge: enum(u64) { start = 0, end = 1 << 2 }) void {
+        if (buffer.dmabuf < 0) return;
+        const write = 2;
+        const flags: u64 = write | @backingInt(edge);
+        while (linux.errno(linux.ioctl(buffer.dmabuf, linux.IOCTL.IOW('b', 0, u64), @intFromPtr(&flags))) == .INTR) {}
+    }
 };
 
 const Screen = struct {
@@ -95,6 +109,10 @@ const App = struct {
     announced: u32 = 0,
     ready: bool = false,
     globals: Globals = .{},
+    /// With both, a moving picture is in memory the GPU reads directly, instead of the compositor
+    /// copying all of it every time. Optional: /dev/udmabuf is usually for the `kvm` group only.
+    dmabuf: u32 = 0,
+    udmabuf: linux.fd_t,
     screens: std.ArrayList(Screen) = .empty,
     started: f64,
     options: Options,
@@ -175,6 +193,18 @@ const App = struct {
                 return;
             }
             for (&screen.buffers) |*slot| if (slot.*) |*buffer| {
+                if (object == buffer.params) {
+                    if (opcode == wire.zwp_linux_buffer_params_v1.ev_created) {
+                        buffer.id = try args.readU32();
+                        try app.send(object, wire.zwp_linux_buffer_params_v1.req_destroy, &.{});
+                        buffer.params = 0;
+                    } else {
+                        // The GPU can't read it. Go on with shared memory.
+                        app.dmabuf = 0;
+                        try app.freeBuffer(slot);
+                    }
+                    return;
+                }
                 if (object != buffer.id) continue;
                 buffer.busy = false;
                 if (screen.due == null) try app.freeBuffer(slot);
@@ -188,6 +218,10 @@ const App = struct {
             if (version < 3) return error.OldCompositor;
             try app.screens.append(alloc, .{ .global = name, .output = try app.bind(name, interface, 3), .drawing = .{ .options = app.options } });
             if (app.ready) try app.addSurface(&app.screens.items[app.screens.items.len - 1]);
+            return;
+        }
+        if (std.mem.eql(u8, interface, "zwp_linux_dmabuf_v1") and version >= 3 and app.udmabuf >= 0) {
+            app.dmabuf = try app.bind(name, interface, 3);
             return;
         }
         inline for (@typeInfo(Globals).@"struct".field_names) |wanted| {
@@ -267,14 +301,21 @@ const App = struct {
         const slot = for (&screen.buffers) |*slot| {
             if (slot.* == null or !slot.*.?.busy) break slot;
         } else return;
+        // The compositor keeps reading a dmabuf, but is done with shared memory once it has a copy.
+        // So a still picture is better off in shared memory, and so is the first, which may be one.
+        const direct = screen.due != null and app.dmabuf != 0;
         if (slot.*) |buffer| {
-            if (buffer.width != width or buffer.height != height) try app.freeBuffer(slot);
+            if (buffer.width != width or buffer.height != height or (buffer.dmabuf >= 0) != direct) try app.freeBuffer(slot);
         }
-        if (slot.* == null) slot.* = try app.newBuffer(width, height);
+        if (slot.* == null) slot.* = try app.newBuffer(width, height, direct);
         const buffer = &slot.*.?;
+        // Its answer gets here again.
+        if (buffer.id == 0) return;
 
         const start = now();
-        const next = try screen.drawing.draw(.{ .pixels = buffer.pixels, .width = width, .height = height, .seconds = start - app.started });
+        buffer.sync(.start);
+        const next = try screen.drawing.draw(.{ .pixels = buffer.pixels, .width = width, .height = height, .stride = buffer.stride, .seconds = start - app.started });
+        buffer.sync(.end);
         if (app.stats) |*stats| stats.add(now() - start);
         screen.needs_draw = false;
         screen.due = switch (next) {
@@ -295,30 +336,68 @@ const App = struct {
         try app.send(screen.surface, surface.req_commit, &.{});
     }
 
-    fn newBuffer(app: *App, width: u32, height: u32) !Buffer {
-        const size = std.math.cast(u31, @as(u64, width) * height * 4) orelse return error.ScreenTooLarge;
-        const fd = try std.posix.memfd_create("md-wallpaper", linux.MFD.CLOEXEC);
-        {
-            errdefer _ = linux.close(fd);
-            if (linux.errno(linux.ftruncate(fd, size)) != .SUCCESS) return error.OutOfMemory;
-            // Closed once sent.
-            try app.out_fds.buf.append(alloc, fd);
-        }
+    fn newBuffer(app: *App, width: u32, height: u32, direct: bool) !Buffer {
+        // GPUs want rows to start at multiples of 256 bytes.
+        const stride = std.mem.alignForward(u32, width, 64);
+        const bytes = std.mem.alignForward(u64, @as(u64, stride) * height * 4, std.heap.page_size_min);
+        const size = std.math.cast(u31, bytes) orelse return error.ScreenTooLarge;
+        const memory = try std.posix.memfd_create("md-wallpaper", linux.MFD.CLOEXEC | linux.MFD.ALLOW_SEALING);
+        defer _ = linux.close(memory);
+        if (linux.errno(linux.ftruncate(memory, size)) != .SUCCESS) return error.OutOfMemory;
         // POPULATE: one call instead of a page fault every 1024 pixels.
-        const map = try std.posix.mmap(null, size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED, .POPULATE = true }, fd, 0);
+        const map = try std.posix.mmap(null, size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED, .POPULATE = true }, memory, 0);
+        errdefer std.posix.munmap(map);
+        var buffer: Buffer = .{ .pixels = @ptrCast(map), .width = width, .height = height, .stride = stride };
 
+        if (direct) {
+            if (app.makeDmabuf(memory, size)) |fd| {
+                buffer.dmabuf = fd;
+                const params = wire.zwp_linux_buffer_params_v1;
+                const xrgb8888 = std.mem.readInt(u32, "XR24", .little);
+                buffer.params = app.newId();
+                try app.send(app.dmabuf, wire.zwp_linux_dmabuf_v1.req_create_params, &.{buffer.params});
+                try app.sendFd(fd);
+                // Plane 0 at 0, and modifier 0: rows of pixels, not tiles.
+                try app.send(buffer.params, params.req_add, &.{ 0, 0, stride * 4, 0, 0 });
+                try app.send(buffer.params, params.req_create, &.{ width, height, xrgb8888, 0 });
+                return buffer;
+            }
+            app.dmabuf = 0;
+        }
         const pool = app.newId();
-        const id = app.newId();
-        // The descriptor travels beside the message.
+        buffer.id = app.newId();
+        try app.sendFd(memory);
         try app.send(app.globals.wl_shm, wire.wl_shm.req_create_pool, &.{ pool, size });
-        try app.send(pool, wire.wl_shm_pool.req_create_buffer, &.{ id, 0, width, height, width * 4, wire.wl_shm.format_xrgb8888 });
+        try app.send(pool, wire.wl_shm_pool.req_create_buffer, &.{ buffer.id, 0, width, height, stride * 4, wire.wl_shm.format_xrgb8888 });
         try app.send(pool, wire.wl_shm_pool.req_destroy, &.{});
-        return .{ .id = id, .pixels = @ptrCast(map), .width = width, .height = height };
+        return buffer;
+    }
+
+    /// The same memory as a dmabuf, or null if the kernel won't.
+    fn makeDmabuf(app: *App, memory: linux.fd_t, size: u64) ?linux.fd_t {
+        // struct udmabuf_create
+        const Create = extern struct { memfd: u32, flags: u32, offset: u64, size: u64 };
+        const cloexec = 1;
+        // Required: memory the GPU reads may not go away.
+        if (linux.errno(linux.fcntl(memory, linux.F.ADD_SEALS, linux.F.SEAL_SHRINK)) != .SUCCESS) return null;
+        const create: Create = .{ .memfd = @intCast(memory), .flags = cloexec, .offset = 0, .size = size };
+        const rc = linux.ioctl(app.udmabuf, linux.IOCTL.IOW('u', 0x42, Create), @intFromPtr(&create));
+        return if (linux.errno(rc) == .SUCCESS) @intCast(rc) else null;
+    }
+
+    /// A descriptor for the next message that takes one: it travels beside the bytes.
+    fn sendFd(app: *App, fd: linux.fd_t) !void {
+        const copy = linux.fcntl(fd, linux.F.DUPFD_CLOEXEC, 0);
+        if (linux.errno(copy) != .SUCCESS) return error.TooManyFiles;
+        // Closed once sent.
+        try app.out_fds.buf.append(alloc, @intCast(copy));
     }
 
     fn freeBuffer(app: *App, slot: *?Buffer) !void {
         const buffer = slot.* orelse return;
-        try app.send(buffer.id, wire.wl_buffer.req_destroy, &.{});
+        if (buffer.id != 0) try app.send(buffer.id, wire.wl_buffer.req_destroy, &.{});
+        if (buffer.params != 0) try app.send(buffer.params, wire.zwp_linux_buffer_params_v1.req_destroy, &.{});
+        if (buffer.dmabuf >= 0) _ = linux.close(buffer.dmabuf);
         std.posix.munmap(@ptrCast(buffer.pixels));
         slot.* = null;
     }
@@ -365,6 +444,11 @@ const App = struct {
         }
     }
 };
+
+fn openUdmabuf() linux.fd_t {
+    const rc = linux.open("/dev/udmabuf", .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
+    return if (linux.errno(rc) == .SUCCESS) @intCast(rc) else -1;
+}
 
 fn now() f64 {
     return seconds(.MONOTONIC);
@@ -418,7 +502,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         std.log.err("no Wayland compositor at {s}: {t}", .{ path, err });
         return 1;
     };
-    var app: App = .{ .fd = fd, .started = now(), .options = options, .stats = stats };
+    var app: App = .{ .fd = fd, .udmabuf = openUdmabuf(), .started = now(), .options = options, .stats = stats };
     app.run() catch |err| {
         std.log.err("stopped: {t}", .{err});
         return 1;

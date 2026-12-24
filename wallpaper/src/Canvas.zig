@@ -1,9 +1,10 @@
 //! The pixels of one screen, at its real resolution, in memory shared with the compositor.
 
-/// 0xRRGGBB each, row by row from the top left.
+/// 0xRRGGBB each, row by row from the top left. Each row starts `stride` after the last.
 pixels: []u32,
 width: u32,
 height: u32,
+stride: u32,
 /// Since the program started.
 seconds: f64,
 
@@ -18,5 +19,5 @@ pub const Next = union(enum) {
 };
 
 pub fn row(canvas: Canvas, y: usize) []u32 {
-    return canvas.pixels[y * canvas.width ..][0..canvas.width];
+    return canvas.pixels[y * canvas.stride ..][0..canvas.width];
 }
