@@ -1,8 +1,11 @@
 const std = @import("std");
-const niri = @import("../src/niri.zig");
-const Model = niri.Model;
-const NoArgs = niri.NoArgs;
-const sendAction = niri.sendAction;
+const niri = @import("../src/niri/niri.zig");
+const ipc = @import("../src/niri/ipc.zig");
+const Model = @import("../src/niri/model.zig").Model;
+const aerogel = @import("aerogel");
+const TestApp = @import("test_app.zig").TestApp;
+
+const io = std.testing.io;
 
 test "niri Model handles workspace and window events" {
     const alloc = std.testing.allocator;
@@ -53,9 +56,87 @@ test "niri Model handles workspace and window events" {
     try std.testing.expectEqual(@as(usize, 1), model.windows.items.len);
 }
 
-test "sendAction's request is what niri expects" {
-    var buf: [128]u8 = undefined;
-    var out: std.Io.Writer = .fixed(&buf);
-    try std.json.Stringify.value(.{ .Action = .{ .ToggleOverview = NoArgs{} } }, .{}, &out);
-    try std.testing.expectEqualStrings("{\"Action\":{\"ToggleOverview\":{}}}", out.buffered());
+/// Answers like niri: events on the first connection, then a reply to each action.
+const FakeNiri = struct {
+    server: std.Io.net.Server,
+    requests: [9][128]u8 = @splat(@splat(0)),
+
+    fn serve(self: *FakeNiri) !void {
+        const events = try self.server.accept(io);
+        defer events.close(io);
+        for (&self.requests, 0..) |*request, i| {
+            const stream = if (i == 0) events else try self.server.accept(io);
+            defer if (i != 0) stream.close(io);
+            var buf: [128]u8 = undefined;
+            var reader = stream.reader(io, &buf);
+            const line = (try reader.interface.takeDelimiter('\n')).?;
+            @memcpy(request[0..line.len], line);
+            var writer = stream.writer(io, &.{});
+            try writer.interface.writeAll(if (i != 0) "{\"Ok\":\"Handled\"}\n" else
+                \\{"Ok":"Handled"}
+                \\{"WorkspacesChanged":{"workspaces":[{"id":1,"idx":1,"name":null,"output":"eDP-1","is_active":true,"is_focused":true}]}}
+                \\{"WindowsChanged":{"windows":[{"id":7,"title":"Term","app_id":"foot","workspace_id":1,"is_focused":true,"layout":{"pos_in_scrolling_layout":null}}]}}
+                \\
+            );
+        }
+    }
+};
+
+test "the capability publishes niri's state and passes commands on" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ dir, "niri.sock" });
+    defer std.testing.allocator.free(path);
+    const address: std.Io.net.UnixAddress = try .init(path);
+    var fake: FakeNiri = .{ .server = try address.listen(io, .{}) };
+    defer fake.server.deinit(io);
+    const thread: std.Thread = try .spawn(.{}, FakeNiri.serve, .{&fake});
+
+    var app: TestApp = undefined;
+    try app.init();
+    defer app.deinit();
+    const icons: aerogel.utils.icons.Icons = .{ .io = io, .app_dirs = &.{}, .icon_dirs = &.{}, .themes = &.{} };
+    var capability: niri.Niri = .{ .icons = &icons };
+    try std.testing.expectError(error.NoNiri, capability.start(app.host("niri")));
+    try app.env.put("NIRI_SOCKET", path);
+    try capability.start(app.host("niri"));
+    defer capability.stop();
+    try app.loop.start();
+    try app.waitFor(null, "niri.windows", true);
+    try app.expectChannels(
+        \\{"niri.workspaces":[{"id":1,"idx":1,"name":null,"output":"eDP-1","active":true,"focused":true}],"niri.windows":[{"id":7,"title":"Term","app_id":"foot","icon":null,"focused":true,"workspace_id":1,"pos":null}]}
+    );
+
+    for ([_]niri.Niri.Command{ .{ .focus_workspace = 1 }, .{ .focus_window = 7 }, .{ .close_window = 7 }, .{ .maximize_window = 7 }, .overview, .launcher, .power_menu }) |command| {
+        try capability.run(command);
+    }
+    thread.join();
+    for ([_][]const u8{
+        "\"EventStream\"",
+        "{\"Action\":{\"FocusWorkspace\":{\"reference\":{\"Id\":1}}}}",
+        "{\"Action\":{\"FocusWindow\":{\"id\":7}}}",
+        "{\"Action\":{\"CloseWindow\":{\"id\":7}}}",
+        "{\"Action\":{\"FocusWindow\":{\"id\":7}}}",
+        "{\"Action\":{\"MaximizeColumn\":{}}}",
+        "{\"Action\":{\"ToggleOverview\":{}}}",
+        "{\"Action\":{\"Spawn\":{\"command\":[\"fuzzel\"]}}}",
+        "{\"Action\":{\"Spawn\":{\"command\":[\"wlogout\",\"-b\",\"5\"]}}}",
+    }, &fake.requests) |expected, *request| {
+        try std.testing.expectEqualStrings(expected, std.mem.sliceTo(request, 0));
+    }
+}
+
+test "an action doesn't wait for a niri that never answers" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ dir, "niri.sock" });
+    defer std.testing.allocator.free(path);
+    const address: std.Io.net.UnixAddress = try .init(path);
+    var silent = try address.listen(io, .{});
+    defer silent.deinit(io);
+    try std.testing.expectError(error.NoReply, ipc.sendAction(io, path, .{ .ToggleOverview = ipc.NoArgs{} }));
 }

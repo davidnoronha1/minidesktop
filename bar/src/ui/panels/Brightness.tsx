@@ -1,13 +1,13 @@
 import { Code, Flex, IconButton, SegmentedControl, Slider, Text } from "@radix-ui/themes";
 import { Check, Sun } from "lucide-preact";
-import { command, keyboardLevels, state } from "../common";
+import { call, keyboardLevels, state } from "../common";
 import { Empty, Panel, Section, useSlider } from "./Panel";
 
 const EFFECTS = ["static", "breathing", "cycle", "strobe"];
 const COLORS = [0xffffff, 0xff0000, 0xff8000, 0xffff00, 0x00ff00, 0x00ffff, 0x0040ff, 0xa000ff];
 
 function Screen({ percent }: { percent: number }) {
-  const [at, slider] = useSlider(percent, 1, 100, (v) => command("brightness", v));
+  const [at, slider] = useSlider(percent, 1, 100, (v) => call("sysinfo.brightness", v));
   return (
     <Flex align="center" gap="3">
       <Sun />
@@ -25,7 +25,7 @@ function KeyboardLevel({ keyboard: k }: any) {
     <SegmentedControl.Root
       size="1"
       value={String(nearest[1])}
-      onValueChange={(level) => command("keyboard_level", Number(level))}
+      onValueChange={(level) => call("sysinfo.keyboard_level", Number(level))}
     >
       {levels.map(([name, level]) => (
         <SegmentedControl.Item key={name} value={String(level)}>
@@ -37,7 +37,7 @@ function KeyboardLevel({ keyboard: k }: any) {
 }
 
 function KeyboardColor({ keyboard: k }: any) {
-  const set = (effect: string, color: number) => command("keyboard_effect", { effect, color });
+  const set = (effect: string, color: number) => call("sysinfo.keyboard_effect", { effect, color });
   return (
     <>
       <SegmentedControl.Root size="1" value={k.effect ?? ""} onValueChange={(name) => set(name, k.color)}>

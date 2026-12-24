@@ -6,11 +6,20 @@ rendered with Preact, signals and Radix Themes.
 
 ## Changing it
 
-`md-bar --ui dist` serves the page from that folder instead of the built-in copy and reloads the bar
-when it changes, so `bunx vite build` is enough to see a change to `src/ui`: `bar.tsx` is the bar
-itself, `panels/` has a file for each popout panel. After changing
-Zig code, run `make reload`, which installs, restarts the daemon (closing other
-aerogel windows) and starts the bar again through niri.
+`src/main.zig` only opens the window. Everything the page shows or does is one of the
+[aerogel capabilities](../aerogel/docs/library.md#5-capabilities) listed there:
+
+| Capability | Channels | Commands |
+|---|---|---|
+| `niri` (`src/niri/`) | `workspaces`, `windows` | `focus_workspace`, `focus_window`, `close_window`, `maximize_window`, `overview`, `launcher` (fuzzel), `power_menu` (wlogout) |
+| `tray` (`src/tray/`) | `items` | `activate`, `secondary`, `scroll`, `menu`, `menu_close`, `menu_click` |
+| `sysinfo` (`src/sysinfo/`) | [below](#system-information-srcsysinfo) | `Command` in `sysinfo.zig` |
+
+The page calls `call("niri.focus_window", id)` and reads `state.windows` (`src/ui/common.ts`).
+
+In `src/ui`, `bar.tsx` is the bar itself and `panels/` has a file for each popout panel. After a
+change, run `make reload`, which installs and restarts only the bar through niri. `md-bar --ui dist`
+serves the page from that folder instead of the built-in copy.
 
 To start it with niri: `spawn-at-startup "md-bar" "--ui" "/path/to/minidesktop/bar/dist"`.
 
@@ -35,14 +44,15 @@ you move between readouts.
 Every panel opens on hover, under its readout, and closes 400 ms after the pointer leaves both
 (not while a slider is being dragged), or at once on Esc or a click elsewhere.
 
-To show a panel the page posts its size to md-bar, which sends it to md-layer-proxy's control
-socket (`$XDG_RUNTIME_DIR/md-bar-layer.sock`). The proxy grows the bar's surface; the space
+The [Aerogel popout helper](../aerogel/docs/desktop.md) reads the strip height from the bridge
+and sends the panel measurements back over the same connection.
+The proxy grows just this bar's surface. The space
 reserved for the bar stays 34px, so tiled windows don't move, and clicks beside the panel go
 to the window underneath. A title change would avoid md-bar's part, but Chromium holds title
 changes back for 200 ms.
 
-Chromium windows aren't transparent, so `page.css` paints in two key colours that the proxy
-rewrites: nothing, and the panel background, solid unless `background_alpha` is lowered (see `src/proxy_cfg.zig`).
+The proxy makes the reserved background color in `@aerogel/ui/widget.css` transparent. The bar and its
+panels use the shared desktop palette and font in [desktop.css](../ui/desktop.css).
 
 - Nothing a page asks for waits on the system: requests return what has already
   been collected, and newer figures follow.
@@ -57,9 +67,8 @@ rewrites: nothing, and the panel background, solid unless `background_alpha` is 
   keyboard can't be asked which is set, so the panel shows what was last chosen in it.
 - Pairing uses a "just works" agent: devices that need a passkey have to be paired elsewhere.
 - Also needs `pactl`, `wpctl` and `brightnessctl`.
-- md-layer-proxy and its rules are loaded when the daemon's browser starts. After updating, run
-  `aerogel-prod daemon shutdown` once. An older md-layer-proxy rejects the rules, so update both
-  (`make install` does).
+- When upgrading from the static proxy, install the updated desktop apps, daemon and proxy together.
+  Save work before running `aerogel-prod daemon shutdown` once. This closes other daemon windows.
 
 ## Build, test, install
 
@@ -68,7 +77,7 @@ Building also needs the D-Bus development package (`dbus-devel`, `libdbus-1-dev`
 
 ```sh
 make build      # builds zig-out/bin/md-bar (ReleaseSmall, stripped)
-make test       # runs unit tests (JSON/state/parsers/icons)
+make test       # runs the unit tests, and the tray and Bluetooth ones on a private D-Bus
 make watch      # compile errors as you save; does not update zig-out
 make run        # runs ./zig-out/bin/md-bar without touching waybar or user config
 make install    # installs md-bar, aerogel-prod and md-layer-proxy (the last two are left by uninstall)
@@ -77,29 +86,33 @@ make uninstall
 
 Environment variables:
 - `MD_BAR_PROXY=/path/to/md-layer-proxy` overrides proxy discovery at runtime.
-- `MD_BAR_APP_ID=...` overrides the `app_id` rule written to the proxy config (default `chrome-localhost__md-bar.html-Default`).
+- `AEROGEL_LAYER_PROXY` sets the proxy for all three desktop apps. The bar-specific override takes precedence.
 - `AEROGEL_DAEMON=/path/to/aerogel-prod` overrides the daemon binary used for autostart.
 
 ## Runtime behaviour
 
-- Writes a persistent `md-layer-proxy` widget config (JSON, built from the types in `../wlproxy/src/schema.zig`: a 34px top bar with a control socket and two key colours) to `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.json` (or `$HOME/.local/share/aerogel/md-bar/layer-proxy.json`), since the shared daemon outlives `md-bar`.
-- Keeps its own HTTP server, bridge, and watchers (`launchBrowser=false`), serves the bar at `/md-bar.html`, and opens the window in aerogel's shared daemon Chromium via `aerogel.client.openWindow` with `md-layer-proxy` as `--browser-wrapper` and `--browser-args` that drop the GPU, extensions, background networking and extra processes, and turn off site isolation so every app shares one renderer (see `src/proxy_cfg.zig`) (they apply to every app in the daemon).
+- `src/main.zig` sets the anchors, 34 px reservation, transparency and popouts.
+  Aerogel assigns the route and app ID and registers it before launch. The launcher has its own rule.
+- The bar keeps its own HTTP server, bridge and watchers. When it starts the shared browser, its
+  memory-saving flags affect all daemon apps and reduce site isolation. When another app starts the
+  browser, the bar uses the existing browser flags.
 - Exits cleanly when the daemon reports the window closed or on `SIGTERM`/`SIGINT`/`SIGHUP` (disconnecting closes only the bar window). Fails with a clear error if an aerogel daemon is already running without the matching `md-layer-proxy` wrapper.
-- Serves embedded HTML/JS/CSS assets and signals from `@aerogel/ui`.
-- Protects `/_md/state` and `/_md/action` with origin validation and a per-process `X-MD-Token` header.
+- aerogel serves the embedded page and lets in only the window it opened.
 - niri workspaces and windows come from `$NIRI_SOCKET`'s `EventStream`, the tray and its menus
-  from D-Bus signals (`src/tray/`), and everything else from `sysinfo` (below).
-- Starts no threads of its own: niri, the live reload and pushing changes run on aerogel's loop,
-  and the tray, whose applications can be slow to answer, on its worker.
-- Coalesces changes and pushes JSON patches containing only the top-level keys that changed.
+  from D-Bus signals, and everything else from `sysinfo` (below). Without niri or a session bus,
+  those parts stay empty.
+- Starts no threads of its own: niri runs on aerogel's loop, and the tray, whose
+  applications can be slow to answer, on its worker.
 - Exits cleanly when the bar browser window exits.
 
 ## System information (`src/sysinfo/`)
 
 A separate Zig module that knows nothing about the bar and can't import from it. A program gives
 `System.start` a listener, gets a typed `Event` when something changes, and changes things with a
-`Command`. `md-bar` only turns events into page state and passes the page's commands on
-(`onSystemEvent` and the `system` action in `src/main.zig`).
+`Command`.
+
+For pages, `sysinfo.Capability` is an aerogel capability. The page calls `aerogel.call("sysinfo.brightness", 50)`
+and follows `new aerogel.Channel("sysinfo.backlight")`.
 
 ```sh
 zig build sysinfo -- power activity   # print events as JSON lines, watching these topics
@@ -111,8 +124,8 @@ other program. The `watch` command lists what someone is looking at; figures tha
 an event are kept fresh only for those topics. The page sends it as panels open and close.
 
 The program lends it an event loop (`aerogel.Tasks`): `md-bar` lends the one that serves its
-page, so sound, lights and Bluetooth add no thread. Slower work (the batteries, Tailscale, and the
-CPU, memory and process figures) runs on that loop's `worker()`, so it delays nothing.
+page, so lights and Bluetooth add no thread. Slower work (sound, the batteries, Tailscale, and the
+CPU, memory and process figures) runs on that loop's `worker()`, so it doesn't hold up the page.
 `sources.zig` puts each source on one of the two. What only some hardware has is in
 `vendor/`: Nothing and CMF earbuds, ASUS keyboard effects and NVIDIA GPUs.
 

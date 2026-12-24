@@ -3,7 +3,7 @@
 import { Box, Button, Flex, Separator, Text } from "@radix-ui/themes";
 import { ChevronDown, ChevronRight, Circle, CircleDot, Square, SquareCheck } from "lucide-preact";
 import { useState } from "preact/hooks";
-import { sendAction } from "../common";
+import { call } from "../common";
 import { show } from "../popout";
 import styles from "./TrayMenu.module.css";
 
@@ -53,7 +53,7 @@ export function TrayMenu({ item, menu }: any) {
   const [unfolded, setUnfolded] = useState(() => new Set<string>());
   const choose = (entry: any) => {
     if (!entry.submenu) {
-      sendAction("tray-menu-click", { id: item, menu: entry.id, path: entry.path });
+      call("tray.menu_click", { id: item, entry: entry.id, path: entry.path });
       return show(null);
     }
     const next = new Set(unfolded);

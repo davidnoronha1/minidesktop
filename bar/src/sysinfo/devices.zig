@@ -60,7 +60,7 @@ fn openUevents() c_int {
 }
 
 pub const Watcher = struct {
-    allocator: Allocator,
+    scratch: std.heap.ArenaAllocator,
     io: std.Io,
     listener: Listener,
     keyboard: keyboard.Keyboard,
@@ -76,10 +76,10 @@ pub const Watcher = struct {
 
     pub fn init(allocator: Allocator, io: std.Io, listener: Listener, reader: *power.Reader) Watcher {
         return .{
-            .allocator = allocator,
+            .scratch = .init(allocator),
             .io = io,
             .listener = listener,
-            .keyboard = .{ .allocator = allocator, .io = io, .listener = listener },
+            .keyboard = .{ .io = io, .listener = listener },
             .power = reader,
             .uevents = openUevents(),
             .inotify = os.inotify(),
@@ -87,6 +87,7 @@ pub const Watcher = struct {
     }
 
     pub fn deinit(self: *Watcher) void {
+        self.scratch.deinit();
         for ([_]c_int{ self.uevents, self.inotify }) |fd| {
             if (fd >= 0) _ = c.close(fd);
         }
@@ -148,19 +149,25 @@ pub const Watcher = struct {
         return changes;
     }
 
+    // Both operations run on the main loop. Only scalar state escapes the scratch arena.
+    pub fn setEffect(self: *Watcher, effect: keyboard.Effect, color: u24) void {
+        defer _ = self.scratch.reset(.retain_capacity);
+        self.keyboard.setEffect(self.scratch.allocator(), effect, color);
+    }
+
     fn refresh(self: *Watcher, changes: Changes) void {
-        var arena = std.heap.ArenaAllocator.init(self.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
+        defer _ = self.scratch.reset(.retain_capacity);
+        const a = self.scratch.allocator();
         if (changes.backlight) self.listener.send(.{ .backlight = backlight.read(a, self.io) });
         if (changes.keyboard) {
             // Again each time: the keyboard's driver may have loaded since.
-            if (keyboard.findDevice(a, self.io)) |dir| {
+            const device = keyboard.findDevice(a, self.io);
+            if (device) |dir| {
                 if (std.fmt.allocPrintSentinel(a, "{s}/brightness", .{dir}, 0)) |path| {
                     _ = os.addWatch(self.inotify, path, linux.IN.MODIFY);
                 } else |_| {}
             }
-            self.keyboard.refresh();
+            self.keyboard.refresh(a, device);
         }
         if (changes.power) self.power.request();
     }

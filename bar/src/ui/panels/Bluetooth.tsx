@@ -1,6 +1,6 @@
 import { Button, IconButton, Switch, Text } from "@radix-ui/themes";
 import { Trash2 } from "lucide-preact";
-import { command, state } from "../common";
+import { call, state } from "../common";
 import { DeviceIcon } from "../icons";
 import { Charge, Empty, Panel, Row, Section } from "./Panel";
 import { Parts, partsOf } from "./Parts";
@@ -8,7 +8,7 @@ import { Parts, partsOf } from "./Parts";
 function Device({ device, busy }: any) {
   const { mac, name, icon, paired, connected, battery } = device;
   const parts = partsOf(device);
-  const act = (action: string) => command("bluetooth_device", { action, mac });
+  const act = (action: string) => call("sysinfo.bluetooth_device", { action, mac });
   const primary = connected ? "disconnect" : paired ? "connect" : "pair";
   const status = busy === mac ? "Working…" : connected ? "Connected" : paired ? "Paired" : "Not paired";
   return (
@@ -51,10 +51,10 @@ export function Bluetooth() {
   if (!bt) return <Panel title="Bluetooth">{bt === null && <Empty>No Bluetooth adapter.</Empty>}</Panel>;
   const known = (d: any) => d.paired || d.connected;
   const power = (
-    <Switch title="Bluetooth on/off" checked={bt.powered} onCheckedChange={(on) => command("bluetooth_power", on)} />
+    <Switch title="Bluetooth on/off" checked={bt.powered} onCheckedChange={(on) => call("sysinfo.bluetooth_power", on)} />
   );
   const scan = (
-    <Button size="1" variant="soft" loading={bt.discovering} onClick={() => command("bluetooth_scan")}>
+    <Button size="1" variant="soft" loading={bt.discovering} onClick={() => call("sysinfo.bluetooth_scan")}>
       Scan
     </Button>
   );

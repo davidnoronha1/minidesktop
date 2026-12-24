@@ -1,8 +1,5 @@
-/* The page under the bar. Everything else is Radix Themes. */
+@import "@aerogel/ui/widget.css";
 
-/* The two key colours md-layer-proxy rewrites (proxy_cfg.zig): the first becomes fully
-   transparent, the second the bar and panel background. Nothing else may use them. */
-:root { color-scheme: dark; --clear: #010302; --surface: #1d1e2f; }
-html, body { margin: 0; overflow: hidden; background: var(--clear); user-select: none; }
-.radix-themes { --color-background: var(--surface); --color-panel-solid: var(--surface); }
+:root { --surface: var(--md-panel); }
+html, body { margin: 0; overflow: hidden; user-select: none; }
 * { scrollbar-width: thin; }

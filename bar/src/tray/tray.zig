@@ -1,58 +1,53 @@
-//! The system tray: StatusNotifierItem icons and their menus, over the session D-Bus. Without a
-//! session bus it stays empty.
+//! The system tray as an aerogel capability: StatusNotifierItem icons and their menus, over the
+//! session D-Bus. Without a session bus it stays empty.
 
 const std = @import("std");
-const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
 const os = @import("sysinfo").os;
 const dbus = @import("dbus");
-const host = @import("host.zig");
-const Icons = @import("../icons.zig").Icons;
+const Host = @import("host.zig").Host;
 const c = dbus.c;
 
-pub const Kind = host.Kind;
-pub const Command = host.Command;
-
-/// Called on the loop with the items as JSON, which is only valid during the call.
-pub const Listener = struct {
-    ctx: ?*anyopaque,
-    on_change: *const fn (ctx: ?*anyopaque, json: []const u8) void,
-};
-
+/// Channel: `items`.
 pub const Tray = struct {
-    allocator: Allocator,
-    loop: *aerogel.Tasks,
-    icons: *const Icons,
-    listener: Listener,
+    icons: *const aerogel.utils.icons.Icons,
+    host: aerogel.CapabilityHost = undefined,
+    /// A worker, because applications can be slow to answer.
+    loop: *aerogel.Tasks = undefined,
     bus: ?Bus = null,
     /// When to run without being woken. At first, at once.
     at: ?i64 = 0,
 
-    const Bus = struct { conn: dbus.Connection, socket: c_int, host: host.Host };
+    const Bus = struct { conn: dbus.Connection, socket: c_int, host: Host };
 
-    /// `loop` should be a worker: applications can be slow to answer.
-    pub fn create(allocator: Allocator, loop: *aerogel.Tasks, icons: *const Icons, listener: Listener) !*Tray {
-        const self = try allocator.create(Tray);
-        errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .loop = loop, .icons = icons, .listener = listener };
-        try loop.add(.init(self));
-        return self;
+    pub const Command = @import("host.zig").Command;
+
+    pub fn start(self: *Tray, host: aerogel.CapabilityHost) !void {
+        self.host = host;
+        self.loop = try host.loop.worker();
+        try self.loop.add(.init(self));
     }
 
-    pub fn destroy(self: *Tray) void {
+    pub fn stop(self: *Tray) void {
         self.loop.remove(self);
         self.disconnect();
-        self.allocator.destroy(self);
     }
 
     /// Carry out `command`, soon.
-    pub fn send(self: *Tray, command: Command) void {
-        self.loop.postWith(self, run, command) catch {};
-    }
-
-    fn run(self: *Tray, command: Command) void {
-        if (self.bus) |*bus| bus.host.run(command) else return;
-        self.serve();
+    pub fn run(self: *Tray, command: Command) !void {
+        switch (command) {
+            inline else => |input, name| {
+                // One command at a time: `postWith` copies the strings of a struct, not of a union.
+                const Posted = struct {
+                    fn run(tray: *Tray, copy: @TypeOf(input)) void {
+                        const bus = if (tray.bus) |*bus| bus else return;
+                        bus.host.run(@unionInit(Command, @tagName(name), copy));
+                        tray.serve();
+                    }
+                };
+                try self.loop.postWith(self, Posted.run, input);
+            },
+        }
     }
 
     pub fn pollfds(self: *const Tray) [1]std.posix.pollfd {
@@ -82,7 +77,7 @@ pub const Tray = struct {
         c.dbus_connection_set_exit_on_disconnect(conn, 0);
         var socket: c_int = -1;
         if (c.dbus_connection_get_unix_fd(conn, &socket) == 0) return error.NoSocket;
-        self.bus = .{ .conn = conn, .socket = socket, .host = try .init(self.allocator, self.icons, conn) };
+        self.bus = .{ .conn = conn, .socket = socket, .host = try .init(self.host.allocator, self.icons, conn) };
     }
 
     fn disconnect(self: *Tray) void {
@@ -106,7 +101,7 @@ pub const Tray = struct {
         bus.host.refresh();
         if (bus.host.changed) {
             bus.host.changed = false;
-            self.publish(&bus.host) catch {};
+            self.host.publish("items", &bus.host);
         }
 
         c.dbus_connection_flush(bus.conn);
@@ -118,13 +113,5 @@ pub const Tray = struct {
         } else if (c.dbus_connection_has_messages_to_send(bus.conn) != 0) {
             self.at = self.loop.now() + 10;
         }
-    }
-
-    fn publish(self: *Tray, h: *host.Host) !void {
-        var out: std.Io.Writer.Allocating = .init(self.allocator);
-        defer out.deinit();
-        var s: std.json.Stringify = .{ .writer = &out.writer };
-        try h.writeJson(&s);
-        self.listener.on_change(self.listener.ctx, out.written());
     }
 };

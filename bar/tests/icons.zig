@@ -1,5 +1,5 @@
 const std = @import("std");
-const icons_mod = @import("../src/icons.zig");
+const icons_mod = @import("aerogel").utils.icons;
 const Icons = icons_mod.Icons;
 const parseIniValue = icons_mod.parseIniValue;
 const parseDesktopEntry = icons_mod.parseDesktopEntry;

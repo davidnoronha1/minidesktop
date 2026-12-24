@@ -13,11 +13,11 @@ const aerogel = @import("aerogel");
 pub const audio = @import("audio.zig");
 pub const backlight = @import("backlight.zig");
 pub const bluetooth = @import("bluetooth.zig");
+pub const Capability = @import("capability.zig").Capability;
 pub const devices = @import("devices.zig");
 pub const keyboard = @import("keyboard.zig");
 const Sources = @import("sources.zig").Sources;
 pub const power = @import("power.zig");
-pub const spawn = @import("spawn.zig");
 pub const tailscale = @import("tailscale.zig");
 pub const usage = @import("usage.zig");
 pub const os = @import("os.zig");
@@ -61,6 +61,8 @@ pub const Command = union(enum) {
     volume_step: i32,
     mute: struct { direction: audio.Direction = .output, name: ?[]const u8 = null },
     default_device: struct { direction: audio.Direction, name: []const u8 },
+    playback_volume: struct { index: u32, percent: i32 },
+    playback_mute: u32,
     brightness: i32,
     brightness_step: i32,
     keyboard_level: i32,
@@ -76,8 +78,8 @@ pub const System = struct {
     sources: ?*Sources,
 
     /// Events arrive while `loop` runs. If nothing can be started, commands still work and no events arrive.
-    pub fn start(allocator: Allocator, io: std.Io, loop: *aerogel.Tasks, listener: Listener) System {
-        return .{ .allocator = allocator, .io = io, .sources = Sources.start(allocator, io, loop, listener) catch null };
+    pub fn start(allocator: Allocator, io: std.Io, loop: *aerogel.Tasks, listener: Listener, icons: ?*const aerogel.utils.icons.Icons) System {
+        return .{ .allocator = allocator, .io = io, .sources = Sources.start(allocator, io, loop, listener, icons) catch null };
     }
 
     /// No events arrive after this returns.
@@ -93,8 +95,10 @@ pub const System = struct {
             .watch => |list| try self.watch(.initMany(list)),
             .volume => |v| audio.setVolume(a, v.direction, v.name, v.percent),
             .volume_step => |delta| audio.stepVolume(a, self.io, delta),
-            .mute => |m| audio.pactl(a, "mute", m.direction, m.name, "toggle"),
-            .default_device => |d| audio.pactl(a, "default", d.direction, d.name, null),
+            .mute => |m| audio.toggleMute(a, m.direction, m.name),
+            .default_device => |d| audio.setDefault(a, d.direction, d.name),
+            .playback_volume => |v| audio.setPlaybackVolume(a, v.index, v.percent),
+            .playback_mute => |index| audio.togglePlaybackMute(a, index),
             .brightness => |percent| backlight.set(a, self.io, percent),
             .brightness_step => |delta| backlight.step(a, self.io, delta),
             .keyboard_level => |level| keyboard.setLevel(a, self.io, level),

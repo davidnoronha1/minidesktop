@@ -15,6 +15,9 @@ test "commands parse from JSON" {
     const a = arena.allocator();
     const volume = (try parse(a, "{\"volume\":{\"direction\":\"input\",\"percent\":40}}")).volume;
     try std.testing.expect(volume.direction == .input and volume.percent == 40 and volume.name == null);
+    const playback = (try parse(a, "{\"playback_volume\":{\"index\":12,\"percent\":40}}")).playback_volume;
+    try std.testing.expect(playback.index == 12 and playback.percent == 40);
+    try std.testing.expectEqual(@as(u32, 12), (try parse(a, "{\"playback_mute\":12}")).playback_mute);
     try std.testing.expectEqualSlices(Topic, &.{ .power, .activity }, (try parse(a, "{\"watch\":[\"power\",\"activity\"]}")).watch);
     try std.testing.expect(try parse(a, "{\"bluetooth_scan\":{}}") == .bluetooth_scan);
     try std.testing.expectError(error.UnknownField, parse(a, "{\"reboot\":1}"));

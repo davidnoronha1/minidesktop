@@ -17,17 +17,16 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     exe_module.addImport("aerogel", aerogel_dep.module("aerogel"));
-    addSharedUi(b, exe_module);
-    addProxySchema(b, exe_module);
+    addUi(b, exe_module);
 
     const dbus_headers = b.addTranslateC(.{
-        .root_source_file = b.path("src/libdbus.h"),
+        .root_source_file = b.path("src/dbus/libdbus.h"),
         .target = target,
         .optimize = optimize,
     });
     dbus_headers.linkSystemLibrary("dbus-1", .{});
     const dbus = b.createModule(.{
-        .root_source_file = b.path("src/dbus.zig"),
+        .root_source_file = b.path("src/dbus/dbus.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
@@ -113,19 +112,14 @@ pub fn build(b: *std.Build) void {
     }
 }
 
-/// The types of md-layer-proxy's config file, which md-bar writes.
+/// Check Aerogel's wire format against the proxy in tests.
 fn addProxySchema(b: *std.Build, module: *std.Build.Module) void {
     module.addAnonymousImport("proxy_schema", .{ .root_source_file = b.path("../wlproxy/src/schema.zig") });
 }
 
-/// Vite builds the frontend (TSX + @aerogel/ui + signals) into dist/; Zig stays pure and embeds those files.
-fn addSharedUi(b: *std.Build, module: *std.Build.Module) void {
-    const files = [_][2][]const u8{
-        .{ "bar_html", "dist/index.html" },
-        .{ "bar_js", "dist/app.js" },
-        .{ "bar_css", "dist/app.css" },
-    };
-    for (files) |file| {
-        module.addAnonymousImport(file[0], .{ .root_source_file = b.path(file[1]) });
+/// Vite builds the page into dist/, which main.zig embeds.
+fn addUi(b: *std.Build, module: *std.Build.Module) void {
+    for ([_][]const u8{ "index.html", "app.js", "app.css" }) |name| {
+        module.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("dist/{s}", .{name})) });
     }
 }

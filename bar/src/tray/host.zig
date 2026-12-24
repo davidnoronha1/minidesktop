@@ -1,10 +1,10 @@
 //! The tray's side of the bus: keeps the list of items up to date, opens their menus and passes
-//! the user's clicks on. Used from the tray's thread only.
+//! the user's clicks on. Used on the tray's loop only.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const dbus = @import("dbus");
-const Icons = @import("../icons.zig").Icons;
+const Icons = @import("aerogel").utils.icons.Icons;
 const item = @import("item.zig");
 const menu = @import("menu.zig");
 const watcher = @import("watcher.zig");
@@ -12,19 +12,16 @@ const c = dbus.c;
 
 const Item = item.Item;
 
-/// `menu` opens the item's menu, which then appears in its JSON until `menu_close`.
-/// `menu_click` chooses an entry of it.
-pub const Kind = enum { activate, secondary, scroll, menu, menu_close, menu_click };
-
-pub const Command = struct {
-    kind: Kind,
-    /// The item's, as in the JSON.
-    id: []const u8 = "",
-    /// For `scroll`.
-    delta: i32 = 0,
-    /// For `menu_click`: the entry's `id` and `path`.
-    entry: i32 = 0,
-    path: []const u8 = "",
+/// `id` is the item's, as in the JSON.
+pub const Command = union(enum) {
+    activate: struct { id: []const u8 },
+    secondary: struct { id: []const u8 },
+    scroll: struct { id: []const u8, delta: i32 },
+    /// Open the item's menu, which then appears in its JSON until `menu_close`.
+    menu: struct { id: []const u8 },
+    menu_close,
+    /// Choose the menu entry with this `id` and `path`.
+    menu_click: struct { id: []const u8, entry: i32, path: []const u8 },
 };
 
 pub const Host = struct {
@@ -36,7 +33,7 @@ pub const Host = struct {
     watcher: watcher.Watcher,
     items: std.ArrayList(Item) = .empty,
     open_menu: ?OpenMenu = null,
-    /// What `writeJson` writes is no longer the same.
+    /// Its JSON is no longer the same.
     changed: bool = false,
 
     const OpenMenu = struct {
@@ -208,20 +205,22 @@ pub const Host = struct {
     }
 
     pub fn run(self: *Host, command: Command) void {
-        if (command.kind == .menu_close) return self.closeMenu();
-        const it = self.findById(command.id) orelse return;
+        const it = switch (command) {
+            .menu_close => return self.closeMenu(),
+            inline else => |input| self.findById(input.id) orelse return,
+        };
         const zero: i32 = 0;
-        switch (command.kind) {
+        switch (command) {
             .activate => if (it.shown.menu_only) self.loadMenu(it, true) else self.activate(it),
             .secondary => dbus.notify(self.conn, it.at, item.interface, "SecondaryActivate", .{ zero, zero }),
-            .scroll => dbus.notify(self.conn, it.at, item.interface, "Scroll", .{ command.delta, "vertical" }),
+            .scroll => |scroll| dbus.notify(self.conn, it.at, item.interface, "Scroll", .{ scroll.delta, "vertical" }),
             .menu => self.loadMenu(it, true),
             .menu_close => unreachable,
-            .menu_click => {
+            .menu_click => |click| {
                 const at = it.menuAddress() orelse return;
                 var scratch: std.heap.ArenaAllocator = .init(self.allocator);
                 defer scratch.deinit();
-                menu.click(scratch.allocator(), self.conn, self.icons, at, command.entry, command.path) catch {};
+                menu.click(scratch.allocator(), self.conn, self.icons, at, click.entry, click.path) catch {};
             },
         }
     }
@@ -260,7 +259,8 @@ pub const Host = struct {
         self.changed = true;
     }
 
-    pub fn writeJson(self: *const Host, s: *std.json.Stringify) !void {
+    /// The items, as the page gets them.
+    pub fn jsonStringify(self: *const Host, s: *std.json.Stringify) !void {
         try s.beginArray();
         for (self.items.items) |it| {
             if (!it.loaded) continue;

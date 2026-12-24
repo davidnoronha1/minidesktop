@@ -1,6 +1,6 @@
-//! Puts each source on one of the program's two loops. What should react at once (sound, lights,
-//! Bluetooth) is on the main one; what takes a while (batteries, Tailscale, CPU, memory and process
-//! figures) on its worker, where it delays nothing else.
+//! Puts each source on one of the program's two loops. What never waits (lights, Bluetooth) is on
+//! the main one; what can take a while (sound, whose server may not answer, batteries, Tailscale,
+//! CPU, memory and process figures) on its worker, where it doesn't hold up the page.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -26,14 +26,14 @@ pub const Sources = struct {
     tailscale: tailscale.Watcher,
     usage: usage.Monitor,
 
-    pub fn start(allocator: Allocator, io: std.Io, main: *aerogel.Tasks, listener: sysinfo.Listener) !*Sources {
+    pub fn start(allocator: Allocator, io: std.Io, main: *aerogel.Tasks, listener: sysinfo.Listener, icons: ?*const aerogel.utils.icons.Icons) !*Sources {
         const worker = try main.worker();
         const self = try allocator.create(Sources);
         self.* = .{
             .allocator = allocator,
             .main = main,
             .worker = worker,
-            .audio = .init(allocator, io, listener),
+            .audio = .init(allocator, io, listener, icons),
             .bluetooth = .init(allocator, io, listener),
             .devices = .init(allocator, io, listener, &self.power),
             .power = .{ .allocator = allocator, .io = io, .listener = listener, .loop = worker },
@@ -41,9 +41,9 @@ pub const Sources = struct {
             .usage = .init(allocator, io, listener),
         };
         errdefer self.stop();
-        try main.add(.init(&self.audio));
         try main.add(.init(&self.bluetooth));
         try main.add(.init(&self.devices));
+        try worker.add(.init(&self.audio));
         try worker.add(.init(&self.tailscale));
         try worker.add(.init(&self.usage));
         return self;
@@ -51,8 +51,8 @@ pub const Sources = struct {
 
     /// Returns once nothing of it is running any more.
     pub fn stop(self: *Sources) void {
-        for ([_]*anyopaque{ self, &self.audio, &self.bluetooth, &self.devices }) |ctx| self.main.remove(ctx);
-        for ([_]*anyopaque{ self, &self.power, &self.tailscale, &self.usage }) |ctx| self.worker.remove(ctx);
+        for ([_]*anyopaque{ self, &self.bluetooth, &self.devices }) |ctx| self.main.remove(ctx);
+        for ([_]*anyopaque{ self, &self.audio, &self.power, &self.tailscale, &self.usage }) |ctx| self.worker.remove(ctx);
         self.usage.deinit();
         self.tailscale.deinit();
         self.devices.deinit();
@@ -83,7 +83,7 @@ pub const Sources = struct {
     }
 
     fn applyEffect(self: *Sources, asked: Effect) void {
-        self.devices.keyboard.setEffect(asked.effect, asked.color);
+        self.devices.setEffect(asked.effect, asked.color);
     }
 
     pub fn askBluetooth(self: *Sources, request: bluetooth.Request) !void {

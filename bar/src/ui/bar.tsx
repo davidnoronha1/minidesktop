@@ -1,6 +1,6 @@
-// md-bar's page. State arrives from GET /_md/state and as key patches over the aerogel bridge.
+// md-bar's page. What it shows arrives on the channels of md-bar's aerogel capabilities.
 
-import { AppTheme } from "@aerogel/ui/theme";
+import { DesktopTheme } from "../../../ui/DesktopTheme";
 import { Button, Flex, Grid, Text } from "@radix-ui/themes";
 import {
   Bluetooth as BluetoothIcon,
@@ -15,7 +15,7 @@ import {
 } from "lucide-preact";
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { batteryColor, command, connect, lowestBattery, sendAction, state, wholeBattery } from "./common";
+import { batteryColor, call, lowestBattery, state, wholeBattery } from "./common";
 import { BatteryIcon, DeviceIcon, TailscaleIcon, VolumeIcon } from "./icons";
 import { Popout } from "./panels/Popout";
 import { readout, watchPanels } from "./popout";
@@ -85,7 +85,7 @@ function Icon({ item }: any) {
 function Workspaces() {
   return (
     state.workspaces.value?.map((ws: any) => (
-      <Item key={ws.id} active={ws.active} onClick={() => sendAction("workspace", { id: ws.id })}>
+      <Item key={ws.id} active={ws.active} onClick={() => call("niri.focus_workspace", ws.id)}>
         {ws.idx}
       </Item>
     )) ?? null
@@ -99,9 +99,9 @@ function Taskbar() {
         key={id}
         active={w.focused}
         title={`${w.title}\nLeft: focus · Middle: close · Right: maximize`}
-        onClick={() => sendAction("window-activate", { id })}
-        onMouseDown={onMiddle(() => sendAction("window-close", { id }))}
-        onContextMenu={() => sendAction("window-maximize", { id })}
+        onClick={() => call("niri.focus_window", id)}
+        onMouseDown={onMiddle(() => call("niri.close_window", id))}
+        onContextMenu={() => call("niri.maximize_window", id)}
       >
         <Icon item={w} />
       </Item>
@@ -112,20 +112,20 @@ function Taskbar() {
 function Tray() {
   const items = state.tray.value?.filter((item: any) => item.status !== "Passive") ?? [];
   return items.map((item: any) => {
-    const send = (action: string, more?: Record<string, unknown>) => sendAction(action, { id: item.id, ...more });
-    const panel = item.hasMenu ? readout(`tray:${item.id}`) : null;
+    const { id } = item;
+    const panel = item.hasMenu ? readout(`tray:${id}`) : null;
     return (
       <Item
-        key={item.id}
+        key={id}
         title={panel ? undefined : item.tooltip || item.title}
         {...panel}
         onClick={(e: MouseEvent) => {
           panel?.onClick(e);
-          send("tray-activate");
+          call("tray.activate", { id });
         }}
-        onMouseDown={onMiddle(() => send("tray-secondary"))}
+        onMouseDown={onMiddle(() => call("tray.secondary", { id }))}
         onContextMenu={(e: MouseEvent) => panel?.onClick(e)}
-        onWheel={onWheel((delta) => send("tray-scroll", { delta }))}
+        onWheel={onWheel((delta) => call("tray.scroll", { id, delta }))}
       >
         <Icon item={item} />
       </Item>
@@ -194,8 +194,8 @@ function Audio() {
   return (
     <Item
       {...readout("audio")}
-      onContextMenu={() => command("mute")}
-      onWheel={onWheel((delta) => command("volume_step", delta))}
+      onContextMenu={() => call("sysinfo.mute")}
+      onWheel={onWheel((delta) => call("sysinfo.volume_step", delta))}
     >
       <VolumeIcon device={output} />
       {output.muted ? "muted" : <Percent>{output.volume}</Percent>}
@@ -207,7 +207,7 @@ function Backlight() {
   const backlight = state.backlight.value;
   if (!backlight) return null;
   return (
-    <Item {...readout("brightness")} onWheel={onWheel((delta) => command("brightness_step", delta))}>
+    <Item {...readout("brightness")} onWheel={onWheel((delta) => call("sysinfo.brightness_step", delta))}>
       <Sun />
       <Percent>{backlight.percent}</Percent>
     </Item>
@@ -228,8 +228,9 @@ function Battery() {
 
 function App() {
   useEffect(() => {
-    connect();
     watchPanels();
+    window.addEventListener("contextmenu", (e) => e.preventDefault());
+    window.addEventListener("dragstart", (e) => e.preventDefault());
     window.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
   }, []);
 
@@ -237,10 +238,10 @@ function App() {
     <>
       <Grid className={styles.bar} columns="1fr auto 1fr" align="center" px="1">
         <Flex align="center" gap="1">
-          <Item title="Open app launcher" onClick={() => sendAction("launcher")}>
+          <Item title="Open app launcher" onClick={() => call("niri.launcher")}>
             Apps
           </Item>
-          <Item title="Overview: see and drag all windows" onClick={() => sendAction("overview")}>
+          <Item title="Overview: see and drag all windows" onClick={() => call("niri.overview")}>
             <Layers />
           </Item>
           <Workspaces />
@@ -255,7 +256,7 @@ function App() {
           <Audio />
           <Backlight />
           <Battery />
-          <Item title="Lock / Log out / Suspend / Reboot / Shut down" onClick={() => sendAction("power")}>
+          <Item title="Lock / Log out / Suspend / Reboot / Shut down" onClick={() => call("niri.power_menu")}>
             <Power />
           </Item>
         </Flex>
@@ -266,10 +267,10 @@ function App() {
 }
 
 render(
-  <AppTheme appearance="dark" hasBackground={false}>
+  <DesktopTheme hasBackground={false}>
     <LucideProvider size={15}>
       <App />
     </LucideProvider>
-  </AppTheme>,
+  </DesktopTheme>,
   document.getElementById("app")!,
 );

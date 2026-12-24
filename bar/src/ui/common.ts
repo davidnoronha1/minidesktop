@@ -1,65 +1,35 @@
-// What the bar and its panels share: the state pushed by md-bar, and the calls back to it.
+// What the bar and its panels share: the channels md-bar's capabilities publish, and calls to them.
 
-import { batch, signal } from "@aerogel/ui/signals";
+import { signal } from "@aerogel/ui/signals";
 
-const tokenMeta = document.querySelector('meta[name="md-bar-token"]');
-const rpcToken = tokenMeta?.getAttribute("content") || "";
-tokenMeta?.remove();
+// Missing under `bun run dev`, where there is no native side.
+const { aerogel } = window as any;
 
-// One signal per top-level state key; each component reads only its own signal. A value is
-// undefined until the first answer arrives, and null when md-bar has nothing to report.
+/** Undefined until the first value arrives, and null when the computer has no such thing. */
+function follow(name: string) {
+  const value = signal<any>(undefined);
+  if (aerogel) new aerogel.Channel(name).onmessage = (event: MessageEvent) => (value.value = event.data);
+  return value;
+}
+
+// One signal per channel: each component reads only its own.
 export const state = {
-  workspaces: signal<any>(undefined),
-  windows: signal<any>(undefined),
-  audio: signal<any>(undefined),
-  backlight: signal<any>(undefined),
-  bluetooth: signal<any>(undefined),
-  keyboard: signal<any>(undefined),
-  power: signal<any>(undefined),
-  tailscale: signal<any>(undefined),
-  usage: signal<any>(undefined),
-  activity: signal<any>(undefined),
-  tray: signal<any>(undefined),
+  workspaces: follow("niri.workspaces"),
+  windows: follow("niri.windows"),
+  tray: follow("tray.items"),
+  audio: follow("sysinfo.audio"),
+  backlight: follow("sysinfo.backlight"),
+  bluetooth: follow("sysinfo.bluetooth"),
+  keyboard: follow("sysinfo.keyboard"),
+  power: follow("sysinfo.power"),
+  tailscale: follow("sysinfo.tailscale"),
+  usage: follow("sysinfo.usage"),
+  activity: follow("sysinfo.activity"),
 };
 
-function applyState(obj: any, touched: Set<string>, skipTouched: boolean) {
-  if (!obj || typeof obj !== "object") return;
-  batch(() => {
-    for (const [key, target] of Object.entries(state)) {
-      if (!Object.hasOwn(obj, key)) continue;
-      if (skipTouched && touched.has(key)) continue;
-      touched.add(key);
-      target.value = obj[key] ?? null;
-    }
-  });
-}
-
-async function rpc(path: string, body?: unknown) {
-  const res = await fetch(path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { "Content-Type": "application/json", "X-MD-Token": rpcToken },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (res.headers.get("content-type") || "").includes("application/json") ? res.json() : null;
-}
-
-export function sendAction(action: string, fields: Record<string, unknown> = {}) {
-  return rpc("/_md/action", { action, ...fields }).catch(() => {});
-}
-
-export const command = (name: string, value: unknown = {}) => sendAction("system", { command: { [name]: value } });
-
-export function connect() {
-  const touched = new Set<string>();
-  (window as any).aerogel?.onMessage?.("md-bar", (data: string | ArrayBuffer) => {
-    const text = typeof data === "string" ? data : new TextDecoder().decode(data);
-    applyState(JSON.parse(text), touched, false);
-  });
-  rpc("/_md/state").then((full) => applyState(full, touched, true)).catch(() => {});
-  window.addEventListener("contextmenu", (e) => e.preventDefault());
-  window.addEventListener("dragstart", (e) => e.preventDefault());
-}
+/** Runs a capability's command: one of the `Command`s in niri/niri.zig, sysinfo/sysinfo.zig and tray/host.zig. */
+export const call = (command: string, input?: unknown): Promise<void> | undefined =>
+  aerogel?.call(command, input).catch(console.error);
 
 export function wholeBattery(batteries: any[] | null | undefined) {
   const known = batteries?.filter((b) => b.percent !== null) ?? [];

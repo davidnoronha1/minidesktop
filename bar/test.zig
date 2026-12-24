@@ -4,8 +4,7 @@ test {
             _ = @import("tests/dbus.zig");
             _ = @import("tests/icons.zig");
             _ = @import("tests/niri.zig");
-            _ = @import("tests/proxy_cfg.zig");
-            _ = @import("tests/state.zig");
+            _ = @import("tests/registration.zig");
             _ = @import("tests/tray.zig");
             _ = @import("tests/tray_host.zig");
             _ = @import("tests/tray_icon.zig");

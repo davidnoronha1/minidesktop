@@ -8,7 +8,7 @@ AEROGEL_SRC := $(CURDIR)/../aerogel
 DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 
 PROXY_DIR := $(CURDIR)/../wlproxy
-# The built page files are read from here for live reload.
+# `make reload` serves the page from here.
 UI ?= $(CURDIR)/dist
 
 .PHONY: all build build-ui test run install reload uninstall clean kbd-rules watch
@@ -30,7 +30,8 @@ test:
 	$(ZIG) build test
 
 run: build
-	MD_BAR_PROXY="$(PROXY)" AEROGEL_DAEMON="$(DAEMON)" ./$(BIN)
+	$(MAKE) -C $(PROXY_DIR) build
+	AEROGEL_LAYER_PROXY="$(PROXY)" AEROGEL_DAEMON="$(DAEMON)" ./$(BIN)
 
 install: build
 	$(MAKE) -C $(PROXY_DIR) build
@@ -38,11 +39,9 @@ install: build
 	install -Dm755 $(BIN) $(BINDIR)/md-bar
 	install -Dm755 $(DAEMON) $(BINDIR)/aerogel-prod
 
-# Rebuild and restart the running bar. The daemon is restarted too, because the proxy and its
-# rules are only read when its browser starts; that closes any other aerogel window.
+# Reopen with a fresh rule. Leave other daemon windows alone.
 reload: install
 	-pkill -x md-bar
-	-$(BINDIR)/aerogel-prod daemon shutdown
 	sleep 1
 	niri msg action spawn -- $(BINDIR)/md-bar --ui $(UI)
 

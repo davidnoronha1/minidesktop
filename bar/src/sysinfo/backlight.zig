@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const spawn = @import("spawn.zig");
+const aerogel = @import("aerogel");
 const sysfs = @import("sysfs.zig");
 
 pub const State = struct {
@@ -43,7 +43,7 @@ fn brightnessctl(allocator: Allocator, io: std.Io, value: []const u8) void {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const dir = findDevice(arena.allocator(), io) orelse return;
-    spawn.spawnDetached(allocator, &.{ "brightnessctl", "-c", "backlight", "-d", std.fs.path.basename(dir), "set", value }) catch {};
+    aerogel.utils.spawnDetached(allocator, &.{ "brightnessctl", "-c", "backlight", "-d", std.fs.path.basename(dir), "set", value }) catch {};
 }
 
 pub fn step(allocator: Allocator, io: std.Io, delta: i32) void {

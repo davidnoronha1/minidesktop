@@ -1,8 +1,9 @@
-//! Sound devices. `pactl subscribe` reports changes, and `pactl` then reads the devices.
+//! Sound devices and playback streams. `pactl subscribe` reports changes.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
+const AppIcons = aerogel.utils.icons.AppIcons;
 const c = std.c;
 const linux = std.os.linux;
 const Listener = @import("sysinfo.zig").Listener;
@@ -21,35 +22,51 @@ pub const Device = struct {
 pub const State = struct {
     outputs: []const Device = &.{},
     inputs: []const Device = &.{},
+    playback: []const Playback = &.{},
 };
+
+pub const Playback = struct {
+    index: u32,
+    label: []const u8,
+    media: ?[]const u8,
+    icon_names: [3]?[]const u8,
+    icon: ?[]const u8 = null,
+    volume: ?u32,
+    muted: bool,
+    volume_writable: bool,
+};
+
+const Properties = std.json.ArrayHashMap(std.json.Value);
+
+const Volume = std.json.ArrayHashMap(struct { value_percent: []const u8 = "0%" });
+
+/// An absent or empty channel list is distinct from a stream at 0%.
+fn loudestPercent(volume: ?Volume) ?u32 {
+    const channels = (volume orelse return null).map.values();
+    if (channels.len == 0) return null;
+    var max: u32 = 0;
+    for (channels) |channel| {
+        const text = std.mem.trim(u8, channel.value_percent, " %");
+        max = @max(max, std.fmt.parseInt(u32, text, 10) catch 0);
+    }
+    return max;
+}
 
 /// The fields read from `pactl -f json list sinks|sources`.
 const Node = struct {
     name: []const u8 = "",
     description: []const u8 = "",
     mute: bool = false,
-    volume: std.json.ArrayHashMap(Channel) = .{},
+    volume: Volume = .{},
     active_port: ?[]const u8 = null,
-    properties: std.json.ArrayHashMap(std.json.Value) = .{},
+    properties: Properties = .{},
 
-    const Channel = struct { value_percent: []const u8 = "0%" };
-
-    /// Loudest channel, in percent.
-    fn percent(self: Node) u32 {
-        var max: u32 = 0;
-        for (self.volume.map.values()) |channel| {
-            const text = std.mem.trim(u8, channel.value_percent, " %");
-            max = @max(max, std.fmt.parseInt(u32, text, 10) catch 0);
-        }
-        return max;
-    }
-
-    /// The active port decides; without one, the device's own description of itself.
+    /// An active port takes precedence over device metadata.
     fn isHeadphone(self: Node) bool {
         if (self.active_port) |port| return mentionsHeadphone(port);
         for ([_][]const u8{ "device.form_factor", "device.icon_name", "api.bluez5.icon" }) |key| {
-            const value = self.properties.map.get(key) orelse continue;
-            if (value == .string and mentionsHeadphone(value.string)) return true;
+            const value = property(self.properties, key) orelse continue;
+            if (mentionsHeadphone(value)) return true;
         }
         return false;
     }
@@ -71,7 +88,7 @@ pub fn parseDevices(arena: Allocator, json: []const u8, default_name: []const u8
         try list.append(arena, .{
             .name = node.name,
             .label = if (node.description.len > 0) node.description else node.name,
-            .volume = node.percent(),
+            .volume = loudestPercent(node.volume) orelse 0,
             .muted = node.mute,
             .default = std.mem.eql(u8, node.name, default),
             .headphone = node.isHeadphone(),
@@ -80,110 +97,224 @@ pub fn parseDevices(arena: Allocator, json: []const u8, default_name: []const u8
     return list.items;
 }
 
+fn property(properties: Properties, key: []const u8) ?[]const u8 {
+    const value = properties.map.get(key) orelse return null;
+    if (value != .string) return null;
+    const name = std.mem.trim(u8, value.string, " \t\r\n");
+    return if (name.len > 0) name else null;
+}
+
+/// Turn pactl's sink inputs into independently adjustable playback streams.
+pub fn parsePlayback(arena: Allocator, json: []const u8) ![]Playback {
+    const Stream = struct {
+        index: u32,
+        mute: bool = false,
+        volume: ?Volume = null,
+        volume_writable: bool = true,
+        properties: Properties = .{},
+    };
+    const streams = try std.json.parseFromSliceLeaky([]const Stream, arena, json, .{ .ignore_unknown_fields = true });
+    const playback = try arena.alloc(Playback, streams.len);
+    for (streams, playback) |stream, *item| {
+        const props = stream.properties;
+        const media = property(props, "media.name");
+        const binary = property(props, "application.process.binary");
+        const label = property(props, "application.name") orelse
+            binary orelse media orelse
+            try std.fmt.allocPrint(arena, "Playback stream {d}", .{stream.index});
+        item.* = .{
+            .index = stream.index,
+            .label = label,
+            .media = if (std.mem.eql(u8, media orelse "", label)) null else media,
+            .icon_names = .{
+                property(props, "application.icon_name"),
+                property(props, "application.id"),
+                binary,
+            },
+            .volume = loudestPercent(stream.volume),
+            .muted = stream.mute,
+            .volume_writable = stream.volume_writable,
+        };
+    }
+    return playback;
+}
+
 /// pactl translates its events, and some versions write JSON numbers with a decimal comma.
 const plain = [_][]const u8{ "env", "LC_ALL=C.UTF-8", "LANGUAGE=", "pactl" };
 
 /// A server that has stopped answering must not hold up everything else.
 const query = [_][]const u8{ "timeout", "3" } ++ plain;
 
-/// True if a `pactl subscribe` event line might change a device's volume, mute, port or the defaults.
-pub fn isRelevantPactlEvent(line: []const u8) bool {
-    for ([_][]const u8{ "on sink #", "on source #", "on server #", "on card #" }) |needle| {
-        if (std.mem.indexOf(u8, line, needle) != null) return true;
+/// True if any complete event in the batch might change the audio state.
+pub fn isRelevantPactlEvent(events: []const u8) bool {
+    for ([_][]const u8{ "on sink #", "on source #", "on server #", "on card #", "on sink-input #" }) |needle| {
+        if (std.mem.indexOf(u8, events, needle) != null) return true;
     }
     return false;
 }
 
-fn readDevices(arena: Allocator, io: std.Io, kind: []const u8, default_cmd: []const u8) ![]Device {
-    const default = try spawn.runCapture(arena, io, &(query ++ .{default_cmd}), 1024);
-    const json = try spawn.runCapture(arena, io, &(query ++ .{ "-f", "json", "list", kind }), 1024 * 1024);
-    return parseDevices(arena, json, default);
+fn listJson(arena: Allocator, io: std.Io, kind: []const u8) ![]const u8 {
+    return spawn.runCapture(arena, io, &(query ++ .{ "-f", "json", "list", kind }), 1024 * 1024);
 }
 
-fn read(arena: Allocator, io: std.Io) ?State {
-    return .{
-        .outputs = readDevices(arena, io, "sinks", "get-default-sink") catch return null,
-        .inputs = readDevices(arena, io, "sources", "get-default-source") catch &.{},
-    };
+fn readDevices(arena: Allocator, io: std.Io, comptime kind: []const u8) ![]Device {
+    const default = try spawn.runCapture(arena, io, &(query ++ .{"get-default-" ++ kind}), 1024);
+    return parseDevices(arena, try listJson(arena, io, kind ++ "s"), default);
+}
+
+fn readPlayback(arena: Allocator, io: std.Io) ![]Playback {
+    return parsePlayback(arena, try listJson(arena, io, "sink-inputs"));
+}
+
+/// Resolve each playback stream's first valid client-supplied icon name into a `data:` URL.
+/// Rejects path traversal and absolute paths since Pulse/PipeWire clients supply these strings.
+pub fn resolvePlaybackIcons(app_icons: *AppIcons, playback: []Playback) void {
+    for (playback) |*stream| {
+        for (stream.icon_names) |name| {
+            const candidate = name orelse continue;
+            if (candidate.len > std.fs.max_name_bytes or
+                std.mem.indexOfAny(u8, candidate, "/\\") != null or
+                std.mem.indexOf(u8, candidate, "..") != null) continue;
+            const id = if (std.mem.endsWith(u8, candidate, ".desktop"))
+                candidate[0 .. candidate.len - ".desktop".len]
+            else
+                candidate;
+            if (app_icons.get(id)) |icon| {
+                stream.icon = icon;
+                break;
+            }
+        }
+    }
 }
 
 pub const Direction = enum { output, input };
 
-pub fn pactl(allocator: Allocator, verb: []const u8, direction: Direction, device: ?[]const u8, value: ?[]const u8) void {
-    const name = device orelse if (direction == .output) "@DEFAULT_SINK@" else "@DEFAULT_SOURCE@";
-    // Not something pactl could read as an option.
-    if (name.len == 0 or name[0] == '-') return;
-    var buf: [32]u8 = undefined;
-    const noun = if (direction == .output) "sink" else "source";
-    const command = if (std.mem.eql(u8, verb, "default"))
-        std.fmt.bufPrint(&buf, "set-default-{s}", .{noun}) catch return
-    else
-        std.fmt.bufPrint(&buf, "set-{s}-{s}", .{ noun, verb }) catch return;
-    const argv = [_][]const u8{ "pactl", command, name, value orelse "" };
-    spawn.spawnDetached(allocator, argv[0..if (value == null) 3 else 4]) catch {};
+fn deviceName(direction: Direction, name: ?[]const u8) ?[]const u8 {
+    const device = name orelse return if (direction == .output) "@DEFAULT_SINK@" else "@DEFAULT_SOURCE@";
+    // Reject names pactl could interpret as options.
+    return if (device.len == 0 or device[0] == '-') null else device;
+}
+
+pub fn setDefault(allocator: Allocator, direction: Direction, name: []const u8) void {
+    const device = deviceName(direction, name) orelse return;
+    const command = if (direction == .output) "set-default-sink" else "set-default-source";
+    aerogel.utils.spawnDetached(allocator, &.{ "pactl", command, device }) catch {};
+}
+
+pub fn toggleMute(allocator: Allocator, direction: Direction, name: ?[]const u8) void {
+    const device = deviceName(direction, name) orelse return;
+    const command = if (direction == .output) "set-sink-mute" else "set-source-mute";
+    aerogel.utils.spawnDetached(allocator, &.{ "pactl", command, device, "toggle" }) catch {};
+}
+
+fn changeVolume(allocator: Allocator, direction: Direction, name: ?[]const u8, value: []const u8) void {
+    const device = deviceName(direction, name) orelse return;
+    const command = if (direction == .output) "set-sink-volume" else "set-source-volume";
+    aerogel.utils.spawnDetached(allocator, &.{ "pactl", command, device, value }) catch {};
 }
 
 pub fn setVolume(allocator: Allocator, direction: Direction, name: ?[]const u8, percent: i32) void {
     var buf: [8]u8 = undefined;
-    const value = std.fmt.bufPrint(&buf, "{d}%", .{std.math.clamp(percent, 0, 150)}) catch return;
-    pactl(allocator, "volume", direction, name, value);
+    changeVolume(allocator, direction, name, volumeArg(&buf, percent));
 }
 
-/// Up or down a little. wpctl stops at 100%, which `pactl set-sink-volume +5%` does not, but it
-/// only comes with WirePlumber.
+fn volumeArg(buf: *[8]u8, value: i32) []const u8 {
+    return std.fmt.bufPrint(buf, "{d}%", .{std.math.clamp(value, 0, 150)}) catch unreachable;
+}
+
+fn pactlPlayback(allocator: Allocator, command: []const u8, index: u32, value: []const u8) void {
+    var buf: [10]u8 = undefined;
+    const id = std.fmt.bufPrint(&buf, "{d}", .{index}) catch unreachable;
+    aerogel.utils.spawnDetached(allocator, &.{ "pactl", command, id, value }) catch {};
+}
+
+pub fn setPlaybackVolume(allocator: Allocator, index: u32, value: i32) void {
+    var buf: [8]u8 = undefined;
+    pactlPlayback(allocator, "set-sink-input-volume", index, volumeArg(&buf, value));
+}
+
+pub fn togglePlaybackMute(allocator: Allocator, index: u32) void {
+    pactlPlayback(allocator, "set-sink-input-mute", index, "toggle");
+}
+
+/// Prefer wpctl for its 100% limit. Fall back to pactl without WirePlumber.
 pub fn stepVolume(allocator: Allocator, io: std.Io, delta: i32) void {
     if (delta == 0) return;
     const path = if (std.c.getenv("PATH")) |p| std.mem.span(p) else null;
-    if (aerogel.utils.findProgram(allocator, io, path, "wpctl")) |found| allocator.free(found) else |_| return pactl(allocator, "volume", .output, null, if (delta > 0) "+5%" else "-5%");
+    const wpctl = aerogel.utils.findProgram(allocator, io, path, "wpctl") catch
+        return changeVolume(allocator, .output, null, if (delta > 0) "+5%" else "-5%");
+    defer allocator.free(wpctl);
     const step = if (delta > 0) "5%+" else "5%-";
-    spawn.spawnDetached(allocator, &.{ "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", step }) catch {};
+    aerogel.utils.spawnDetached(allocator, &.{ wpctl, "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", step }) catch {};
 }
 
 pub const Watcher = struct {
     allocator: Allocator,
     io: std.Io,
     listener: Listener,
+    app_icons: ?AppIcons = null,
     /// `pactl subscribe`, while there is a server.
     child: ?std.process.Child = null,
     /// The part of an event line read so far.
     pending: std.ArrayList(u8) = .empty,
-    /// Without a subscription: what to do at `at`.
+    /// First try immediately. After a disconnect, wait for the server.
     next: enum { subscribe, look_for_server } = .subscribe,
     at: ?i64 = 0,
     /// Watches for the server's socket to be created.
     inotify: c_int = -1,
 
-    pub fn init(allocator: Allocator, io: std.Io, listener: Listener) Watcher {
-        return .{ .allocator = allocator, .io = io, .listener = listener };
+    pub fn init(allocator: Allocator, io: std.Io, listener: Listener, icons: ?*const aerogel.utils.icons.Icons) Watcher {
+        return .{
+            .allocator = allocator,
+            .io = io,
+            .listener = listener,
+            .app_icons = if (icons) |dir| .{ .allocator = allocator, .icons = dir } else null,
+        };
     }
 
     pub fn deinit(self: *Watcher) void {
         if (self.child) |*child| child.kill(self.io);
         self.stopLooking();
         self.pending.deinit(self.allocator);
+        if (self.app_icons) |*cache| cache.deinit();
     }
 
     fn refresh(self: *Watcher) void {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        self.listener.send(.{ .audio = read(arena.allocator(), self.io) });
+        self.listener.send(.{ .audio = self.readState(arena.allocator()) });
     }
 
-    pub fn pollfds(self: *const Watcher) [2]std.posix.pollfd {
-        const stdout = if (self.child) |child| child.stdout.?.handle else -1;
-        return .{ os.readable(stdout), os.readable(self.inotify) };
+    fn readState(self: *Watcher, arena: Allocator) ?State {
+        const outputs = readDevices(arena, self.io, "sink") catch return null;
+        const inputs = readDevices(arena, self.io, "source") catch &.{};
+        const playback: []Playback = readPlayback(arena, self.io) catch &.{};
+        if (self.app_icons) |*cache| resolvePlaybackIcons(cache, playback);
+        return .{ .outputs = outputs, .inputs = inputs, .playback = playback };
+    }
+
+    pub fn pollfds(self: *const Watcher) [1]std.posix.pollfd {
+        const fd = if (self.child) |child| child.stdout.?.handle else self.inotify;
+        return .{os.readable(fd)};
     }
 
     pub fn deadline(self: *const Watcher) ?i64 {
         return self.at;
     }
 
-    /// At login this can start before the audio server, and the server can be restarted:
-    /// subscribe again whenever the subscription ends.
     pub fn step(self: *Watcher, fds: []const std.posix.pollfd, now: i64) void {
-        if (fds[0].revents != 0) self.readEvents(now);
-        // The socket's file exists a moment before the server listens on it.
-        if (fds[1].revents != 0 and os.drain(self.inotify)) self.at = now + 200;
+        if (fds[0].revents != 0) {
+            if (self.child) |*child| {
+                self.readEvents(fds[0].fd) catch {
+                    child.kill(self.io);
+                    self.child = null;
+                    self.ended(now);
+                };
+                return;
+            }
+            // The socket can appear just before the server starts listening.
+            if (os.drain(self.inotify)) self.at = now + 200;
+        }
         const at = self.at orelse return;
         if (now < at) return;
         self.at = null;
@@ -202,19 +333,17 @@ pub const Watcher = struct {
             .stdout = .pipe,
             .stderr = .ignore,
         }) catch return self.ended(now);
-        // What changed while there was no subscription.
         self.refresh();
     }
 
     fn ended(self: *Watcher, now: i64) void {
-        // Nothing, if the server has gone.
         self.refresh();
-        // Not at once, should the subscription keep failing by itself.
+        // Avoid a tight loop if pactl repeatedly exits.
         self.next = .look_for_server;
         self.at = now + 1000;
     }
 
-    /// Subscribe once the server answers on its socket; until then sleep until it is created.
+    /// Wait for the local socket to appear, or retry periodically for remote servers.
     fn lookForServer(self: *Watcher, now: i64) void {
         var address: linux.sockaddr.un = .{ .path = @splat(0) };
         var path_buf: [address.path.len]u8 = undefined;
@@ -254,26 +383,17 @@ pub const Watcher = struct {
         return linux.errno(linux.connect(fd, @ptrCast(address), @sizeOf(linux.sockaddr.un))) == .SUCCESS;
     }
 
-    /// Read what `pactl subscribe` has written, and refresh if any of it matters.
-    fn readEvents(self: *Watcher, now: i64) void {
-        const child = &(self.child orelse return);
+    fn readEvents(self: *Watcher, fd: c_int) !void {
         var buf: [4096]u8 = undefined;
-        const n = c.read(child.stdout.?.handle, &buf, buf.len);
+        const n = c.read(fd, &buf, buf.len);
         if (n < 0 and c.errno(n) == .INTR) return;
-        const kept = n > 0 and if (self.pending.appendSlice(self.allocator, buf[0..@intCast(n)])) |_| true else |_| false;
-        if (!kept) {
-            child.kill(self.io);
-            self.child = null;
-            return self.ended(now);
-        }
+        if (n <= 0) return error.SubscriptionEnded;
+        try self.pending.appendSlice(self.allocator, buf[0..@intCast(n)]);
 
-        var offset: usize = 0;
-        var need_refresh = false;
-        while (std.mem.indexOfScalarPos(u8, self.pending.items, offset, '\n')) |nl| {
-            if (isRelevantPactlEvent(self.pending.items[offset..nl])) need_refresh = true;
-            offset = nl + 1;
-        }
-        self.pending.replaceRangeAssumeCapacity(0, offset, &.{});
-        if (need_refresh) self.refresh();
+        // Match the whole batch once, keeping any unfinished line for the next read.
+        const end = std.mem.lastIndexOfScalar(u8, self.pending.items, '\n') orelse return;
+        const changed = isRelevantPactlEvent(self.pending.items[0..end]);
+        self.pending.replaceRangeAssumeCapacity(0, end + 1, &.{});
+        if (changed) self.refresh();
     }
 };

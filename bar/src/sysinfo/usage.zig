@@ -6,7 +6,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Listener = @import("sysinfo.zig").Listener;
-const spawn = @import("spawn.zig");
 const sysfs = @import("sysfs.zig");
 const groups_mod = @import("groups.zig");
 const nvidia = @import("vendor/nvidia.zig");

@@ -2,11 +2,11 @@
 //! a private bus for it.
 
 const std = @import("std");
-const aerogel = @import("aerogel");
 const dbus = @import("dbus");
 const watcher = @import("../src/tray/watcher.zig");
 const Tray = @import("../src/tray/tray.zig").Tray;
-const Icons = @import("../src/icons.zig").Icons;
+const Icons = @import("aerogel").utils.icons.Icons;
+const TestApp = @import("test_app.zig").TestApp;
 const open = @import("test_bus.zig").open;
 const close = @import("test_bus.zig").close;
 const property = @import("test_bus.zig").property;
@@ -31,7 +31,7 @@ const App = struct {
         c.dbus_connection_unref(self.conn);
     }
 
-    fn serve(self: *App) void {
+    pub fn serve(self: *App) void {
         _ = c.dbus_connection_read_write(self.conn, 10);
         while (c.dbus_connection_pop_message(self.conn)) |msg| {
             defer c.dbus_message_unref(msg);
@@ -90,41 +90,14 @@ const App = struct {
     }
 };
 
-/// The tray's latest JSON.
-const Shown = struct {
-    mutex: std.Io.Mutex = .init,
-    json: std.ArrayList(u8) = .empty,
-
-    fn change(ctx: ?*anyopaque, json: []const u8) void {
-        const self: *Shown = @ptrCast(@alignCast(ctx.?));
-        self.mutex.lockUncancelable(std.testing.io);
-        defer self.mutex.unlock(std.testing.io);
-        self.json.clearRetainingCapacity();
-        self.json.appendSlice(std.testing.allocator, json) catch {};
-    }
-
-    /// Serve the application until the JSON has `text`, or lacks it if not `present`.
-    fn waitFor(self: *Shown, app: ?*App, text: []const u8, present: bool) !void {
-        for (0..500) |_| {
-            if (app) |a| a.serve() else try std.Io.sleep(std.testing.io, .fromMilliseconds(10), .awake);
-            self.mutex.lockUncancelable(std.testing.io);
-            defer self.mutex.unlock(std.testing.io);
-            if ((std.mem.indexOf(u8, self.json.items, text) != null) == present) return;
-        }
-        std.debug.print("waited for {s}\nthe tray has {s}\n", .{ text, self.json.items });
-        return error.Timeout;
-    }
-};
-
 test "an item registers, opens its menu, is clicked and leaves" {
-    var shown: Shown = .{};
-    defer shown.json.deinit(std.testing.allocator);
-    var loop: aerogel.Tasks = try .init(std.testing.allocator, std.testing.io);
-    defer loop.deinit();
-    try loop.start();
+    var bar: TestApp = undefined;
+    try bar.init();
+    defer bar.deinit();
     const icons: Icons = .{ .io = std.testing.io, .app_dirs = &.{}, .icon_dirs = &.{}, .themes = &.{} };
-    const tray: *Tray = try .create(std.testing.allocator, &loop, &icons, .{ .ctx = &shown, .on_change = Shown.change });
-    defer tray.destroy();
+    var tray: Tray = .{ .icons = &icons };
+    try tray.start(bar.host("tray"));
+    defer tray.stop();
 
     var app: App = try .start();
     var running = true;
@@ -137,32 +110,32 @@ test "an item registers, opens its menu, is clicked and leaves" {
     for ([_][:0]const u8{ "/item", "not a name" }) |id| {
         dbus.notify(app.conn, watcher.address, watcher.interface, "RegisterStatusNotifierItem", .{id});
     }
-    try shown.waitFor(&app, "\"title\":\"Example\"", true);
-    try shown.waitFor(&app, "\"hasMenu\":true,\"menu\":null", true);
+    try bar.waitFor(&app, "\"title\":\"Example\"", true);
+    try bar.waitFor(&app, "\"hasMenu\":true,\"menu\":null", true);
 
     const id = try std.fmt.allocPrint(std.testing.allocator, "{s}/item", .{c.dbus_bus_get_unique_name(app.conn)});
     defer std.testing.allocator.free(id);
-    tray.send(.{ .kind = .activate, .id = id });
-    try shown.waitFor(&app, "{\"id\":11,\"label\":\"Connect\"", true);
-    try shown.waitFor(&app, "{\"id\":12,\"label\":\"Quit\"", true);
+    try tray.run(.{ .activate = .{ .id = id } });
+    try bar.waitFor(&app, "{\"id\":11,\"label\":\"Connect\"", true);
+    try bar.waitFor(&app, "{\"id\":12,\"label\":\"Quit\"", true);
 
     // It says that the menu has changed.
     app.label = "Disconnect";
     dbus.send(app.conn, c.dbus_message_new_signal("/menu", "com.canonical.dbusmenu", "LayoutUpdated").?);
-    try shown.waitFor(&app, "{\"id\":21,\"label\":\"Disconnect\"", true);
+    try bar.waitFor(&app, "{\"id\":21,\"label\":\"Disconnect\"", true);
 
     // By now the entry has another id.
-    tray.send(.{ .kind = .menu_click, .id = id, .entry = 22, .path = "\x1fQuit" });
+    try tray.run(.{ .menu_click = .{ .id = id, .entry = 22, .path = "\x1fQuit" } });
     for (0..500) |_| {
         if (app.clicked != null) break;
         app.serve();
     }
     try std.testing.expectEqual(32, app.clicked);
 
-    tray.send(.{ .kind = .menu_close });
-    try shown.waitFor(&app, "Disconnect", false);
+    try tray.run(.menu_close);
+    try bar.waitFor(&app, "Disconnect", false);
 
     app.leave();
     running = false;
-    try shown.waitFor(null, "Example", false);
+    try bar.waitFor(null, "Example", false);
 }

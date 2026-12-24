@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const icons_mod = @import("../icons.zig");
+const icons_mod = @import("aerogel").utils.icons;
 const Icons = icons_mod.Icons;
 const dbus = @import("dbus");
 const c = dbus.c;

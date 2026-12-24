@@ -2,7 +2,7 @@ const std = @import("std");
 const Host = @import("../src/tray/host.zig").Host;
 const Item = @import("../src/tray/item.zig").Item;
 
-test "writeJson writes what the page expects" {
+test "its JSON is what the page expects" {
     const alloc = std.testing.allocator;
     var host: Host = .{
         .allocator = alloc,
@@ -23,11 +23,9 @@ test "writeJson writes what the page expects" {
     };
     try host.items.append(alloc, it);
 
-    var out: std.Io.Writer.Allocating = .init(alloc);
-    defer out.deinit();
-    var s: std.json.Stringify = .{ .writer = &out.writer };
-    try host.writeJson(&s);
+    const json = try std.json.Stringify.valueAlloc(alloc, &host, .{});
+    defer alloc.free(json);
     try std.testing.expectEqualStrings(
         \\[{"id":":1.42/org/example/sni","title":"Example","tooltip":"Example — Ready","icon":"data:,","status":"NeedsAttention","menuOnly":true,"hasMenu":false,"menu":null}]
-    , out.written());
+    , json);
 }

@@ -1,4 +1,4 @@
-.panel { position: fixed; top: 40px; box-sizing: border-box; overflow: hidden; background: var(--surface); border: 1px solid var(--gray-6); border-radius: 10px; font-variant-numeric: tabular-nums;
+.panel { position: fixed; top: calc(var(--aerogel-bar-height) + var(--aerogel-popout-gap)); box-sizing: border-box; overflow: hidden; background: var(--surface); border: 1px solid var(--gray-6); border-radius: 10px; font-variant-numeric: tabular-nums;
   transition: left 140ms ease-out, width 140ms ease-out, height 140ms ease-out; }
 /* MAX_HEIGHT in popout.ts, less the border. */
 .body { display: flex; flex-direction: column; max-height: 518px; }

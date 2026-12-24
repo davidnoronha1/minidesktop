@@ -1,439 +1,92 @@
 const std = @import("std");
-const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
 const sysinfo = @import("sysinfo");
+const Niri = @import("niri/niri.zig").Niri;
+const Tray = @import("tray/tray.zig").Tray;
 
-const state_mod = @import("state.zig");
-const niri_mod = @import("niri.zig");
-const icons_mod = @import("icons.zig");
-const proxy_cfg = @import("proxy_cfg.zig");
-const spawn_mod = sysinfo.spawn;
-const tray_mod = @import("tray/tray.zig");
-const live_mod = @import("live.zig");
+const height = 34;
 
-const bar_html = @embedFile("bar_html");
+/// Chromium flags for the aerogel daemon's browser, which only runs local aerogel apps. They apply
+/// to every app in the daemon, and were chosen by measuring memory:
+///   - no GPU, extensions, spare renderer or separate network and storage processes
+///   - no background networking, updates or sync (without this the idle bar grew by ~28 MB)
+///   - one renderer for everything, with site isolation off: apps share a process, so one that
+///     crashes, hangs or is compromised affects the others
+/// Site isolation is turned off with feature names only: --disable-site-isolation-trials would
+/// put an "unsupported flag" banner over the 34px bar. Chromium keeps only the last
+/// --enable-features/--disable-features, so these repeat aerogel's own entries.
+const browser_args = "--disable-gpu --in-process-gpu" ++
+    " --process-per-site --renderer-process-limit=1" ++
+    " --disable-extensions --disable-component-extensions-with-background-pages" ++
+    " --disable-background-networking --disable-component-update --disable-sync" ++
+    " --disable-breakpad --disable-domain-reliability --no-pings" ++
+    " --enable-features=WindowControlsOverlay,NetworkServiceInProcess2" ++
+    " --disable-features=OutdatedBuildDetector,NetworkServiceOutOfProcess,StorageServiceOutOfProcess" ++
+    ",SpareRendererForSitePerProcess,IsolateOrigins,site-per-process,SitePerProcess" ++
+    ",IsolateSandboxedIframes,OriginKeyedProcessesByDefault" ++
+    ",Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,BackForwardCache" ++
+    ",AutofillServerCommunication,SegmentationPlatform,HistoryEmbeddings,Compose,LensOverlay";
 
-const js_mime = "text/javascript; charset=utf-8";
-const css_mime = "text/css; charset=utf-8";
-const Asset = struct { path: []const u8, mime: []const u8, body: []const u8 };
-
-const assets = [_]Asset{
-    .{ .path = "/app.js", .mime = js_mime, .body = @embedFile("bar_js") },
-    .{ .path = "/app.css", .mime = css_mime, .body = @embedFile("bar_css") },
+/// The page, built by Vite.
+const assets = [_]aerogel.Asset{
+    .{ .path = "index.html", .bytes = @embedFile("index.html") },
+    .{ .path = "app.js", .bytes = @embedFile("app.js") },
+    .{ .path = "app.css", .bytes = @embedFile("app.css") },
 };
 
-/// The page's actions on a tray item.
-const tray_actions = std.StaticStringMap(tray_mod.Kind).initComptime(.{
-    .{ "tray-activate", .activate },
-    .{ "tray-secondary", .secondary },
-    .{ "tray-menu", .menu },
-    .{ "tray-scroll", .scroll },
-});
+pub fn main(init: std.process.Init) !u8 {
+    const arena = init.arena.allocator();
 
-const BarHost = struct {
-    allocator: Allocator,
-    io: std.Io,
-    app: *aerogel.App,
-    store: *state_mod.Store,
-    niri_socket: ?[]const u8,
-    tray: ?*tray_mod.Tray = null,
-    system: *sysinfo.System,
-    /// From `--ui`: where to look for page files before using the built-in ones.
-    ui_dir: ?[]const u8 = null,
-
-    rpc_token: [32]u8,
-    /// md-layer-proxy's control socket for the bar.
-    control_path: []const u8,
-
-    fn file(self: *const BarHost, arena: Allocator, path: []const u8, built_in: []const u8) []const u8 {
-        const dir = self.ui_dir orelse return built_in;
-        return live_mod.read(arena, self.io, dir, path) orelse built_in;
-    }
-
-    fn originAllowed(self: *const BarHost, origin_val: ?[]const u8) bool {
-        const expected = self.app.origin orelse return false;
-        const orig = origin_val orelse return true;
-        const localhost = "http://localhost:";
-        const loopback = "http://127.0.0.1:";
-        return std.ascii.eqlIgnoreCase(orig, expected) or
-            (std.mem.startsWith(u8, expected, localhost) and std.mem.startsWith(u8, orig, loopback) and
-                std.mem.eql(u8, expected[localhost.len..], orig[loopback.len..])) or
-            (std.mem.startsWith(u8, expected, loopback) and std.mem.startsWith(u8, orig, localhost) and
-                std.mem.eql(u8, expected[loopback.len..], orig[localhost.len..]));
-    }
-
-    fn niriAction(self: *const BarHost, action: anytype) !void {
-        try niri_mod.sendAction(self.io, self.niri_socket orelse return error.NoNiri, action);
-    }
-
-    fn tokenMatches(self: *const BarHost, candidate: []const u8) bool {
-        if (candidate.len != self.rpc_token.len) return false;
-        return std.crypto.timing_safe.eql([32]u8, self.rpc_token, candidate[0..32].*);
-    }
-
-    /// Add the RPC token and the bridge shim to a page. Everything lives in `arena`.
-    fn buildHtml(self: *BarHost, arena: Allocator, template: []const u8) ![]u8 {
-        const needle = "<head>";
-        const pos = (std.mem.indexOf(u8, template, needle) orelse return error.NoHead) + needle.len;
-        const with_meta = try std.fmt.allocPrint(
-            arena,
-            "{s}<meta name=\"md-bar-token\" content=\"{s}\">{s}",
-            .{ template[0..pos], &self.rpc_token, template[pos..] },
-        );
-        const injected = try self.app.server.?.injectShim(with_meta);
-        defer self.allocator.free(injected);
-        return arena.dupe(u8, injected);
-    }
-
-    /// The page showing or hiding a panel: tell md-layer-proxy how tall the bar's surface is,
-    /// whether it may take the keyboard, and where the panel takes input.
-    fn resizeSurface(self: *BarHost, obj: std.json.ObjectMap) !void {
-        var values: [6]u32 = undefined;
-        var count: usize = 0;
-        for ([_][]const u8{ "height", "keyboard", "x", "y", "w", "h" }) |key| {
-            const value = obj.get(key) orelse break;
-            if (value != .integer) return error.InvalidAction;
-            values[count] = std.math.cast(u32, value.integer) orelse return error.InvalidAction;
-            count += 1;
-        }
-        var buf: [128]u8 = undefined;
-        const message = switch (count) {
-            2 => try std.fmt.bufPrint(&buf, "{d} {d}", .{ values[0], values[1] }),
-            6 => try std.fmt.bufPrint(&buf, "{d} {d} {d} {d} {d} {d}", .{ values[0], values[1], values[2], values[3], values[4], values[5] }),
-            else => return error.InvalidAction,
-        };
-        proxy_cfg.sendControl(self.control_path, message);
-    }
-
-    fn handleAction(self: *BarHost, arena: Allocator, body: []const u8) !void {
-        const parsed = std.json.parseFromSliceLeaky(std.json.Value, arena, body, .{}) catch return error.InvalidJson;
-        if (parsed != .object) return error.InvalidJson;
-        const obj = parsed.object;
-        const act_val = obj.get("action") orelse return error.InvalidJson;
-        if (act_val != .string) return error.InvalidJson;
-        const act = act_val.string;
-
-        const id_val = obj.get("id");
-        const id_u64: ?u64 = if (id_val) |v| switch (v) {
-            .integer => |n| if (n >= 0) @intCast(n) else null,
-            else => null,
-        } else null;
-        const id_str: ?[]const u8 = if (id_val) |v| switch (v) {
-            .string => |s| s,
-            else => null,
-        } else null;
-        const delta: i32 = if (obj.get("delta")) |v| switch (v) {
-            .integer => |n| std.math.cast(i32, n) orelse 0,
-            else => 0,
-        } else 0;
-
-        if (std.mem.eql(u8, act, "launcher")) {
-            spawn_mod.spawnDetached(self.allocator, &.{"fuzzel"}) catch {};
-        } else if (std.mem.eql(u8, act, "overview")) {
-            self.niriAction(.{ .ToggleOverview = niri_mod.NoArgs{} }) catch {
-                spawn_mod.spawnDetached(self.allocator, &.{ "niri", "msg", "action", "toggle-overview" }) catch {};
-            };
-        } else if (std.mem.eql(u8, act, "power")) {
-            spawn_mod.spawnDetached(self.allocator, &.{ "wlogout", "-b", "5" }) catch {};
-        } else if (std.mem.eql(u8, act, "system")) {
-            const command = obj.get("command") orelse return error.InvalidAction;
-            try self.system.run(try std.json.parseFromValueLeaky(sysinfo.Command, arena, command, .{}));
-        } else if (std.mem.eql(u8, act, "surface")) {
-            try self.resizeSurface(obj);
-        } else if (std.mem.eql(u8, act, "workspace")) {
-            const id = id_u64 orelse return error.InvalidAction;
-            self.niriAction(.{ .FocusWorkspace = .{ .reference = .{ .Id = id } } }) catch {};
-        } else if (std.mem.eql(u8, act, "window-activate")) {
-            const id = id_u64 orelse return error.InvalidAction;
-            self.niriAction(.{ .FocusWindow = .{ .id = id } }) catch {};
-        } else if (std.mem.eql(u8, act, "window-close")) {
-            const id = id_u64 orelse return error.InvalidAction;
-            self.niriAction(.{ .CloseWindow = .{ .id = id } }) catch {};
-        } else if (std.mem.eql(u8, act, "window-maximize")) {
-            const id = id_u64 orelse return error.InvalidAction;
-            // MaximizeColumn acts on the focused one.
-            self.niriAction(.{ .FocusWindow = .{ .id = id } }) catch return;
-            self.niriAction(.{ .MaximizeColumn = niri_mod.NoArgs{} }) catch {};
-        } else if (tray_actions.get(act)) |kind| {
-            if (self.tray) |tr| {
-                if (id_str) |sid| tr.send(.{ .kind = kind, .id = sid, .delta = delta });
-            }
-        } else if (std.mem.eql(u8, act, "tray-menu-close")) {
-            if (self.tray) |tr| tr.send(.{ .kind = .menu_close });
-        } else if (std.mem.eql(u8, act, "tray-menu-click")) {
-            const menu = obj.get("menu") orelse return error.InvalidAction;
-            if (menu != .integer) return error.InvalidAction;
-            const menu_id = std.math.cast(i32, menu.integer) orelse return error.InvalidAction;
-            if (self.tray) |tr| {
-                const path = obj.get("path") orelse return error.InvalidAction;
-                if (path != .string) return error.InvalidAction;
-                if (id_str) |sid| tr.send(.{ .kind = .menu_click, .id = sid, .entry = menu_id, .path = path.string });
-            }
-        } else {
-            return error.UnknownAction;
-        }
-    }
-
-    fn middleware(
-        ctx: ?*anyopaque,
-        req: *aerogel.Request,
-        res: *aerogel.Response,
-        _: *const aerogel.Next,
-    ) anyerror!void {
-        const self: *BarHost = @ptrCast(@alignCast(ctx.?));
-
-        const page = std.mem.eql(u8, req.path, "/md-bar.html") or
-            std.mem.eql(u8, req.path, "/") or
-            std.mem.eql(u8, req.path, "/index.html");
-        if (page and (std.mem.eql(u8, req.method, "GET") or std.mem.eql(u8, req.method, "HEAD"))) {
-            const html = try self.buildHtml(req.arena, self.file(req.arena, "/bar.html", bar_html));
-            try self.app.server.?.sendWithSecurityHeaders(res, "text/html; charset=utf-8", html, null);
-            return;
-        }
-
-        if (std.mem.eql(u8, req.method, "GET")) {
-            for (assets) |asset| {
-                if (std.mem.eql(u8, req.path, asset.path)) {
-                    try self.app.server.?.sendWithSecurityHeaders(res, asset.mime, self.file(req.arena, asset.path, asset.body), null);
-                    return;
-                }
-            }
-        }
-
-        // Nothing is served from disk: without this, aerogel's file server would expose the
-        // directory md-bar was started from.
-        if (!std.mem.startsWith(u8, req.path, "/_md/")) {
-            try res.notFound("not found");
-            return;
-        }
-
-        if (!self.originAllowed(req.header("Origin"))) {
-            try res.send(403, "text/plain; charset=utf-8", "forbidden");
-            return;
-        }
-
-        if (!self.tokenMatches(req.header("X-MD-Token") orelse "")) {
-            try res.send(403, "text/plain; charset=utf-8", "invalid token");
-            return;
-        }
-
-        if (std.mem.eql(u8, req.path, "/_md/state") and std.mem.eql(u8, req.method, "GET")) {
-            const body = try self.store.fullStateJson(req.arena);
-            try res.send(200, "application/json", body);
-            return;
-        }
-        if (std.mem.eql(u8, req.path, "/_md/action") and std.mem.eql(u8, req.method, "POST")) {
-            self.handleAction(req.arena, req.body) catch {
-                try res.send(400, "text/plain; charset=utf-8", "invalid action");
-                return;
-            };
-            try res.send(200, "application/json", "{\"ok\":true}");
-            return;
-        }
-
-        try res.notFound("not found");
-    }
-};
-
-fn pushPatch(ctx: ?*anyopaque, patch_json: []const u8) void {
-    const app: *aerogel.App = @ptrCast(@alignCast(ctx.?));
-    if (app.bridge) |br| {
-        br.enqueueMessage("md-bar", patch_json);
-    }
-}
-
-/// Each of sysinfo's topics is a key of the page's state.
-fn onSystemEvent(ctx: ?*anyopaque, event: sysinfo.Event) void {
-    const store: *state_mod.Store = @ptrCast(@alignCast(ctx.?));
-    switch (event) {
-        inline else => |value, topic| store.set(@field(state_mod.Key, @tagName(topic)), value) catch {},
-    }
-}
-
-fn reloadPages(ctx: ?*anyopaque) void {
-    const app: *aerogel.App = @ptrCast(@alignCast(ctx.?));
-    if (app.bridge) |br| br.enqueueMessage("md-bar-reload", "");
-}
-
-fn onTrayChange(ctx: ?*anyopaque, json: []const u8) void {
-    const store: *state_mod.Store = @ptrCast(@alignCast(ctx.?));
-    store.setJson(.tray, json) catch {};
-}
-
-fn writeErr(msg: []const u8) void {
-    std.debug.print("md-bar: {s}\n", .{msg});
-}
-
-fn windowError(err: anyerror) void {
-    var buf: [256]u8 = undefined;
-    writeErr(switch (err) {
-        error.DaemonBrowserWrapperMismatch => "an aerogel daemon is already running without the matching md-layer-proxy wrapper; run 'aerogel daemon shutdown' and retry",
-        error.DaemonStartTimeout => "timed out waiting for aerogel daemon to start",
-        error.DaemonBinaryNotFound => "aerogel daemon binary not found (set AEROGEL_DAEMON or add aerogel-prod to PATH)",
-        else => std.fmt.bufPrint(&buf, "failed to open the bar's window: {t}", .{err}) catch "failed to open the bar's window",
-    });
-}
-
-pub fn main(init: std.process.Init) u8 {
-    const allocator = init.gpa;
-    const io = init.io;
-    const env = init.environ_map;
-
-    var ui_dir: ?[]const u8 = null;
+    // Where to read the page from, instead of `assets`.
+    var ui_dir: ?[:0]const u8 = null;
     var args = init.minimal.args.iterate();
     _ = args.next();
-    while (args.next()) |arg| {
-        if (std.mem.eql(u8, arg, "--ui")) {
-            ui_dir = args.next() orelse {
-                writeErr("--ui needs a folder");
-                return 2;
-            };
-        } else {
-            writeErr("usage: md-bar [--ui FOLDER]");
+    if (args.next()) |arg| {
+        const dir = args.next();
+        if (!std.mem.eql(u8, arg, "--ui") or dir == null or args.next() != null) {
+            std.debug.print("usage: md-bar [--ui FOLDER]\n", .{});
             return 2;
         }
+        ui_dir = std.Io.Dir.cwd().realPathFileAlloc(init.io, dir.?, arena) catch |err| {
+            std.debug.print("md-bar: can't open {s}: {t}\n", .{ dir.?, err });
+            return 1;
+        };
     }
 
-    const app_id = env.get("MD_BAR_APP_ID") orelse proxy_cfg.default_app_id;
+    const icons: aerogel.utils.icons.Icons = try .init(arena, init.io, init.environ_map);
+    var niri: Niri = .{ .icons = &icons };
+    var system: sysinfo.Capability = .{ .icons = &icons };
+    var tray: Tray = .{ .icons = &icons };
 
-    const proxy_path = proxy_cfg.findProxy(init.arena.allocator(), io, env) catch {
-        writeErr("md-layer-proxy not found (set MD_BAR_PROXY or install to ~/.local/bin)");
-        return 1;
-    };
-
-    // Written to a stable path under aerogel's data folder and kept on exit
-    // because the shared daemon outlives md-bar.
-    const control_path = proxy_cfg.controlPath(allocator, env) catch {
-        writeErr("out of memory");
-        return 1;
-    };
-    defer allocator.free(control_path);
-
-    const cfg_path = proxy_cfg.writeConfig(allocator, io, env, app_id, control_path) catch {
-        writeErr("failed to write md-layer-proxy config file");
-        return 1;
-    };
-    defer allocator.free(cfg_path);
-
-    const wrapper = proxy_cfg.formatBrowserWrapper(allocator, proxy_path, cfg_path) catch {
-        writeErr("failed to format browser_wrapper");
-        return 1;
-    };
-    defer allocator.free(wrapper);
-
-    const port = aerogel.utils.freePort(io);
-
-    const app = aerogel.App.init(init, .{
+    const app: *aerogel.App = try .init(init, .{
         .config = .{
             .appId = "md-bar",
             .appName = "md-bar",
-            .fileServer = true,
-            .port = port,
-            .appDirectory = ".",
-            .launchBrowser = false,
+            .port = 0,
+            .appDirectory = ui_dir,
             .browser = "chrome",
             .permissions = .{
-                .strictOrigin = true,
                 .csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*;",
-                .sandbox = .{
-                    .enabled = false,
-                },
             },
         },
+        .assets = if (ui_dir == null) &assets else null,
         .allow_embedded_package = false,
         .default_installer = false,
-    }) catch {
-        writeErr("failed to initialize aerogel app");
-        return 1;
-    };
+        .capabilities = &.{ .init("niri", &niri), .init("sysinfo", &system), .init("tray", &tray) },
+    });
     defer app.deinit();
 
-    const store = state_mod.Store.init(allocator, io) catch {
-        writeErr("failed to create state store");
-        return 1;
-    };
-    defer store.deinit();
-
-    const icons = icons_mod.Icons.init(init.arena.allocator(), io, env) catch {
-        writeErr("out of memory");
-        return 1;
-    };
-
-    const niri_socket = env.get("NIRI_SOCKET");
-
-    const loop = app.tasks() orelse {
-        writeErr("aerogel server missing");
-        return 1;
-    };
-    const worker = loop.worker() catch {
-        writeErr("failed to start aerogel's worker");
-        return 1;
-    };
-    // Before anything that changes it.
-    store.push = .{ .loop = loop, .ctx = app, .push = pushPatch };
-
-    var system = sysinfo.System.start(allocator, io, loop, .{ .ctx = store, .on_event = onSystemEvent });
-    defer system.stop();
-
-    var token: [16]u8 = undefined;
-    io.random(&token);
-
-    var host = BarHost{
-        .system = &system,
-        .allocator = allocator,
-        .io = io,
-        .app = app,
-        .store = store,
-        .niri_socket = niri_socket,
-        .rpc_token = std.fmt.bytesToHex(token, .lower),
-        .ui_dir = ui_dir,
-        .control_path = control_path,
-    };
-
-    host.tray = tray_mod.Tray.create(allocator, worker, &icons, .{ .ctx = store, .on_change = onTrayChange }) catch null;
-    defer if (host.tray) |tray| tray.destroy();
-
-    const srv = app.server orelse {
-        writeErr("aerogel server missing");
-        return 1;
-    };
-    // Ahead of the file server, which would expose the current directory.
-    srv.useFirst(&host, BarHost.middleware) catch {
-        writeErr("failed to register middleware");
-        return 1;
-    };
-
-    var niri: ?niri_mod.Watcher = if (niri_socket) |sock| .init(allocator, io, sock, store, &icons) else null;
-    defer if (niri) |*watcher| {
-        loop.remove(watcher);
-        watcher.deinit();
-    };
-    if (niri) |*watcher| loop.add(.init(watcher)) catch {};
-
-    var ui: ?live_mod.Watcher = if (ui_dir) |dir| live_mod.Watcher.init(allocator, dir, reloadPages, app) catch blk: {
-        writeErr("cannot watch the --ui folder; pages won't reload by themselves");
-        break :blk null;
-    } else null;
-    defer if (ui) |*watcher| {
-        loop.remove(watcher);
-        watcher.deinit();
-    };
-    if (ui) |*watcher| loop.add(.init(watcher)) catch {};
-
-    const bar_url = std.fmt.allocPrint(allocator, "http://localhost:{d}/md-bar.html", .{srv.port}) catch {
-        writeErr("out of memory building bar URL");
-        return 1;
-    };
-    defer allocator.free(bar_url);
-
-    // Until the window closes, or SIGINT or SIGTERM.
-    _ = app.runInDaemonWindow(init, .{
-        .url = bar_url,
-        .browser_wrapper = wrapper,
-        .browser_args = proxy_cfg.default_browser_args,
-    }) catch |err| {
-        windowError(err);
-        return 1;
-    };
+    _ = try app.runDesktopWindow(init, .{
+        .widget = .{
+            .anchor = &.{ .top, .left, .right },
+            .width = 0,
+            .height = height,
+            .exclusive = height,
+            .transparent = true,
+            .popouts = true,
+        },
+        .proxy = init.environ_map.get("MD_BAR_PROXY"),
+        .browser_args = browser_args,
+    });
     return 0;
 }

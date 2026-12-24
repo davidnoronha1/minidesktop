@@ -30,7 +30,7 @@ pub fn main(init: std.process.Init) !u8 {
     var printer: Printer = .{ .allocator = init.gpa };
     var loop: aerogel.Tasks = try .init(init.gpa, init.io);
     defer loop.deinit();
-    var system = sysinfo.System.start(init.gpa, init.io, &loop, .{ .ctx = &printer, .on_event = Printer.onEvent });
+    var system = sysinfo.System.start(init.gpa, init.io, &loop, .{ .ctx = &printer, .on_event = Printer.onEvent }, null);
     defer system.stop();
     try system.watch(topics);
     try loop.start();

@@ -1,9 +1,9 @@
 // The popout panel under the right end of the bar, one at a time.
 
+import { createPopout } from "@aerogel/ui/popout";
 import { effect, signal } from "@aerogel/ui/signals";
-import { command, sendAction } from "./common";
+import { call } from "./common";
 
-const BAR = 34;
 const GAP = 6;
 // Each panel's width, and what md-bar should watch closely while it is open.
 const panels: Record<string, { width: number; watch: string[] }> = {
@@ -121,8 +121,8 @@ export function watchPanels() {
     const next = name.startsWith("tray:") ? name.slice(5) : "";
     if (next === menu) return;
     menu = next;
-    if (next) sendAction("tray-menu", { id: next });
-    else sendAction("tray-menu-close");
+    if (next) call("tray.menu", { id: next });
+    else call("tray.menu_close");
   });
 
   let sent: Promise<unknown> = Promise.resolve();
@@ -133,21 +133,21 @@ export function watchPanels() {
     const topics = [...new Set(names.flatMap((name) => panels[name ?? ""]?.watch ?? []))].sort();
     if (topics.join() === watched) return;
     watched = topics.join();
-    sent = sent.then(() => command("watch", topics));
+    sent = sent.then(() => call("sysinfo.watch", topics));
   });
 
-  let last = "";
+  if (!("aerogel" in window)) return; // `bun run dev`
+  const panel = createPopout({ gap: GAP, maxHeight: MAX_HEIGHT });
   effect(() => {
     const open = shown.value;
-    const wanted = armed.value !== "" || open !== null;
-    let surface: Record<string, number> = { height: wanted ? BAR + GAP + MAX_HEIGHT : BAR, keyboard: wanted ? 1 : 0 };
     const at = placed.value;
     if (open && at && contentHeight.value) {
-      surface = { ...surface, x: at.x, y: BAR, w: at.w, h: GAP + contentHeight.value + 2 };
+      // Measure at the animation's destination, including both borders.
+      panel.show({ left: at.x, width: at.w, height: contentHeight.value + 2 });
+    } else if (open || armed.value) {
+      panel.prepare();
+    } else {
+      panel.hide();
     }
-    const body = JSON.stringify(surface);
-    if (body === last) return;
-    last = body;
-    sent = sent.then(() => sendAction("surface", surface));
   });
 }
