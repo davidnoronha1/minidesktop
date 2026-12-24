@@ -66,10 +66,12 @@ rewrites: nothing, and the panel background, solid unless `background_alpha` is 
 ## Build, test, install
 
 Requires Zig 0.17.1 on Linux and `md-layer-proxy` (built from `../wlproxy`).
+Building also needs the D-Bus development package (`dbus-devel`, `libdbus-1-dev`) and `pkg-config`.
 
 ```sh
 make build      # builds zig-out/bin/md-bar (ReleaseSmall, stripped)
 make test       # runs unit tests (JSON/state/parsers/icons)
+make watch      # compile errors as you save; does not update zig-out
 make run        # runs ./zig-out/bin/md-bar without touching waybar or user config
 make install    # installs md-bar, aerogel-prod and md-layer-proxy (the last two are left by uninstall)
 make uninstall
@@ -88,7 +90,7 @@ Environment variables:
 - Serves embedded HTML/JS/CSS assets and signals from `@aerogel/ui`.
 - Protects `/_md/state` and `/_md/action` with origin validation and a per-process `X-MD-Token` header.
 - niri workspaces and windows come from `$NIRI_SOCKET`'s `EventStream`, the tray and its menus
-  from D-Bus signals (`tray.zig`), and everything else from `sysinfo` (below).
+  from D-Bus signals (`src/tray/`), and everything else from `sysinfo` (below).
 - Coalesces changes and pushes JSON patches containing only the top-level keys that changed.
 - Exits cleanly when the bar browser window exits.
 

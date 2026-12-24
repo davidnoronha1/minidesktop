@@ -137,19 +137,9 @@ pub const IconCache = struct {
             return loadIconDataUrl(self.allocator, self.io, icon_name, max_icon_bytes);
         }
 
-        if (self.findThemeIconPath(icon_name)) |path| {
-            defer self.allocator.free(path);
-            return loadIconDataUrl(self.allocator, self.io, path, max_icon_bytes);
-        }
-
+        if (self.loadThemeIcon(icon_name)) |url| return url;
         // If .desktop gave an icon name that wasn't found, also try app_id itself.
-        if (!std.mem.eql(u8, icon_name, app_id)) {
-            if (self.findThemeIconPath(app_id)) |path| {
-                defer self.allocator.free(path);
-                return loadIconDataUrl(self.allocator, self.io, path, max_icon_bytes);
-            }
-        }
-        return null;
+        return if (std.mem.eql(u8, icon_name, app_id)) null else self.loadThemeIcon(app_id);
     }
 
     fn findDesktopIcon(self: *IconCache, app_id: []const u8) ?[]u8 {
@@ -194,7 +184,7 @@ pub const IconCache = struct {
         return null;
     }
 
-    fn findThemeIconPath(self: *IconCache, icon_name: []const u8) ?[]u8 {
+    fn loadThemeIcon(self: *IconCache, icon_name: []const u8) ?[]u8 {
         const subdirs = [_][]const u8{
             "scalable/apps",
             "48x48/apps",
@@ -214,38 +204,23 @@ pub const IconCache = struct {
             "scalable/devices",
             "48x48/devices",
         };
-        const exts = [_][]const u8{ ".svg", ".png" };
 
         for (self.themes) |theme| {
             for (self.icon_dirs) |base| {
                 if (std.mem.endsWith(u8, base, "/pixmaps")) continue;
                 for (subdirs) |sub| {
-                    for (exts) |ext| {
-                        const filename = std.fmt.allocPrint(self.allocator, "{s}{s}", .{ icon_name, ext }) catch continue;
-                        defer self.allocator.free(filename);
-                        const path = std.fs.path.join(self.allocator, &.{ base, theme, sub, filename }) catch continue;
-                        if (fileExists(self.io, path)) return path;
-                        self.allocator.free(path);
-                    }
+                    var buf: [std.fs.max_path_bytes]u8 = undefined;
+                    const dir = std.fmt.bufPrint(&buf, "{s}/{s}/{s}", .{ base, theme, sub }) catch continue;
+                    if (loadNamed(self.allocator, self.io, dir, icon_name, max_icon_bytes)) |url| return url;
                 }
             }
         }
 
-        // Fallback: /usr/share/pixmaps/<name>.{svg,png}
-        for (exts) |ext| {
-            const filename = std.fmt.allocPrint(self.allocator, "{s}{s}", .{ icon_name, ext }) catch continue;
-            defer self.allocator.free(filename);
-            const path = std.fs.path.join(self.allocator, &.{ "/usr/share/pixmaps", filename }) catch continue;
-            if (fileExists(self.io, path)) return path;
-            self.allocator.free(path);
-        }
-
-        // Also allow icon_name already having an extension in pixmaps.
-        const direct_pixmap = std.fs.path.join(self.allocator, &.{ "/usr/share/pixmaps", icon_name }) catch return null;
-        if (fileExists(self.io, direct_pixmap)) return direct_pixmap;
-        self.allocator.free(direct_pixmap);
-
-        return null;
+        if (loadNamed(self.allocator, self.io, "/usr/share/pixmaps", icon_name, max_icon_bytes)) |url| return url;
+        // The name may have its extension already.
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const path = std.fmt.bufPrint(&buf, "/usr/share/pixmaps/{s}", .{icon_name}) catch return null;
+        return loadIconDataUrl(self.allocator, self.io, path, max_icon_bytes);
     }
 };
 
@@ -254,12 +229,6 @@ fn containsStr(list: []const []u8, needle: []const u8) bool {
         if (std.mem.eql(u8, item, needle)) return true;
     }
     return false;
-}
-
-fn fileExists(io: std.Io, path: []const u8) bool {
-    const f = std.Io.Dir.openFileAbsolute(io, path, .{}) catch return false;
-    f.close(io);
-    return true;
 }
 
 fn detectGtkIconTheme(allocator: Allocator, io: std.Io, env: *const std.process.Environ.Map) ?[]u8 {
@@ -342,6 +311,16 @@ pub fn loadIconDataUrl(allocator: Allocator, io: std.Io, path: []const u8, max_b
     defer allocator.free(bytes);
     if (bytes.len == 0) return null;
     return encodeDataUrl(allocator, mime, bytes) catch null;
+}
+
+/// `loadIconDataUrl` for the SVG or PNG file called `name` in `dir`.
+pub fn loadNamed(allocator: Allocator, io: std.Io, dir: []const u8, name: []const u8, max_bytes: usize) ?[]u8 {
+    for ([_][]const u8{ ".svg", ".png" }) |ext| {
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const path = std.fmt.bufPrint(&buf, "{s}/{s}{s}", .{ dir, name, ext }) catch return null;
+        if (loadIconDataUrl(allocator, io, path, max_bytes)) |url| return url;
+    }
+    return null;
 }
 
 test "parseDesktopEntry matches StartupWMClass case-insensitively" {

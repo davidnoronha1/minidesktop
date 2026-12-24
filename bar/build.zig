@@ -30,11 +30,25 @@ pub fn build(b: *std.Build) void {
     sysinfo.addImport("aerogel", aerogel_dep.module("aerogel"));
     exe_module.addImport("sysinfo", sysinfo);
 
+    const dbus_headers = b.addTranslateC(.{
+        .root_source_file = b.path("src/tray/libdbus.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    dbus_headers.linkSystemLibrary("dbus-1", .{});
+    const libdbus = dbus_headers.createModule();
+    exe_module.addImport("libdbus", libdbus);
+
     const exe = b.addExecutable(.{
         .name = "md-bar",
         .root_module = exe_module,
     });
     b.installArtifact(exe);
+
+    // Compiles without writing a binary, for `make watch`. Its own artifact: the installed one would
+    // be linked and, under --watch -fincremental, not copied again (Zig 0.17.1).
+    const check = b.addExecutable(.{ .name = "md-bar", .root_module = exe_module });
+    b.step("check", "Check that md-bar compiles").dependOn(&check.step);
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
@@ -62,6 +76,7 @@ pub fn build(b: *std.Build) void {
     });
 
     test_module.addImport("sysinfo", sysinfo);
+    test_module.addImport("libdbus", libdbus);
     addProxySchema(b, test_module);
 
     const unit_tests = b.addTest(.{
@@ -72,6 +87,19 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = sysinfo })).step);
+
+    // On a bus of its own, so that it never meets the tray that is in use.
+    const tray_module = b.createModule(.{
+        .root_source_file = b.path("src/tray_e2e.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    tray_module.addImport("sysinfo", sysinfo);
+    tray_module.addImport("libdbus", libdbus);
+    const run_tray = b.addSystemCommand(&.{ "dbus-run-session", "--" });
+    run_tray.addArtifactArg(b.addTest(.{ .name = "tray-e2e", .root_module = tray_module }));
+    test_step.dependOn(&run_tray.step);
 }
 
 /// The types of md-layer-proxy's config file, which md-bar writes.

@@ -8,7 +8,7 @@ const niri_mod = @import("niri.zig");
 const icons_mod = @import("icons.zig");
 const proxy_cfg = @import("proxy_cfg.zig");
 const spawn_mod = sysinfo.spawn;
-const tray_mod = @import("tray.zig");
+const tray_mod = @import("tray/tray.zig");
 const live_mod = @import("live.zig");
 
 const bar_html = @embedFile("bar_html");
@@ -159,16 +159,17 @@ const BarHost = struct {
             self.niriAction(.{ .MaximizeColumn = niri_mod.NoArgs{} }) catch {};
         } else if (tray_actions.get(act)) |kind| {
             if (self.tray) |tr| {
-                if (id_str) |sid| tray_mod.action(tr, kind, sid, delta);
+                if (id_str) |sid| tr.send(.{ .kind = kind, .id = sid, .delta = delta });
             }
         } else if (std.mem.eql(u8, act, "tray-menu-close")) {
-            if (self.tray) |tr| tray_mod.action(tr, .menu_close, "", 0);
+            if (self.tray) |tr| tr.send(.{ .kind = .menu_close });
         } else if (std.mem.eql(u8, act, "tray-menu-click")) {
             const menu = obj.get("menu") orelse return error.InvalidAction;
             if (menu != .integer) return error.InvalidAction;
             const menu_id = std.math.cast(i32, menu.integer) orelse return error.InvalidAction;
             if (self.tray) |tr| {
-                if (id_str) |sid| tray_mod.click(tr, sid, menu_id, niri_mod.getStr(obj, "path") orelse return error.InvalidAction);
+                const path = niri_mod.getStr(obj, "path") orelse return error.InvalidAction;
+                if (id_str) |sid| tr.send(.{ .kind = .menu_click, .id = sid, .entry = menu_id, .path = path });
             }
         } else {
             return error.UnknownAction;
@@ -263,7 +264,7 @@ fn onTrayChange(ctx: ?*anyopaque) void {
 
 fn writeTrayJson(ctx: *anyopaque, s: *std.json.Stringify) anyerror!void {
     const tray: *tray_mod.Tray = @ptrCast(@alignCast(ctx));
-    try tray_mod.writeJson(tray, s);
+    try tray.writeJson(s);
 }
 
 fn writeErr(msg: []const u8) void {
@@ -413,10 +414,10 @@ pub fn main(init: std.process.Init) u8 {
         .control_path = control_path,
     };
 
-    const tray = tray_mod.create(allocator, io, onTrayChange, store) catch null;
+    const tray = tray_mod.Tray.create(allocator, io, onTrayChange, store) catch null;
     defer if (tray) |tr| {
         store.clearTraySource();
-        tray_mod.destroy(tr);
+        tr.destroy();
     };
     if (tray) |tr| {
         host.tray = tr;
