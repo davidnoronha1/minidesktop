@@ -10,6 +10,7 @@ const wayland = @import("wayland");
 const wire = wayland.wire;
 const socket = wayland.socket;
 const Canvas = @import("Canvas.zig");
+const priority = @import("priority.zig");
 const Drawing = @import("draw.zig").Drawing;
 const Options = @import("draw.zig").Options;
 
@@ -483,6 +484,7 @@ fn parseArgs(args: []const [*:0]const u8, options: *Options, stats: *?Stats) !vo
 }
 
 pub fn main(init: std.process.Init.Minimal) u8 {
+    priority.drop();
     var options: Options = .{};
     var stats: ?Stats = null;
     parseArgs(init.args.vector[1..], &options, &stats) catch {

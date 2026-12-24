@@ -26,6 +26,14 @@ niri, replace `swaybg` in `config.kdl` with
 - [src/main.zig](src/main.zig): screens, buffers and timing. It shares its Wayland code with
   `md-layer-proxy`, as aerogel's `wayland` module.
 
+## It slows down when the computer is busy
+
+It only runs on CPU time nothing else wants, so its speed shows how busy the system is. At 25
+pictures/s on 16 CPU threads it stays at 25 while any are free, drops to about 20 with one busy
+program per thread, and to about 8 with two. It doesn't catch up afterwards.
+[src/priority.zig](src/priority.zig) does this, which is why there are two processes: the first only
+waits, so that Ctrl+C works.
+
 ## What it costs
 
 Measured on one 1920x1080 144 Hz laptop screen, in percent of one CPU core. niri alone used
