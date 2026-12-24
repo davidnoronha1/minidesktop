@@ -1,42 +1,73 @@
 const std = @import("std");
 const dialog_mod = @import("../src/dialog.zig");
 const Host = dialog_mod.Host;
-const Outcome = dialog_mod.Outcome;
 const spec = @import("../src/spec.zig");
 
 fn testHost(dialog_spec: spec.DialogSpec) Host {
     return Host.init(std.testing.allocator, std.testing.io, dialog_spec);
 }
 
-/// The queued outcome, without blocking.
-fn taken(host: *Host) !?Outcome {
-    var one: [1]Outcome = undefined;
-    return if (try host.outcomes.get(host.io, &one, 0) == 1) one[0] else null;
+fn freeInput(host: *Host) void {
+    host.progress_text.deinit(host.allocator);
+    host.line.deinit(host.allocator);
 }
 
 test "progress: --auto-close ends at 100, ignoring the rest" {
     var host = testHost(.{ .mode = .progress, .auto_close = true });
-    host.outcomes = .init(&host.outcome_buf);
-    defer host.progress_text.deinit(host.allocator);
+    defer freeInput(&host);
 
-    var reader = std.Io.Reader.fixed("# Hello\n25\n100\n# Ignored\n");
-    host.readProgress(&reader);
+    host.progressInput("# Hello\n25\n100\n# Ignored\n");
     try std.testing.expectEqualStrings("Hello", host.progress.text.?);
     try std.testing.expectEqual(100, host.progress.percent);
-    try std.testing.expect((try taken(&host)).? == .ok);
-    try std.testing.expect(try taken(&host) == null);
+    try std.testing.expect(host.outcome.? == .ok);
 }
 
 test "progress: end of input waits for OK" {
     var host = testHost(.{ .mode = .progress });
-    host.outcomes = .init(&host.outcome_buf);
-    defer host.progress_text.deinit(host.allocator);
+    defer freeInput(&host);
 
-    var reader = std.Io.Reader.fixed("# Working\n40"); // no trailing newline
-    host.readProgress(&reader);
+    host.progressInput("# Working\n40"); // no trailing newline
+    host.progressEnd();
     try std.testing.expectEqualStrings("Working", host.progress.text.?);
     try std.testing.expect(host.progress.done);
-    try std.testing.expect(try taken(&host) == null);
+    try std.testing.expect(host.outcome == null);
+}
+
+test "progress: lines in pieces, and one that is too long" {
+    var host = testHost(.{ .mode = .progress });
+    defer freeInput(&host);
+
+    for ([_][]const u8{ "# Hel", "lo", "\n2", "5\n# " }) |piece| host.progressInput(piece);
+    try std.testing.expectEqualStrings("Hello", host.progress.text.?);
+    try std.testing.expectEqual(25, host.progress.percent);
+
+    const long: [4093]u8 = @splat('y');
+    for (0..3) |_| host.progressInput(&long);
+    host.progressInput("\n30");
+    try std.testing.expectEqualStrings("Hello", host.progress.text.?);
+    for ([_][]const u8{ "\n# ", &long, "\n" }) |piece| host.progressInput(piece);
+    try std.testing.expectEqual(30, host.progress.percent);
+    try std.testing.expectEqual(4093, host.progress.text.?.len);
+}
+
+test "progress: a regular file is read to its end" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // Longer than one read.
+    const lines: [2000][7]u8 = @splat("# Line\n".*);
+    try tmp.dir.writeFile(io, .{ .sub_path = "input", .data = @as(*const [14000]u8, @ptrCast(&lines)) ++ "70\n# Last" });
+    const file = try tmp.dir.openFile(io, "input", .{});
+    defer file.close(io);
+
+    var host = testHost(.{ .mode = .progress });
+    defer freeInput(&host);
+    host.input = file.handle;
+    host.readInput();
+    try std.testing.expectEqualStrings("Line", host.progress.text.?);
+    while (host.input != null) host.readInput();
+    try std.testing.expectEqualStrings("Last", host.progress.text.?);
+    try std.testing.expect(host.progress.done);
 }
 
 test "output: which values are printed" {

@@ -4,17 +4,8 @@ const dialog = @import("dialog.zig");
 
 pub fn main(init: std.process.Init) u8 {
     return run(init) catch |err| {
-        std.debug.print("md-dialog: {s}\n", .{describe(err)});
+        std.debug.print("md-dialog: {s}\n", .{@errorName(err)});
         return @backingInt(spec.ExitCode.err);
-    };
-}
-
-fn describe(err: anyerror) []const u8 {
-    return switch (err) {
-        error.DaemonBinaryNotFound => "aerogel daemon binary not found (set AEROGEL_DAEMON or add aerogel-prod to PATH)",
-        error.DaemonStartTimeout => "timed out waiting for the aerogel daemon to start (check AEROGEL_DAEMON)",
-        error.DaemonWindowFailed => "the aerogel daemon could not open the dialog window",
-        else => @errorName(err),
     };
 }
 

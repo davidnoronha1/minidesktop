@@ -1,6 +1,7 @@
 // md-dialog's page: one component per dialog mode.
 
-import { AppTheme, TitleBar } from "@aerogel/ui";
+import { DesktopTheme } from "../../../ui/DesktopTheme";
+import { TitleBar } from "@aerogel/ui";
 import { signal } from "@aerogel/ui/signals";
 import { Button } from "@radix-ui/themes";
 import { LucideProvider } from "lucide-preact";
@@ -42,12 +43,12 @@ function Content() {
 
 function App() {
   return (
-    <AppTheme>
+    <DesktopTheme>
       <LucideProvider size={16}>
         <TitleBar title={spec.value?.title || "md-dialog"} onClose={cancel} />
         <Content />
       </LucideProvider>
-    </AppTheme>
+    </DesktopTheme>
   );
 }
 

@@ -1,92 +1,30 @@
 #!/usr/bin/env python3
-"""Drives every md-dialog mode end to end through an aerogel daemon and headless Chromium.
-
-Nothing reaches the desktop: the daemon, its profile and its socket live in a temporary directory,
-DISPLAY and WAYLAND_DISPLAY are unset and Chromium is headless. Usage: e2e.py [md-dialog binary].
+"""Drives every md-dialog mode end to end through an aerogel daemon and headless Chromium, which
+pwa/headless_daemon.py sets up away from the desktop. Usage: e2e.py [md-dialog binary].
 MD_DIALOG_SHOTS=DIR saves a screenshot of each dialog.
-
-Headless Chromium has no process singleton, so the daemon's `chromium --app=URL` call would not
-reach the running browser. The daemon is given a stand-in browser that does that one hand-off.
 """
 
 import base64
-import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
-import urllib.parse
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT.parent / "pwa"))
-from cdp import Cdp  # noqa: E402
+from headless_daemon import Page, check, env, run, targets, tmp, wait_until  # noqa: E402
 
 BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "zig-out/bin/md-dialog").resolve()
-DAEMON = Path(os.environ.get("AEROGEL_DAEMON") or ROOT.parent / "aerogel/zig-out/bin/aerogel-prod").resolve()
-CHROMIUM = shutil.which("chromium") or "/usr/bin/chromium"
 SHOTS = os.environ.get("MD_DIALOG_SHOTS")
-
-FAKE_BROWSER = f"""#!{sys.executable}
-import os, sys, urllib.parse, urllib.request
-profile = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--user-data-dir="))
-url = next((a[len("--app="):] for a in sys.argv if a.startswith("--app=")), None)
-if url and "--remote-debugging-pipe" not in sys.argv:
-    port = open(os.path.join(profile, "DevToolsActivePort")).readline().strip()
-    new = f"http://127.0.0.1:{{port}}/json/new?{{urllib.parse.quote(url, safe='')}}"
-    urllib.request.urlopen(urllib.request.Request(new, method="PUT"), timeout=5)
-else:
-    os.execv({CHROMIUM!r}, [{CHROMIUM!r}, "--headless=new", "--remote-debugging-port=0",
-                            "--window-size=800,600"] + sys.argv[1:])
-"""
-
-# A short path: the daemon's unix socket must fit in 108 bytes.
-tmp = Path(tempfile.mkdtemp(prefix="mdd-", dir="/tmp"))
-env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "AEROGEL_BROWSER_WRAPPER")}
-for name, sub in [("HOME", "home"), ("XDG_RUNTIME_DIR", "run"), ("XDG_DATA_HOME", "data"),
-                  ("XDG_CACHE_HOME", "cache"), ("XDG_CONFIG_HOME", "config")]:
-    env[name] = str(tmp / sub)
-    (tmp / sub).mkdir(mode=0o700)
-env["AEROGEL_DAEMON"] = str(DAEMON)
-PROFILE = tmp / "data/aerogel/daemon-browser"
-
-passed, failed = 0, 0
+MARKER = "/md-dialog-"
 
 
-def check(name, ok, detail=""):
-    global passed, failed
-    passed, failed = passed + bool(ok), failed + (not ok)
-    print(f"{'PASS' if ok else 'FAIL'}: {name}" + ("" if ok else f" ({detail})"))
-
-
-def wait_until(condition, what, timeout=20.0):
-    deadline = time.time() + timeout
-    while True:
-        try:
-            value = condition()
-            if value:
-                return value
-        except Exception as err:  # the page may still be loading
-            value = err
-        if time.time() > deadline:
-            raise RuntimeError(f"timed out waiting for {what} (last: {value})")
-        time.sleep(0.01)
-
-
-def targets():
-    port = (PROFILE / "DevToolsActivePort").read_text().split()[0]
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as reply:
-        return [t for t in json.load(reply) if t["type"] == "page" and "/md-dialog-" in t["url"]]
-
-
-class Dialog:
+class Dialog(Page):
     """One running md-dialog and, once `page()` has been called, its page."""
-
-    seen = set()
 
     def __init__(self, *args, stdin=subprocess.DEVNULL, extra_env=None):
         self.started = time.time()
@@ -95,19 +33,10 @@ class Dialog:
         self.cdp = None
 
     def page(self, ready="document.querySelector('[data-testid=buttons]')"):
-        target = wait_until(lambda: next((t for t in targets() if t["id"] not in Dialog.seen), None), "the window")
-        Dialog.seen.add(target["id"])
-        self.id, self.url = target["id"], target["url"]
-        self.cdp = Cdp(target["webSocketDebuggerUrl"])
+        self.attach(MARKER)
         self.wait(ready, "the dialog")
         self.startup = time.time() - self.started
         return self
-
-    def js(self, expression):
-        return self.cdp.evaluate(expression)
-
-    def wait(self, expression, what="condition"):
-        return wait_until(lambda: self.js(f"Boolean({expression})"), what)
 
     def click(self, label):
         self.wait(f"[...document.querySelectorAll('button')].some(b => b.textContent.trim() === {label!r})", label)
@@ -117,14 +46,6 @@ class Dialog:
     def type(self, selector, text):
         self.js(f"(() => {{ const el = document.querySelector({selector!r}); el.focus(); el.value = ''; }})()")
         self.cdp.call("Input.insertText", {"text": text})
-
-    def key(self, key, code):
-        for kind in ("keyDown", "keyUp"):
-            try:
-                self.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": key, "windowsVirtualKeyCode": code,
-                                                         **({"text": "\r"} if key == "Enter" and kind == "keyDown" else {})})
-            except RuntimeError:
-                return  # the window is gone
 
     def shot(self, name):
         if SHOTS:
@@ -153,7 +74,7 @@ class Dialog:
         if self.cdp:
             self.cdp.close()
             try:
-                wait_until(lambda: all(t["id"] != self.id for t in targets()), "the window to close", 5)
+                wait_until(lambda: all(t["id"] != self.id for t in targets(MARKER)), "the window to close", 5)
             except RuntimeError as err:
                 check(f"{name}: window closed", False, err)
 
@@ -295,6 +216,37 @@ def progress_dialogs():
 
     Dialog("--progress", "--auto-close").result("progress from /dev/null", 0)
 
+    d = Dialog("--progress", stdin=subprocess.PIPE).page()
+    feed(d, "# Half a ")
+    time.sleep(0.2)
+    feed(d, "line\n5")
+    d.wait(f"{label} === 'Half a line'", "a line in two pieces")
+    check("a number is not read before its line ends", d.js(percent) == "0", d.js(percent))
+    feed(d, "5\n" + "x" * 10000 + "\n")
+    d.wait(f"{percent} === '55'", "55%")
+    feed(d, "60\n")
+    d.wait(f"{percent} === '60'", "the line after one that is too long")
+    d.click("Cancel")
+    d.result("progress in pieces", 1)
+
+    lines = tmp / "progress.txt"
+    lines.write_text("# Reading\n" * 1000 + "30\n# Last line")
+    with lines.open() as file:
+        d = Dialog("--progress", stdin=file).page()
+    d.wait(f"{percent} === '100'", "the end of the file")
+    check("progress from a regular file", d.js(label) == "Last line", d.js(label))
+    d.click("OK")
+    d.result("progress from a regular file, then OK", 0)
+
+    terminal, stdin = os.openpty()
+    d = Dialog("--progress", stdin=stdin).page()
+    os.write(terminal, b"# Typed\n45\n")
+    d.wait(f"{percent} === '45' && {label} === 'Typed'", "input from a terminal")
+    os.write(terminal, b"\x04")
+    d.wait(f"{percent} === '100'", "Ctrl+D")
+    d.click("OK")
+    d.result("progress from a terminal", 0)
+
 
 def file_dialogs():
     files = tmp / "files"
@@ -367,28 +319,4 @@ def no_daemon():
     check("and says why", "aerogel daemon binary not found" in d.stderr, d.stderr[-300:])
 
 
-def main():
-    browser = tmp / "browser"
-    browser.write_text(FAKE_BROWSER)
-    browser.chmod(0o755)
-    log = (tmp / "daemon.log").open("w")
-    daemon = subprocess.Popen([DAEMON, "daemon", "--browser", str(browser)], env=env, stdout=log, stderr=log, cwd=tmp)
-    try:
-        wait_until(lambda: (tmp / "run/aerogel/daemon.sock").exists(), "the daemon")
-        for group in (message_dialogs, input_dialogs, progress_dialogs, file_dialogs, access_control, no_daemon):
-            try:
-                group()
-            except Exception as err:
-                check(group.__name__, False, repr(err))
-    finally:
-        daemon.terminate()
-        try:
-            daemon.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            daemon.kill()
-        shutil.rmtree(tmp, ignore_errors=True)
-    print(f"---\nSummary: {passed} passed, {failed} failed")
-    sys.exit(bool(failed))
-
-
-main()
+run(message_dialogs, input_dialogs, progress_dialogs, file_dialogs, access_control, no_daemon)

@@ -29,7 +29,8 @@ uninstall:
 
 # Shows a sample dialog from this checkout (opens a window).
 run: build
-	AEROGEL_DAEMON="$(DAEMON)" ./$(BIN) --info --title "md-dialog" \
+	$(MAKE) -C ../wlproxy build
+	AEROGEL_LAYER_PROXY="$(CURDIR)/../wlproxy/zig-out/bin/md-layer-proxy" AEROGEL_DAEMON="$(DAEMON)" ./$(BIN) --info --title "md-dialog" \
 		--text "Sample dialog from make run. Press OK to close."
 
 # Shows compile errors as you save, in milliseconds. Does not update zig-out: run make build for that.
