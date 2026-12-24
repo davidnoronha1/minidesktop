@@ -6,12 +6,13 @@
     "aerogel/ui",
     "bar",
     "dialog",
+    "launch",
     "pdf",
     "wallpaper"
   ],
   "scripts": {
-    "build": "bun --cwd bar run build && bun --cwd dialog run build && bun --cwd pdf run build && bun --cwd wallpaper run build",
-    "typecheck": "bun --cwd bar run typecheck && bun --cwd dialog run typecheck && bun --cwd pdf run typecheck && bun --cwd wallpaper run typecheck"
+    "build": "bun --cwd bar run build && bun --cwd dialog run build && bun --cwd launch run build && bun --cwd pdf run build && bun --cwd wallpaper run build",
+    "typecheck": "bun --cwd bar run typecheck && bun --cwd dialog run typecheck && bun --cwd launch run typecheck && bun --cwd pdf run typecheck && bun --cwd wallpaper run typecheck"
   },
   "dependencies": {
     "preact": "^11.3.0",

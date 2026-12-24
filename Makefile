@@ -1,7 +1,7 @@
 # All the tools at once. Each folder has the same targets for its own tool, and more.
 # PREFIX=... changes where they are installed (default ~/.local).
 
-TOOLS := wlproxy dialog bar archive pdf wallpaper
+TOOLS := wlproxy dialog launch bar archive pdf wallpaper
 PREFIX ?= $(HOME)/.local
 
 .PHONY: all build test install uninstall clean

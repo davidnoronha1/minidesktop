@@ -35,6 +35,7 @@ minidesktop/
   pwa/       build, install and test helpers shared by the installed web apps
   archive/   md-archive: streaming archive library + FUSE mounts + Thunar integration (no aerogel)
   dialog/    md-dialog: tiny zenity-compatible dialogs (aerogel daemon windows)
+  launch/    md-launch: applications, math and web searches from one input (aerogel daemon window)
   bar/       md-bar: waybar replacement (niri, Linux only)
   wlproxy/   md-layer-proxy: shows chosen Chromium windows as layer-shell panels
   pdf/       md-pdf: PDF viewer/annotator (pdf.js as an installed, offline Chromium web app; front end only)
@@ -51,6 +52,7 @@ plugin uses the default one. For the others that is a documented, explicit step.
 |---|---|---|---|
 | `md-archive` | xarchiver | 7-Zip's library (statically linked, all its formats) with async streaming reads; FUSE mount opened in Thunar, writable for zip, 7z and tar; `.tap` for thunar-archive-plugin | in progress |
 | `md-dialog` | zenity | zenity-compatible CLI subset; web dialogs in windows of the shared aerogel daemon | in progress |
+| `md-launch` | fuzzel | one input whose modes are small TypeScript files; a window of the shared aerogel daemon, on the overlay layer through `md-layer-proxy` | in progress |
 | `md-pdf` | evince/atril/xournal | front end only: pdf.js annotation editor as an installed Chromium web app (File System Access API, offline service worker); no server or native code at run time; save writes back to the file; installed headlessly by aerogel's `install-pwa` | in progress |
 | `md-wallpaper` | azote/waypaper/nitrogen, plus an image viewer | front end only, in aerogel's shared host: a folder picker (read-only), a viewer, and previews of the image as a wallpaper (fill/fit/stretch/center/tile/solid colour); doesn't set the wallpaper | in progress |
 | `md-bar` | waybar | Chromium app window turned into a layer-shell panel by `wlproxy/` (md-layer-proxy); copies the current waybar config and style; event-driven host for niri, audio, backlight and the tray | in progress |

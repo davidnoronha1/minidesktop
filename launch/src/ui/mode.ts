@@ -1,0 +1,72 @@
+// What a mode is. Modes live in modes/, one file each, and modes/index.ts lists them.
+
+import type { ComponentChildren } from "preact";
+import type { Host, HostFunction } from "./host";
+
+/** Runs a choice. md-launch closes afterwards, unless there is new text for the box. */
+export interface Action {
+  label: string;
+  run: () => void | { input: string } | Promise<void | { input: string }>;
+}
+
+export interface Item {
+  /** Unique within the mode, and the same each time for the same thing. */
+  id: string;
+  title: ComponentChildren;
+  subtitle?: ComponentChildren;
+  /** The mode's own icon if left out. */
+  icon?: ComponentChildren;
+  /** From `score`. */
+  score: number;
+  /** For Enter, then for Ctrl+Enter. */
+  actions: [Action, Action?];
+}
+
+/** Puts the items of all modes in one order: answers, then matches, then fallbacks. */
+export const score = {
+  /** The very thing that was asked for, such as a sum's result. */
+  answer: 3,
+  /** Something found, by how well it matches: 0 to 1. */
+  match: (quality: number) => 1 + Math.min(1, Math.max(0, quality)),
+  /** Something to do with any text at all. */
+  fallback: 0,
+};
+
+/** A mode's interest in the text in the box. */
+export interface Claim {
+  /** What `results` gets. */
+  query: string;
+  /** No other mode is asked. The first mode in the list to say so wins. */
+  exclusive?: boolean;
+}
+
+export interface Context<Needs extends HostFunction, Data> {
+  host: Host<Needs>;
+  /** Aborted when the text changes. */
+  signal: AbortSignal;
+  /** What `load` returned. */
+  data: Data;
+}
+
+export interface Mode<Needs extends HostFunction = never, Data = void> {
+  id: string;
+  name: string;
+  icon: ComponentChildren;
+  /** Text starting with this goes only to this mode, without the prefix. */
+  prefix?: string;
+  /** For text without the prefix: null if it is nothing for this mode. Runs at every key press, so
+   * keep it cheap. Without it, a mode with a prefix answers only to that, and any other to everything. */
+  claim?: (input: string) => Claim | null;
+  /** The host functions it calls; `host` refuses any other. */
+  needs?: readonly Needs[];
+  /** Runs once, before the first `results`. */
+  load?: (host: Host<Needs>) => Data | Promise<Data>;
+  /** Return a plain array where possible: it is drawn at once. */
+  results: (query: string, context: Context<Needs, Data>) => Item[] | Promise<Item[]>;
+}
+
+/** A mode of any kind, as the router keeps it. */
+export type AnyMode = Mode<any, any>;
+
+/** Checks a mode's types: `host` has just the functions in `needs`, and `data` is what `load` returns. */
+export const defineMode = <const Needs extends HostFunction = never, Data = void>(mode: Mode<Needs, Data>) => mode;

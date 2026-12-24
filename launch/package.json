@@ -1,0 +1,21 @@
+{
+  "name": "md-launch",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test tests"
+  },
+  "dependencies": {
+    "@aerogel/ui": "workspace:*",
+    "@radix-ui/themes": "^3.3.0",
+    "fuzzysort": "^4.1.0",
+    "lucide-preact": "^1.96.0",
+    "mathjs": "^15.3.0"
+  },
+  "devDependencies": {
+    "postcss": "8.5.35"
+  }
+}

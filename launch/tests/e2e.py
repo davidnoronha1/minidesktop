@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Drives md-launch end to end through an aerogel daemon and headless Chromium, which
+pwa/headless_daemon.py sets up away from the desktop. Usage: e2e.py [md-launch binary].
+MD_LAUNCH_SHOTS=DIR saves screenshots.
+"""
+
+import base64
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT.parent / "pwa"))
+from headless_daemon import Page, check, env, run, tmp, wait_until  # noqa: E402
+
+BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "zig-out/bin/md-launch").resolve()
+SHOTS = os.environ.get("MD_LAUNCH_SHOTS")
+STARTED = tmp / "started"  # What the stand-in programs were run with, a line each.
+SELECTED = "document.querySelector('[role=option][aria-selected=true]')?.textContent ?? ''"
+TITLES = "[...document.querySelectorAll('[role=option]')].map(e => e.textContent)"
+
+
+def set_up_programs():
+    programs = tmp / "bin"
+    programs.mkdir()
+    for name in ("xdg-open", "fake-editor", "foot"):
+        (programs / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {STARTED}\n')
+        (programs / name).chmod(0o755)
+    env["PATH"] = f"{programs}:{env['PATH']}"
+    env["XDG_DATA_DIRS"] = str(tmp / "system")
+    env.pop("TERMINAL", None)
+    applications = tmp / "system/applications"
+    applications.mkdir(parents=True)
+    (tmp / "system/icons").mkdir()
+    icon = tmp / "system/icons/editor.svg"
+    icon.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="orange"/></svg>')
+    for name, exec_, extra in [("Editor", "fake-editor --new %F", f"Icon={icon}\nGenericName=Text Editor"),
+                               ("Process Viewer", "fake-editor top", "Terminal=true"),
+                               ("Broken", "no-such-program", ""),
+                               ("Secret", "fake-editor", "NoDisplay=true")]:
+        (applications / f"{name.split()[0].lower()}.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName={name}\nExec={exec_}\n{extra}\n")
+
+
+def last_started():
+    lines = STARTED.read_text().splitlines() if STARTED.exists() else []
+    return lines[-1] if lines else None
+
+
+class Launch(Page):
+    def __init__(self):
+        STARTED.unlink(missing_ok=True)
+        begun = time.time()
+        self.proc = subprocess.Popen([BIN], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
+        self.attach("/md-launch")
+        self.wait("document.querySelector('[role=option]')", "the applications")
+        self.startup = time.time() - begun
+
+    def type(self, text):
+        self.js("document.querySelector('input').select()")
+        self.cdp.call("Input.insertText", {"text": text})
+
+    def expect(self, name, expression, value):
+        try:
+            wait_until(lambda: self.js(expression) == value, name, 5)
+            check(name, True)
+        except RuntimeError:
+            check(name, False, f"expected {value!r}, got {self.js(expression)!r}")
+
+    def shot(self, name):
+        if SHOTS:
+            Path(SHOTS).mkdir(parents=True, exist_ok=True)
+            self.cdp.call("Emulation.setDeviceMetricsOverride", {"width": 640, "height": 440, "deviceScaleFactor": 1, "mobile": False})
+            time.sleep(0.2)
+            (Path(SHOTS) / f"{name}.png").write_bytes(base64.b64decode(self.cdp.call("Page.captureScreenshot", {"format": "png"})["data"]))
+
+    def exits(self, name, started=None):
+        try:
+            code = self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            code = "still running"
+        check(f"{name}: exits", code == 0, f"{code}: {self.proc.stderr.read().decode()[-600:]}")
+        if started:
+            try:
+                wait_until(last_started, started, 5)
+            except RuntimeError:
+                pass
+        check(f"{name}: started {started or 'nothing'}", last_started() == started, last_started())
+        self.cdp.close()
+
+
+def applications():
+    p = Launch()
+    print(f"      first start (starts Chromium): {p.startup * 1000:.0f} ms")
+    p.expect("lists applications that aren't hidden", TITLES, ["Broken", "EditorText Editor", "Process Viewer"])
+    p.expect("the box has the keyboard", "document.activeElement.tagName", "INPUT")
+    p.type("edi")
+    p.expect("finds by name", SELECTED, "EditorText Editor")
+    p.wait("document.querySelector('[role=option] img')", "the icon")
+    p.shot("apps")
+    p.key("Enter", 13)
+    p.exits("Enter", "fake-editor --new")
+    usage = json.loads((tmp / "data/aerogel/md-launch/usage.json").read_text())
+    check("counts the use", usage == {"editor.desktop": 1}, usage)
+
+    p = Launch()
+    p.expect("most used first", TITLES, ["EditorText Editor", "Broken", "Process Viewer"])
+    p.key("ArrowDown", 40)
+    p.key("ArrowDown", 40)
+    p.expect("arrows move the selection", SELECTED, "Process Viewer")
+    p.key("Enter", 13)
+    p.exits("a terminal application", "foot -e fake-editor top")
+
+    p = Launch()
+    p.type("broken")
+    p.key("Enter", 13)
+    p.expect("says why an application didn't start", "document.body.textContent.includes('ProgramNotFound')", True)
+    p.key("Escape", 27)
+    p.exits("Escape")
+
+    times = []
+    for _ in range(5):
+        p = Launch()
+        times.append(p.startup * 1000)
+        p.key("Escape", 27)
+        p.proc.wait(timeout=10)
+        p.cdp.close()
+    print(f"      with a warm daemon, start to the list drawn: median {sorted(times)[2]:.0f} ms")
+
+
+def answers():
+    p = Launch()
+    p.type("2+2")
+    p.expect("math comes first", SELECTED, "42+2")
+    p.shot("math")
+    for kind in ("keyDown", "keyUp"):
+        p.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2})
+    p.expect("Ctrl+Enter continues with the result", "document.querySelector('input').value", "4")
+    p.type("=pi")
+    p.expect("= asks only the calculator", TITLES, ["3.14159265359pi"])
+    p.key("Enter", 13)
+    p.exits("copying")
+
+
+def searches():
+    p = Launch()
+    p.type("!g")
+    p.expect("lists bangs", f"{TITLES}[0]", "Google!g")
+    p.shot("bangs")
+    p.key("ArrowDown", 40)
+    p.key("Enter", 13)
+    p.expect("choosing one fills it in", "document.querySelector('input').value", "!gh ")
+    p.type("!gh zig")
+    p.key("Enter", 13)
+    p.exits("a known bang", "xdg-open https://github.com/search?q=zig")
+
+    p = Launch()
+    p.type("alien !imdb")
+    p.key("Enter", 13)
+    p.exits("another bang", "xdg-open https://duckduckgo.com/?q=!imdb%20alien")
+
+    p = Launch()
+    p.type("nothing like that")
+    p.key("Enter", 13)
+    p.exits("a plain search", "xdg-open https://duckduckgo.com/?q=nothing%20like%20that")
+
+
+def closing():
+    p = Launch()
+    second = subprocess.run([BIN], env=env, cwd=tmp, timeout=10)
+    check("a second start exits", second.returncode == 0, second.returncode)
+    p.exits("a second start closes the first")
+
+    p = Launch()
+    p.js("void setTimeout(() => window.dispatchEvent(new Event('blur')))")
+    p.exits("losing the keyboard")
+
+    p = Launch()
+    p.proc.send_signal(signal.SIGTERM)
+    p.exits("SIGTERM")
+
+
+def access_control():
+    p = Launch()
+    base = p.url.split("/md-launch")[0]
+    for path, token in (("/_md/call/apps.list", None), ("/_md/call/apps.list", "0" * 32), ("/daemon.log", None)):
+        request = urllib.request.Request(base + path, data=b"{}" if "call" in path else None, headers={"X-MD-Token": token} if token else {})
+        try:
+            code = urllib.request.urlopen(request, timeout=5).status
+        except urllib.error.HTTPError as err:
+            code = err.code
+        check(f"refused: {path} with {'a wrong' if token else 'no'} token", code in (403, 404), code)
+    p.key("Escape", 27)
+    p.exits("Escape again")
+
+
+set_up_programs()
+run(applications, answers, searches, closing, access_control)

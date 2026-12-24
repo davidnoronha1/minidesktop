@@ -1,0 +1,117 @@
+# md-launch
+
+One input for launching applications, math and web searches, for [minidesktop](../VISION.md). It
+opens, does what you choose and exits, so it uses no memory while closed. Started again while it is
+open, it closes.
+
+| Type | Get |
+|---|---|
+| `fire` | applications by name, kind or keyword; the most used first |
+| `2+2`, `5 km to miles`, `=pi` | the result. Enter copies it, Ctrl+Enter continues with it |
+| `!gh zig` or `zig !gh` | a search on that site; `!` lists the known ones, any other goes to DuckDuckGo |
+| anything else | a DuckDuckGo search |
+
+## Add a mode
+
+Write one file in [src/ui/modes/](src/ui/modes/) and add it to the list in
+[modes/index.ts](src/ui/modes/index.ts):
+
+```tsx
+export const colour = defineMode({
+  id: "colour",
+  name: "Colours",
+  icon: <Palette />,
+  claim: (input) => (CSS.supports("color", input) ? { query: input } : null),
+  results: (query) => [
+    {
+      id: "copy",
+      title: query,
+      icon: <span style={{ background: query, width: 20, height: 20 }} />,
+      score: score.answer,
+      actions: [{ label: "Copy", run: () => navigator.clipboard.writeText(query) }],
+    },
+  ],
+});
+```
+
+[mode.ts](src/ui/mode.ts) describes every field. How modes share the input:
+
+- **Who is asked.** `claim` looks at the text at every key press and returns what to search for, or
+  null. With `exclusive: true` no other mode is asked. `prefix: "="` is the short way to say "text
+  starting with this is only for me". If nobody claims the text exclusively, every interested mode answers.
+- **In what order.** By `score`: `score.answer`, then `score.match(0 to 1)`, then `score.fallback`.
+- **When.** An array is drawn at once. A promise joins the list when it resolves, and is dropped if the
+  text has changed; pass `signal` to `fetch` to stop the request too. `load` runs once, for data or a
+  large library (`import()`; host.zig serves built files by name, so a second one needs an entry there).
+- **Chaining.** An action that returns `{ input: "!gh " }` puts that in the box instead of closing.
+
+A mode reaches the system through `host`, only for the functions named in its `needs`:
+
+```ts
+needs: ["open.url"],
+results: (query, { host }) => [... run: () => host("open.url", { url }) ...]
+```
+
+TypeScript and the page both check that. It keeps modes honest, but isn't a sandbox, since they share a page.
+
+To add a host function, write it in [src/host.zig](src/host.zig), add it to `functions` there, and give
+its type in [src/ui/host.ts](src/ui/host.ts).
+
+## How it works
+
+`md-launch` serves its page on a free localhost port and asks the shared
+[aerogel daemon](../aerogel/docs/daemon.md) for a window, as [md-dialog](../dialog/README.md) does.
+Every call to the host needs the random token in the page's address.
+
+- [src/main.zig](src/main.zig): one instance at a time, and the window
+- [src/host.zig](src/host.zig): the page's files, and the functions it can call
+- [src/apps.zig](src/apps.zig): `.desktop` files, starting programs, and use counts
+  (`~/.local/share/aerogel/md-launch/usage.json`)
+- [src/ui/router.ts](src/ui/router.ts): sends the text to the modes and merges their answers
+
+Applications with `Terminal=true` run in `$TERMINAL`, or else foot.
+
+## Start time
+
+It starts from nothing each time, so what runs before the first paint matters. What keeps that short:
+
+- The daemon asks the running Chromium for the window directly, without starting a browser process.
+- The `.desktop` files are read while the window opens. Icons are asked for after the first paint, only
+  for the rows shown, and mathjs when something first looks like math.
+- [trimCss.ts](trimCss.ts) leaves out the styles of Radix components the page doesn't use. A component
+  you add later gets its styles by itself.
+
+In a nested niri with the daemon running it takes about 95 ms from start to first paint. A page with
+one line of text needs nearly as long.
+
+## On screen
+
+[md-layer-proxy](../wlproxy/README.md) shows it over everything, near the top of the screen, with the
+keyboard to itself. [The launcher](src/main.zig) declares its own overlay through
+[Aerogel](../aerogel/docs/desktop.md). It can start before the bar.
+
+For niri, instead of fuzzel:
+
+```kdl
+Mod+Space hotkey-overlay-title="Launcher" { spawn "md-launch"; }
+```
+
+Without the proxy it is an ordinary window, which this floats:
+
+```kdl
+window-rule {
+    match app-id="^chrome-localhost__md-launch-"
+    open-floating true
+}
+```
+
+## Build, install and test
+
+```sh
+make                # zig-out/bin/md-launch, and the aerogel daemon
+make run            # opens it from this checkout
+make install        # installs md-launch and aerogel-prod to ~/.local/bin
+make uninstall
+make watch          # compile errors as you save; does not update zig-out
+make test           # Zig and TypeScript unit tests, then tests/e2e.py in headless Chromium
+```
