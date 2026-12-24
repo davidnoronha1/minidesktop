@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless Chromium E2E test and screenshot capture for md-wallpaper.
+"""Headless Chromium E2E test and screenshot capture for md-image-viewer.
 
 showDirectoryPicker() and showOpenFilePicker() cannot be driven headlessly, so
 the page's pickers are replaced by shims that fill an Origin Private File System

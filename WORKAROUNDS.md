@@ -96,7 +96,7 @@ drop handles operate separately from these launch grants.
 - **Large PDFs and Save.** [The adapter](pdf/src/pdfjs.ts) reads ranges through the launch grant or with `File.slice()`. PDF.js normally waits for a complete download to enable saving, which may never happen here. The adapter enables Save and routes it through [the grant or browser handle](pdf/src/save.ts), checking for external changes before overwrite.
 - **Following a link can lose the PDF.** [Linked pages](ui/pdf/App.tsx) open in a sandboxed iframe over the live document. Closing it preserves page position and edits. Sites can refuse embedding, so the dialog has an external-browser action.
 - **Dragging out a generated file varies by destination.** [PDF export](pdf/src/export.ts) supplies a file and Chromium's `DownloadURL`, keeping the blob URL alive briefly after the drag. The download button is the fallback.
-- **TIFF needs a decoder.** [Wallpaper workers](wallpaper/web/tiff.js) decode TIFF separately from the browser's image path. [The viewer](wallpaper/src/components/TiffImage.tsx) displays a reduced layer and sharpens visible regions as the user zooms.
+- **TIFF needs a decoder.** [Image viewer workers](image-viewer/web/tiff.js) decode TIFF separately from the browser's image path. [The viewer](ui/image-viewer/components/TiffImage.tsx) displays a reduced layer and sharpens visible regions as the user zooms.
 
 ## Where to look when something breaks
 
@@ -113,7 +113,7 @@ drop handles operate separately from these launch grants.
 | [Proxy tests](aerogel/wlproxy/README.md) | `zig build test` in aerogel exercises translation and fixture replay. `make -C aerogel test-live-proxy` uses nested niri to exercise real windows. |
 | [Daemon browser harness](tests/headless_daemon.py) | Headless Chromium ignores plain app launches. A stand-in opens tabs and keeps Chromium's test profile away from Aerogel's socket lookup. Window decorations need a desktop test. |
 | [PDF tests](pdf/scripts/md_pdf_e2e.py) | Headless tests simulate picker permission answers and use a test server for saving browser-picked files. |
-| [Image tests](wallpaper/scripts/e2e_test.py) | Picker shims use temporary browser storage. |
+| [Image tests](image-viewer/scripts/e2e_test.py) | Picker shims use temporary browser storage. |
 | [Viewer launch tests](viewers/test_launch.py) | Real daemon grants, per-PDF windows, in-place save and conflict detection, and opening and navigating a batch of images. |
 
 After changing Chromium versions, test a real desktop file open, the first picker permission prompt, an in-place save, the window close control and click-through beside a popout. Page screenshots alone miss the buttons Chromium paints outside the page.

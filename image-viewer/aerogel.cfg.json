@@ -1,5 +1,5 @@
 {
-  "appId": "md-wallpaper",
+  "appId": "md-image-viewer",
   "launch": { "requireDaemon": true, "preferLayerProxy": true },
   "permissions": {
     "functions": [],

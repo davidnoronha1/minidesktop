@@ -7,12 +7,12 @@ import { ArrowLeft } from "lucide-preact";
 import { useState } from "preact/hooks";
 import { formatBytes } from "/imageinfo.js";
 import { MODES } from "/layouts.js";
-import { output } from "../../../wallpaper/src/output";
-import { item as shownItem, show, step, view } from "../../../wallpaper/src/state";
+import { output } from "../../../image-viewer/src/output";
+import { item as shownItem, show, step, view } from "../../../image-viewer/src/state";
 import { OutputControls } from "./OutputControls";
 import { Hero, ModePicker } from "./Previews";
-import { type Decoded, useBitmap } from "../../../wallpaper/src/components/useBitmap";
-import { useKeys } from "../../../wallpaper/src/components/useKeys";
+import { type Decoded, useBitmap } from "../../../image-viewer/src/components/useBitmap";
+import { useKeys } from "../../../image-viewer/src/components/useKeys";
 import { ControlBar } from "../../ViewerControls";
 import { View } from "./View";
 

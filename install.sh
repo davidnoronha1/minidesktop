@@ -3,7 +3,7 @@
 #   ./install.sh            all of them
 #   ./install.sh bar pdf    only these
 cd "$(dirname "$0")" || exit
-[ $# -gt 0 ] || set -- dialog launch bar archive pdf wallpaper font
+[ $# -gt 0 ] || set -- dialog launch bar archive pdf image-viewer font
 
 dialog=dialog/zig-out/bin/md-dialog
 built=aerogel/zig-out/bin

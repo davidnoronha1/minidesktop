@@ -12,7 +12,7 @@ import { extensionOf, isImageName } from "/imageinfo.js";
 
 const STORE = "recent-folders";
 const MAX_RECENT = 8;
-const db = openDB("md-wallpaper", 1, {
+const db = openDB("md-image-viewer", 1, {
   upgrade: (db) => void db.createObjectStore(STORE, { keyPath: "id", autoIncrement: true }),
 });
 

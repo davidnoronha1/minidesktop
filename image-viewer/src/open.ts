@@ -21,7 +21,7 @@ async function openFolder(handle: FileSystemDirectoryHandle) {
 
 function openImages(images: ReturnType<typeof folderItem>[], view: ViewName = "viewer") {
   if (images.length === 0) {
-    message.value = "No images there. md-wallpaper opens PNG, JPEG, GIF, WebP, BMP, AVIF, SVG and TIFF files.";
+    message.value = "No images there. md-image-viewer opens PNG, JPEG, GIF, WebP, BMP, AVIF, SVG and TIFF files.";
     return;
   }
   const name = images.length === 1 ? images[0].name : `${images.length} images`;

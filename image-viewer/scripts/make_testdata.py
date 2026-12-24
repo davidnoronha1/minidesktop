@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a test folder of images for md-wallpaper's tests.
+"""Generate a test folder of images for md-image-viewer's tests.
 
 Creates:
 - landscape 1920x1080 PNG (exact match for eDP-1)

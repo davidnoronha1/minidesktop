@@ -3,8 +3,8 @@
 import { Card, Flex, Grid, Text } from "@radix-ui/themes";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { drawLayout, MODES } from "/layouts.js";
-import { color, output } from "../../../wallpaper/src/output";
-import type { Decoded } from "../../../wallpaper/src/components/useBitmap";
+import { color, output } from "../../../image-viewer/src/output";
+import type { Decoded } from "../../../image-viewer/src/components/useBitmap";
 import styles from "./Previews.module.css";
 
 interface ScreenProps {

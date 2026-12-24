@@ -1,11 +1,11 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=md-wallpaper
+Name=md-image-viewer
 GenericName=Image Viewer
 Comment=View images and see how they look as a wallpaper
-Exec=md-wallpaper %F
-Icon=md-wallpaper
+Exec=md-image-viewer %F
+Icon=md-image-viewer
 Terminal=false
 MimeType=image/png;image/jpeg;image/gif;image/bmp;image/webp;image/svg+xml;image/tiff;
 Categories=Graphics;Viewer;

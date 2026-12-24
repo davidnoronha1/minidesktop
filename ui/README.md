@@ -16,7 +16,7 @@ Start with [desktop.css](desktop.css) for the shared palette, typography, and wi
 | Dialog | [dialog/](dialog/) for the dialog frame and individual dialog types |
 | Launcher | [launch/](launch/) for the search box, results, and mode icons |
 | PDF | [pdf/](pdf/) for the toolbar, start screen, app icon, and PDF.js style overrides |
-| Wallpaper | [wallpaper/](wallpaper/) for viewer controls, thumbnails, previews, and the app icon |
+| Image viewer | [image-viewer/](image-viewer/) for viewer controls, thumbnails, previews, and the app icon |
 
 App-specific window overrides live in `page.css` where needed. Component styles sit next to the TSX in `*.module.css` files.
 

@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { formatBytes, probeImage } from "/imageinfo.js";
 import { placement } from "/layouts.js";
 import { decodeBitmap, isTiff, tiffInfo } from "/tiff.js";
-import { items, showImage, status } from "../../../wallpaper/src/state";
+import { items, showImage, status } from "../../../image-viewer/src/state";
 import { View } from "./View";
 import styles from "./ThumbGrid.module.css";
 

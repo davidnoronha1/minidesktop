@@ -1,4 +1,4 @@
-# md-wallpaper
+# md-image-viewer
 
 Images fill the viewer with Library and Tools in its toolbar. **Tools** shows navigation, zoom, fullscreen, crop and wallpaper layout controls. Keyboard shortcuts work in both modes.
 
@@ -7,8 +7,8 @@ A [minidesktop](../VISION.md) image viewer that also shows how a picture looks a
 ## Usage
 
 ```sh
-md-wallpaper                    # open the viewer, then "Open folder…"
-md-wallpaper ~/Pictures/sky.jpg # open one or more images read-only (also "Open with" from the file manager)
+md-image-viewer                    # open the viewer, then "Open folder…"
+md-image-viewer ~/Pictures/sky.jpg # open one or more images read-only (also "Open with" from the file manager)
 ```
 
 The launcher requests read-only access to the named images. It opens the whole batch in one
@@ -53,13 +53,13 @@ compiler.
 ## Layout
 
 - [Shared viewer launcher and install targets](../viewers)
-- `md-wallpaper.desktop`. Desktop entry and image MIME types.
+- `md-image-viewer.desktop`. Desktop entry and image MIME types.
 - `aerogel.cfg.json`. Daemon app ID and HTTP policy.
 - `src/main.tsx`. Mounts the viewer and opens launch files.
 - `src/state.ts`: what is shown (signals): the source, its images, the current one and the view. `src/open.ts`: everything that opens an image or a folder. `src/output.ts`: the screen size and background the layouts are drawn for.
 - `src/library.js`: folder handles, remembered folders (IndexedDB), file-input and dropped folders.
 - `web/tiff.js`, `web/tiff-worker.js`: TIFF decoding.
-- [`ui/wallpaper/`](../ui/wallpaper/). The viewer's components and their styles. `ViewerBar` is the viewer's toolbar and `Previews` draws the layouts.
+- [`ui/image-viewer/`](../ui/image-viewer/). The viewer's components and their styles. `ViewerBar` is the viewer's toolbar and `Previews` draws the layouts.
 - `@aerogel/ui`, in [`../aerogel/ui`](../aerogel/ui): the shared theme, title bar, start card, hooks and storage helpers. Everything else on the page is [Radix Themes](https://www.radix-ui.com/themes).
 - `web/imageinfo.js`: dimensions from the file header, byte formatting.
 - `web/layouts.js`: where each layout puts an image, and drawing it.

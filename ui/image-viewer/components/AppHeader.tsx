@@ -4,8 +4,8 @@ import { OpenFileActions } from "../../FileControls";
 import { ToolButton, ViewerControls } from "../../ViewerControls";
 import { TitleBar } from "@aerogel/ui";
 import { Button, Checkbox, DropdownMenu, Flex, Text } from "@radix-ui/themes";
-import { openRecent, pickFile, pickFolder } from "../../../wallpaper/src/open";
-import { index, item, items, recents, recursive, show, source, step, toolsOpen, view } from "../../../wallpaper/src/state";
+import { openRecent, pickFile, pickFolder } from "../../../image-viewer/src/open";
+import { index, item, items, recents, recursive, show, source, step, toolsOpen, view } from "../../../image-viewer/src/state";
 
 const Subfolders = () => (
   <Text as="label" id="recursive-wrap" size="2" title="Include images in subfolders">
@@ -62,7 +62,7 @@ function titles() {
   if (view.value === "wallpaper") return ["Wallpaper layouts", item.value?.name];
   if (view.value === "viewer") return [item.value?.name];
   if (view.value === "grid") return [source.value?.name, `${count} image${count === 1 ? "" : "s"}`];
-  return ["md-wallpaper"];
+  return ["md-image-viewer"];
 }
 
 export function AppHeader() {

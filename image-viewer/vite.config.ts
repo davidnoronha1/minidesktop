@@ -19,9 +19,9 @@ export default defineConfig({
         "/tiff.js",
       ],
       output: {
-        entryFileNames: "md-wallpaper.js",
+        entryFileNames: "md-image-viewer.js",
         chunkFileNames: "assets/[name].js",
-        assetFileNames: (info) => (info.name?.endsWith(".css") ? "md-wallpaper.css" : "assets/[name][extname]"),
+        assetFileNames: (info) => (info.name?.endsWith(".css") ? "md-image-viewer.css" : "assets/[name][extname]"),
       },
     },
   },

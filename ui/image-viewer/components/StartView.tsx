@@ -2,15 +2,15 @@ import { StartCard } from "@aerogel/ui";
 import { Box, Flex, Text } from "@radix-ui/themes";
 import { DropHelp, FileList, FolderPicker, OpenFileActions } from "../../FileControls";
 import { Notice } from "../../Notice";
-import { openInputFolder, openRecent, pickFile, pickFolder } from "../../../wallpaper/src/open";
-import { message, recents } from "../../../wallpaper/src/state";
+import { openInputFolder, openRecent, pickFile, pickFolder } from "../../../image-viewer/src/open";
+import { message, recents } from "../../../image-viewer/src/state";
 import { View } from "./View";
 
 export const StartView = () => (
   <View name="start">
     <Box m="auto" p="5">
       <StartCard
-        title="md-wallpaper"
+        title="md-image-viewer"
         titleId="start-title"
         subtitle="View an image and preview how it looks as a wallpaper."
         actions={

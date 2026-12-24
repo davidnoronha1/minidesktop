@@ -97,11 +97,11 @@ def pdf():
         daemon.check("launched PDF accepts ink", False)
 
 
-def wallpaper():
-    launcher = stage("md-wallpaper")
+def image_viewer():
+    launcher = stage("md-image-viewer")
     start(launcher)
     start_page = page(launcher.name)
-    start_page.wait("document.getElementById('start-file')", "wallpaper start screen")
+    start_page.wait("document.getElementById('start-file')", "image viewer start screen")
     daemon.check("empty image viewer opens in the daemon", True)
     close(start_page)
 
@@ -121,4 +121,4 @@ def wallpaper():
 
 
 if __name__ == "__main__":
-    daemon.run(*{"pdf": (pdf,), "wallpaper": (wallpaper,), "both": (pdf, wallpaper)}[sys.argv[1]])
+    daemon.run(*{"pdf": (pdf,), "image-viewer": (image_viewer,), "both": (pdf, image_viewer)}[sys.argv[1]])

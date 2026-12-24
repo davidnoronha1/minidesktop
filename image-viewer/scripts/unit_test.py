@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""JS unit tests for md-wallpaper, run in headless Chromium: where each layout puts an image, what is
+"""JS unit tests for md-image-viewer, run in headless Chromium: where each layout puts an image, what is
 drawn, the header parser and the small formatting helpers.
 """
 

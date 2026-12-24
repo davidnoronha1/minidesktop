@@ -15,7 +15,7 @@ function worker(name) {
   if (!workers[name]) {
     workers[name] = new Worker("/tiff-worker.js", { type: "module" });
     workers[name].onmessage = ({ data }) => pending.get(data.id)?.(data);
-    workers[name].onerror = (e) => console.error("md-wallpaper: TIFF worker failed", e.message);
+    workers[name].onerror = (e) => console.error("md-image-viewer: TIFF worker failed", e.message);
   }
   return workers[name];
 }

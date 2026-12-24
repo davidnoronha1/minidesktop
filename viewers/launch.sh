@@ -9,7 +9,7 @@ if [ "$name" = launch.sh ]; then
 fi
 
 case "$name" in
-    md-pdf|md-wallpaper|md-font) ;;
+    md-pdf|md-image-viewer|md-font) ;;
     *) printf 'Unknown viewer: %s\n' "$name" >&2; exit 2 ;;
 esac
 

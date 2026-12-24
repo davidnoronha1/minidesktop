@@ -1,5 +1,5 @@
 {
-  "name": "md-wallpaper",
+  "name": "md-image-viewer",
   "private": true,
   "type": "module",
   "scripts": {

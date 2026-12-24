@@ -1,6 +1,6 @@
 import { Flex, Select, Text, TextField } from "@radix-ui/themes";
 import { screenResolution } from "/screen.js";
-import { color, customSize, parseSize, PRESETS, resolution } from "../../../wallpaper/src/output";
+import { color, customSize, parseSize, PRESETS, resolution } from "../../../image-viewer/src/output";
 import styles from "./OutputControls.module.css";
 
 const times = (size: string) => size.replace("x", "×");

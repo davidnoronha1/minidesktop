@@ -2,7 +2,7 @@
 
 import { computed, effect, signal } from "@aerogel/ui/signals";
 import { screenResolution } from "/screen.js";
-import { defaultPreviewColor } from "../../ui/wallpaper/appearance";
+import { defaultPreviewColor } from "../../ui/image-viewer/appearance";
 
 export const PRESETS = [
   { size: "1920x1080", label: "1080p" },

@@ -2,8 +2,8 @@ import { neutralButton } from "../../controlStyles";
 import { Button, Separator, Text, TextField } from "@radix-ui/themes";
 import { Crop, Maximize } from "lucide-preact";
 import { ControlBar, ToolButton, viewerIcons } from "../../ViewerControls";
-import { show } from "../../../wallpaper/src/state";
-import type { ZoomPan } from "../../../wallpaper/src/components/useZoomPan";
+import { show } from "../../../image-viewer/src/state";
+import type { ZoomPan } from "../../../image-viewer/src/components/useZoomPan";
 
 const Zoom = ({ zoom }: { zoom: ZoomPan }) => (
   <>

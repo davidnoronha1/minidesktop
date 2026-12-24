@@ -1,6 +1,6 @@
 import { DesktopTheme } from "../DesktopTheme";
 import { FileDropTarget } from "../FileDropTarget";
-import { openDropped } from "../../wallpaper/src/open";
+import { openDropped } from "../../image-viewer/src/open";
 import { AppHeader } from "./components/AppHeader";
 import { StartView } from "./components/StartView";
 import { ThumbGrid } from "./components/ThumbGrid";
