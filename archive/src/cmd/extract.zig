@@ -59,7 +59,7 @@ pub fn run(allocator: Alloc, args: []const []const u8) !u8 {
     const dest_dir = switch (mode) {
         .here => folder,
         .to => to_dir orelse if (no_dialog) "." else dir: {
-            picked = dialog.fileSelect(allocator, "Extract to folder", true, false, null);
+            picked = dialog.selectFolder(allocator, "Extract to folder");
             break :dir picked orelse return 1; // cancelled
         },
     };
@@ -102,7 +102,7 @@ fn extractArchive(allocator: Alloc, arc: *sz.Archive, dest_dir: []const u8, mode
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
     const plan = try prepare(arena.allocator(), arc.entries, pw.archive_path, dest_dir, mode);
-    defer _ = c.close(plan.root_fd);
+    defer plan.root.close(zutil.io);
 
     var total_bytes: u64 = 0;
     for (plan.indices) |idx| {
@@ -113,7 +113,7 @@ fn extractArchive(allocator: Alloc, arc: *sz.Archive, dest_dir: []const u8, mode
     var cancel_flag: i32 = 0;
     var sink: Sink = .{
         .allocator = allocator,
-        .root_fd = plan.root_fd,
+        .root = plan.root,
         .entries = arc.entries,
         .dest_paths = plan.dest_paths,
         .total_bytes = total_bytes,
@@ -148,7 +148,7 @@ fn extractArchive(allocator: Alloc, arc: *sz.Archive, dest_dir: []const u8, mode
 }
 
 const Plan = struct {
-    root_fd: i32,
+    root: std.Io.Dir,
     dest_paths: []const ?[]const u8, // per entry, null if skipped
     indices: []const u32,
 };
@@ -156,9 +156,8 @@ const Plan = struct {
 /// Decides where every entry goes without overwriting anything, and creates the
 /// directories and safe symlinks; files are created as their data arrives.
 fn prepare(arena: Alloc, entries: []const sz.Entry, archive_path: []const u8, dest_dir: []const u8, mode: Mode) !Plan {
-    try zutil.makePath(dest_dir, 0o755);
-    const dest_fd = try zutil.openDir(arena, dest_dir);
-    defer _ = c.close(dest_fd);
+    var dest = try std.Io.Dir.cwd().createDirPathOpen(zutil.io, dest_dir, .{});
+    defer dest.close(zutil.io);
 
     // Top-level names and what they are renamed to.
     var tops: std.array_hash_map.String([]const u8) = .empty;
@@ -173,48 +172,47 @@ fn prepare(arena: Alloc, entries: []const sz.Entry, archive_path: []const u8, de
     var root_path = dest_dir;
     if (mode == .here and tops.count() > 1) {
         const stem = volume.archiveStem(archive_path);
-        root_path = try createDirClashFree(arena, dest_fd, dest_dir, if (stem.len > 0) stem else "archive");
+        root_path = try createDirClashFree(arena, dest, dest_dir, if (stem.len > 0) stem else "archive");
     } else {
-        for (tops.keys(), tops.values()) |top, *renamed| renamed.* = try zutil.nonClashName(arena, dest_fd, top);
+        for (tops.keys(), tops.values()) |top, *renamed| renamed.* = try zutil.nonClashName(arena, dest, top);
     }
-    const root_fd = try zutil.openDir(arena, root_path);
-    errdefer _ = c.close(root_fd);
+    var root = try std.Io.Dir.cwd().openDir(zutil.io, root_path, .{});
+    errdefer root.close(zutil.io);
 
     const dest_paths = try arena.alloc(?[]const u8, entries.len);
     var indices: std.ArrayList(u32) = .empty;
-    for (entries, dest_paths, 0..) |e, *dest, idx| {
-        dest.* = null;
+    for (entries, dest_paths, 0..) |e, *dest_path, idx| {
+        dest_path.* = null;
         if (e.unsafe_path or e.path.len == 0) continue;
         if (e.size > safety.Limits.max_single_entry_size) continue;
         const top = std.mem.sliceTo(e.path, '/');
-        dest.* = try std.mem.concat(arena, u8, &.{ tops.get(top).?, e.path[top.len..] });
+        dest_path.* = try std.mem.concat(arena, u8, &.{ tops.get(top).?, e.path[top.len..] });
         try indices.append(arena, @intCast(idx));
     }
     if (indices.items.len == 0) return error.NoSafeEntries;
 
-    for (entries, dest_paths) |e, dest| {
-        const rel = dest orelse continue;
+    for (entries, dest_paths) |e, dest_path| {
+        const rel = dest_path orelse continue;
         if (e.is_dir) {
-            safety.ensureDirBeneath(root_fd, rel) catch {};
+            safety.ensureDirBeneath(root, rel) catch {};
         } else if (e.is_symlink and safeSymlinkTarget(rel, e.symlink_target)) {
-            const rel_z = try arena.dupeSentinel(u8, rel, 0);
-            const target_z = try arena.dupeSentinel(u8, e.symlink_target, 0);
-            safety.ensureDirBeneath(root_fd, std.fs.path.dirname(rel) orelse "") catch continue;
-            _ = c.symlinkat(target_z.ptr, root_fd, rel_z.ptr);
+            safety.ensureDirBeneath(root, std.fs.path.dirname(rel) orelse "") catch continue;
+            root.symLink(zutil.io, e.symlink_target, rel, .{}) catch {};
         }
     }
 
-    return .{ .root_fd = root_fd, .dest_paths = dest_paths, .indices = indices.items };
+    return .{ .root = root, .dest_paths = dest_paths, .indices = indices.items };
 }
 
 /// Creates a new directory named after `base_name` in the parent and returns its path.
-fn createDirClashFree(arena: Alloc, parent_fd: i32, parent_path: []const u8, base_name: []const u8) ![]u8 {
+fn createDirClashFree(arena: Alloc, parent: std.Io.Dir, parent_path: []const u8, base_name: []const u8) ![]u8 {
     for (0..zutil.max_clashes) |i| {
         const cand = try zutil.clashCandidate(arena, base_name, i);
-        if (c.mkdirat(parent_fd, cand.ptr, 0o755) == 0) {
-            return std.fmt.allocPrint(arena, "{s}/{s}", .{ parent_path, cand });
-        }
-        if (std.c._errno().* != c.EEXIST) return error.MkdirFailed;
+        parent.createDir(zutil.io, cand, .fromMode(0o755)) catch |err| switch (err) {
+            error.PathAlreadyExists => continue,
+            else => return err,
+        };
+        return std.fmt.allocPrint(arena, "{s}/{s}", .{ parent_path, cand });
     }
     return error.NameConflict;
 }
@@ -238,14 +236,14 @@ fn safeSymlinkTarget(link_rel: []const u8, target: []const u8) bool {
     return true;
 }
 
-/// Writes decoded data to files beneath `root_fd`.
+/// Writes decoded data to files beneath `root`.
 const Sink = struct {
     allocator: Alloc,
-    root_fd: i32,
+    root: std.Io.Dir,
     entries: []const sz.Entry,
     dest_paths: []const ?[]const u8,
     current_idx: ?u32 = null,
-    current_fd: i32 = -1,
+    current: ?std.Io.File = null,
     failed: bool = false,
     wrong_password: bool = false,
     bytes_written: u64 = 0,
@@ -254,8 +252,8 @@ const Sink = struct {
     cancel_flag: *volatile i32,
 
     fn closeCurrent(self: *Sink) void {
-        if (self.current_fd >= 0) _ = c.close(self.current_fd);
-        self.current_fd = -1;
+        if (self.current) |file| file.close(zutil.io);
+        self.current = null;
         self.current_idx = null;
     }
 
@@ -278,11 +276,11 @@ const Sink = struct {
 
         if (self.current_idx != index) {
             self.closeCurrent();
-            self.current_fd = safety.openFileBeneathNoFollow(self.allocator, self.root_fd, rel) catch return self.fail();
+            self.current = safety.createFileBeneath(self.allocator, self.root, rel) catch return self.fail();
             self.current_idx = index;
         }
 
-        if (!zutil.writeAll(self.current_fd, data)) return self.fail();
+        self.current.?.writeStreamingAll(zutil.io, data) catch return self.fail();
         self.bytes_written += data.len;
         if (self.progress) |p| {
             p.setFraction(self.bytes_written, self.total_bytes);
@@ -303,9 +301,8 @@ const Sink = struct {
         if (had_stream) return true;
         // Zero-length files get no data, so create them here.
         const rel = self.filePath(index) orelse return true;
-        const fd = safety.openFileBeneathNoFollow(self.allocator, self.root_fd, rel) catch return self.fail();
-        _ = c.fchmod(fd, 0o644);
-        _ = c.close(fd);
+        const file = safety.createFileBeneath(self.allocator, self.root, rel) catch return self.fail();
+        file.close(zutil.io);
         return true;
     }
 };

@@ -2,13 +2,12 @@
 //
 // libfuse owns the kernel protocol, the fusermount3 mount, request decoding and the
 // worker threads. This file owns the archive tree and the per-operation replies.
-// Every mutating operation replies EROFS.
+// The mount is read-only, so the kernel refuses every change itself.
 
 const std = @import("std");
 const cache_mod = @import("cache.zig");
 const safety = @import("safety.zig");
 const sz = @import("sevenzip.zig");
-const sync = @import("sync.zig");
 const fuse_mount = @import("fuse_mount.zig");
 const zutil = @import("zutil.zig");
 
@@ -92,19 +91,16 @@ pub const FuseServer = struct {
         const mp_dup = try allocator.dupe(u8, mountpoint);
         errdefer allocator.free(mp_dup);
 
-        var ts: c.struct_timespec = undefined;
-        _ = c.clock_gettime(c.CLOCK_REALTIME, &ts);
-
         self.* = .{
             .allocator = allocator,
             .mountpoint = mp_dup,
             .uid = @intCast(c.getuid()),
             .gid = @intCast(c.getgid()),
-            .now_sec = ts.tv_sec,
+            .now_sec = std.Io.Timestamp.now(zutil.io, .real).toSeconds(),
             .cache = cm,
             .opts = opts,
         };
-        self.last_activity_ms.store(sync.monotonicMs(), .release);
+        self.last_activity_ms.store(zutil.nowMs(), .release);
 
         // Slot 0 unused so inode IDs == indices (root = FUSE_ROOT_ID = 1)
         const dummy = try self.createInode(0, "", .dir, 0o555 | S_IFDIR);
@@ -405,12 +401,11 @@ const EINVAL: c_int = @intCast(c.EINVAL);
 const EIO: c_int = @intCast(c.EIO);
 const EINTR: c_int = @intCast(c.EINTR);
 const EACCES: c_int = @intCast(c.EACCES);
-const EROFS: c_int = @intCast(c.EROFS);
 const ENODATA: c_int = @intCast(c.ENODATA);
 
 fn serverOf(req: c.fuse_req_t) *FuseServer {
     const s: *FuseServer = @ptrCast(@alignCast(c.fuse_req_userdata(req)));
-    s.last_activity_ms.store(sync.monotonicMs(), .release);
+    s.last_activity_ms.store(zutil.nowMs(), .release);
     return s;
 }
 
@@ -480,11 +475,8 @@ fn opReaddirplus(req: c.fuse_req_t, ino: c.fuse_ino_t, size: usize, off: c.off_t
 }
 
 fn opOpen(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
+    _ = fi;
     const s = serverOf(req);
-    const acc = @as(u32, @bitCast(c.md_open_flags(fi))) & @as(u32, @intCast(c.O_ACCMODE));
-    if (acc == @as(u32, @intCast(c.O_WRONLY)) or acc == @as(u32, @intCast(c.O_RDWR))) {
-        return replyErr(req, EROFS);
-    }
     const node = s.getInode(ino) orelse return replyErr(req, ENOENT);
     if (node.kind == .dir) return replyErr(req, EISDIR);
     _ = c.md_reply_open(req, node.id, @intFromBool(node.has_size), @intFromBool(!node.has_size), 0);
@@ -515,13 +507,6 @@ fn opStatfs(req: c.fuse_req_t, ino: c.fuse_ino_t) callconv(.c) void {
     _ = c.fuse_reply_statfs(req, &sv);
 }
 
-fn opAccess(req: c.fuse_req_t, ino: c.fuse_ino_t, mask: c_int) callconv(.c) void {
-    _ = ino;
-    _ = serverOf(req);
-    if ((mask & @as(c_int, @intCast(c.W_OK))) != 0) return replyErr(req, EROFS);
-    replyErr(req, 0);
-}
-
 fn opGetxattr(req: c.fuse_req_t, ino: c.fuse_ino_t, name: [*c]const u8, size: usize) callconv(.c) void {
     _ = ino;
     _ = name;
@@ -540,113 +525,6 @@ fn opListxattr(req: c.fuse_req_t, ino: c.fuse_ino_t, size: usize) callconv(.c) v
     }
 }
 
-// Read-only filesystem: every mutating operation replies EROFS.
-fn opWrite(req: c.fuse_req_t, ino: c.fuse_ino_t, buf: [*c]const u8, size: usize, off: c.off_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
-    _ = ino;
-    _ = buf;
-    _ = size;
-    _ = off;
-    _ = fi;
-    replyErr(req, EROFS);
-}
-
-fn opSetattr(req: c.fuse_req_t, ino: c.fuse_ino_t, attr: [*c]c.struct_stat, to_set: c_int, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
-    _ = ino;
-    _ = attr;
-    _ = to_set;
-    _ = fi;
-    replyErr(req, EROFS);
-}
-
-fn opMkdir(req: c.fuse_req_t, parent: c.fuse_ino_t, name: [*c]const u8, mode: c.mode_t) callconv(.c) void {
-    _ = parent;
-    _ = name;
-    _ = mode;
-    replyErr(req, EROFS);
-}
-
-fn opMknod(req: c.fuse_req_t, parent: c.fuse_ino_t, name: [*c]const u8, mode: c.mode_t, rdev: c.dev_t) callconv(.c) void {
-    _ = parent;
-    _ = name;
-    _ = mode;
-    _ = rdev;
-    replyErr(req, EROFS);
-}
-
-fn opSymlink(req: c.fuse_req_t, link: [*c]const u8, parent: c.fuse_ino_t, name: [*c]const u8) callconv(.c) void {
-    _ = link;
-    _ = parent;
-    _ = name;
-    replyErr(req, EROFS);
-}
-
-fn opUnlink(req: c.fuse_req_t, parent: c.fuse_ino_t, name: [*c]const u8) callconv(.c) void {
-    _ = parent;
-    _ = name;
-    replyErr(req, EROFS);
-}
-
-fn opRmdir(req: c.fuse_req_t, parent: c.fuse_ino_t, name: [*c]const u8) callconv(.c) void {
-    _ = parent;
-    _ = name;
-    replyErr(req, EROFS);
-}
-
-fn opRename(req: c.fuse_req_t, parent: c.fuse_ino_t, name: [*c]const u8, newparent: c.fuse_ino_t, newname: [*c]const u8, flags: c_uint) callconv(.c) void {
-    _ = parent;
-    _ = name;
-    _ = newparent;
-    _ = newname;
-    _ = flags;
-    replyErr(req, EROFS);
-}
-
-fn opLink(req: c.fuse_req_t, ino: c.fuse_ino_t, newparent: c.fuse_ino_t, newname: [*c]const u8) callconv(.c) void {
-    _ = ino;
-    _ = newparent;
-    _ = newname;
-    replyErr(req, EROFS);
-}
-
-fn opCreate(req: c.fuse_req_t, parent: c.fuse_ino_t, name: [*c]const u8, mode: c.mode_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
-    _ = parent;
-    _ = name;
-    _ = mode;
-    _ = fi;
-    replyErr(req, EROFS);
-}
-
-fn opFallocate(req: c.fuse_req_t, ino: c.fuse_ino_t, mode: c_int, offset: c.off_t, length: c.off_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
-    _ = ino;
-    _ = mode;
-    _ = offset;
-    _ = length;
-    _ = fi;
-    replyErr(req, EROFS);
-}
-
-fn opSetxattr(req: c.fuse_req_t, ino: c.fuse_ino_t, name: [*c]const u8, value: [*c]const u8, size: usize, flags: c_int) callconv(.c) void {
-    _ = ino;
-    _ = name;
-    _ = value;
-    _ = size;
-    _ = flags;
-    replyErr(req, EROFS);
-}
-
-fn opRemovexattr(req: c.fuse_req_t, ino: c.fuse_ino_t, name: [*c]const u8) callconv(.c) void {
-    _ = ino;
-    _ = name;
-    replyErr(req, EROFS);
-}
-
-fn opTmpfile(req: c.fuse_req_t, parent: c.fuse_ino_t, mode: c.mode_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
-    _ = parent;
-    _ = mode;
-    _ = fi;
-    replyErr(req, EROFS);
-}
-
 fn lowlevelOps() c.struct_fuse_lowlevel_ops {
     var ops = std.mem.zeroes(c.struct_fuse_lowlevel_ops);
     ops.destroy = opDestroy;
@@ -662,23 +540,8 @@ fn lowlevelOps() c.struct_fuse_lowlevel_ops {
     ops.releasedir = opRelease;
     ops.flush = opRelease;
     ops.statfs = opStatfs;
-    ops.access = opAccess;
     ops.getxattr = opGetxattr;
     ops.listxattr = opListxattr;
-    ops.write = opWrite;
-    ops.setattr = opSetattr;
-    ops.mkdir = opMkdir;
-    ops.mknod = opMknod;
-    ops.symlink = opSymlink;
-    ops.unlink = opUnlink;
-    ops.rmdir = opRmdir;
-    ops.rename = opRename;
-    ops.link = opLink;
-    ops.create = opCreate;
-    ops.fallocate = opFallocate;
-    ops.setxattr = opSetxattr;
-    ops.removexattr = opRemovexattr;
-    ops.tmpfile = opTmpfile;
     return ops;
 }
 
@@ -687,10 +550,9 @@ fn lowlevelOps() c.struct_fuse_lowlevel_ops {
 fn idleWatchdog(self: *FuseServer) void {
     const limit_ms: i64 = @intCast(self.opts.idle_timeout_sec * 1000);
     while (!self.stopping.load(.acquire)) {
-        var ts = c.struct_timespec{ .tv_sec = 0, .tv_nsec = 100_000_000 };
-        _ = c.nanosleep(&ts, null);
+        zutil.sleepMs(100);
         if (self.stopping.load(.acquire)) return;
-        if (sync.monotonicMs() - self.last_activity_ms.load(.acquire) >= limit_ms) {
+        if (zutil.nowMs() - self.last_activity_ms.load(.acquire) >= limit_ms) {
             fuse_mount.unmount(self.allocator, self.mountpoint, true) catch {};
             self.stopping.store(true, .release);
             if (self.session) |se| c.fuse_session_exit(se);

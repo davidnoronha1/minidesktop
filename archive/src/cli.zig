@@ -35,15 +35,18 @@ pub const Args = struct {
 };
 
 pub fn stderrPrint(comptime fmt: []const u8, args: anytype) void {
-    var buf: [4096]u8 = undefined;
-    const msg = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    _ = zutil.writeAll(c.STDERR_FILENO, msg);
+    print(.stderr(), fmt, args);
 }
 
 pub fn stdoutPrint(comptime fmt: []const u8, args: anytype) void {
-    var buf: [8192]u8 = undefined;
-    const msg = std.fmt.bufPrint(&buf, fmt, args) catch return;
-    _ = zutil.writeAll(c.STDOUT_FILENO, msg);
+    print(.stdout(), fmt, args);
+}
+
+fn print(file: std.Io.File, comptime fmt: []const u8, args: anytype) void {
+    var buf: [4096]u8 = undefined;
+    var writer = file.writerStreaming(zutil.io, &buf);
+    writer.interface.print(fmt, args) catch return;
+    writer.interface.flush() catch return;
 }
 
 /// Reports an error on stderr with --no-dialog, otherwise in a dialog.

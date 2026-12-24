@@ -77,115 +77,61 @@ pub fn sanitizeMountLabel(allocator: std.mem.Allocator, raw: []const u8) ![]u8 {
     return try out.toOwnedSlice(allocator);
 }
 
-/// openat2(2) argument block (std has the syscall number but no wrapper).
+/// openat2(2) argument block (std has the syscall number but no wrapper, and its own
+/// `resolve_beneath` does nothing on Linux).
 const open_how = extern struct {
     flags: u64,
     mode: u64,
     resolve: u64,
+
+    const no_symlinks = 0x04;
+    const beneath = 0x08;
 };
 
-const RESOLVE_NO_SYMLINKS: u64 = 0x04;
-const RESOLVE_BENEATH: u64 = 0x08;
-
-const c = @import("c");
-
-/// Opens `rel_path` strictly beneath `dirfd`, refusing to follow any symlink along
-/// the path or escape via `..`. Uses openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)
-/// with a component-by-component openat(O_NOFOLLOW) fallback.
-pub fn openFileBeneathNoFollow(
-    allocator: std.mem.Allocator,
-    dirfd: i32,
-    rel_path: []const u8,
-) !i32 {
+/// Creates or empties the file `rel_path` strictly beneath `root`, and the directories it is in,
+/// refusing to follow any symlink along the path or escape via `..`. Needs Linux 5.6.
+pub fn createFileBeneath(allocator: std.mem.Allocator, root: std.Io.Dir, rel_path: []const u8) !std.Io.File {
     const clean = try sanitizeEntryPath(allocator, rel_path);
     defer allocator.free(clean);
-
-    if (std.mem.lastIndexOfScalar(u8, clean, '/')) |slash| {
-        try ensureDirBeneath(dirfd, clean[0..slash]);
-    }
+    try ensureDirBeneath(root, std.fs.path.dirname(clean) orelse "");
 
     const path_z = try allocator.dupeSentinel(u8, clean, 0);
     defer allocator.free(path_z);
-
-    const flags: u64 = @intCast(c.O_WRONLY | c.O_CREAT | c.O_TRUNC | c.O_CLOEXEC | c.O_NOFOLLOW);
-    const how = open_how{
-        .flags = flags,
+    const flags: linux.O = .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true, .NOFOLLOW = true };
+    const how: open_how = .{
+        .flags = @as(u32, @bitCast(flags)),
         .mode = 0o644,
-        .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS,
+        .resolve = open_how.beneath | open_how.no_symlinks,
     };
-    const rc: isize = @bitCast(linux.syscall4(
+    const rc = linux.syscall4(
         .openat2,
-        @bitCast(@as(isize, dirfd)),
+        @bitCast(@as(isize, root.handle)),
         @intFromPtr(path_z.ptr),
         @intFromPtr(&how),
         @sizeOf(open_how),
-    ));
-    const r: i32 = @intCast(rc);
-    if (r >= 0) return r;
-    if (r != -c.ENOSYS) {
-        return switch (-r) {
-            c.ELOOP, c.EXDEV => error.UnsafePath,
-            c.EISDIR => error.IsDir,
-            c.EACCES, c.EPERM => error.AccessDenied,
-            c.ENOENT => error.FileNotFound,
-            else => error.IoError,
-        };
-    }
-
-    // Fallback: walk directory components with openat(O_NOFOLLOW | O_DIRECTORY)
-    var cur_fd = dirfd;
-    var owned = false;
-    defer if (owned) {
-        _ = c.close(cur_fd);
+    );
+    return switch (linux.errno(rc)) {
+        .SUCCESS => .{ .handle = @intCast(rc), .flags = .{ .nonblocking = false } },
+        .LOOP, .XDEV => error.UnsafePath,
+        .ISDIR => error.IsDir,
+        .ACCES, .PERM => error.AccessDenied,
+        .NOENT => error.FileNotFound,
+        else => error.IoError,
     };
-
-    var it = std.mem.splitScalar(u8, clean, '/');
-    var prev = it.next() orelse return error.EmptyPath;
-    while (it.next()) |next| {
-        const seg_z = try allocator.dupeSentinel(u8, prev, 0);
-        defer allocator.free(seg_z);
-        const nxt_fd = c.openat(cur_fd, seg_z.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
-        if (nxt_fd < 0) return error.UnsafePath;
-        if (owned) _ = c.close(cur_fd);
-        cur_fd = nxt_fd;
-        owned = true;
-        prev = next;
-    }
-
-    const leaf_z = try allocator.dupeSentinel(u8, prev, 0);
-    defer allocator.free(leaf_z);
-    const fd = c.openat(cur_fd, leaf_z.ptr, c.O_WRONLY | c.O_CREAT | c.O_TRUNC | c.O_NOFOLLOW | c.O_CLOEXEC, @as(c_uint, 0o644));
-    if (fd < 0) return error.UnsafePath;
-    return fd;
 }
 
-pub fn ensureDirBeneath(dirfd: i32, rel_path: []const u8) !void {
-    if (rel_path.len == 0) return;
-    var cur_fd = dirfd;
-    var owned = false;
-    defer if (owned) {
-        _ = c.close(cur_fd);
-    };
-
-    var it = std.mem.splitScalar(u8, rel_path, '/');
-    while (it.next()) |seg| {
-        if (seg.len == 0 or std.mem.eql(u8, seg, ".")) continue;
-        if (std.mem.eql(u8, seg, "..")) return error.UnsafePath;
-        var seg_buf: [256]u8 = undefined;
-        if (seg.len >= seg_buf.len) return error.PathTooLong;
-        @memcpy(seg_buf[0..seg.len], seg);
-        seg_buf[seg.len] = 0;
-        const seg_z: [*:0]const u8 = @ptrCast(&seg_buf);
-
-        const mk = c.mkdirat(cur_fd, seg_z, 0o755);
-        if (mk != 0 and std.c._errno().* != c.EEXIST) {
-            return error.IoError;
-        }
-        const nxt = c.openat(cur_fd, seg_z, c.O_RDONLY | c.O_DIRECTORY | c.O_NOFOLLOW | c.O_CLOEXEC);
-        if (nxt < 0) return error.UnsafePath;
-        if (owned) _ = c.close(cur_fd);
-        cur_fd = nxt;
-        owned = true;
+/// Creates the directory `rel_path` beneath `root` without following symlinks.
+pub fn ensureDirBeneath(root: std.Io.Dir, rel_path: []const u8) !void {
+    const io = @import("zutil.zig").io;
+    var dir = root;
+    defer if (dir.handle != root.handle) dir.close(io);
+    var it = std.mem.tokenizeScalar(u8, rel_path, '/');
+    while (it.next()) |name| {
+        if (std.mem.eql(u8, name, "..")) return error.UnsafePath;
+        dir.createDir(io, name, .fromMode(0o755)) catch |err| if (err != error.PathAlreadyExists) return err;
+        const next = dir.openDir(io, name, .{ .follow_symlinks = false }) catch return error.UnsafePath;
+        if (dir.handle != root.handle) dir.close(io);
+        dir = next;
     }
 }
 

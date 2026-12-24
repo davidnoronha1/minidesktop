@@ -5,8 +5,6 @@ const fuse_mount = @import("../fuse_mount.zig");
 const volume = @import("../volume.zig");
 const zutil = @import("../zutil.zig");
 
-const c = @import("c");
-
 const Alloc = std.mem.Allocator;
 
 const Option = enum { @"--idle-timeout" };
@@ -64,36 +62,22 @@ fn openOne(allocator: Alloc, path: []const u8, idle_timeout_sec: u64) !void {
         return e;
     };
     if (status != .mounted_alive) {
-        const daemon_pid = mount.spawnDaemon(allocator, archive_real, idle_timeout_sec, mount.default_cache_cap_mb) catch |e| {
+        const daemon = mount.spawnDaemon(allocator, archive_real, idle_timeout_sec, mount.default_cache_cap_mb) catch |e| {
             cli.stderrPrint("md-archive open: failed to start mount daemon\n", .{});
             return e;
         };
-        if (!mount.waitUntilReady(allocator, mountpoint, daemon_pid)) {
+        if (!mount.waitUntilReady(allocator, mountpoint, daemon)) {
             cli.stderrPrint("md-archive open: mount did not become ready ({s})\n", .{mountpoint});
             cli.report(allocator, false, "Failed to mount {s}\n(is fusermount3 installed?)", .{zutil.basename(path)});
             return error.MountNotReady;
         }
     }
-    launchThunar(allocator, mountpoint);
+    showFolder(mountpoint);
 }
 
-fn launchThunar(allocator: Alloc, mountpoint: []const u8) void {
-    const mp_z = allocator.dupeSentinel(u8, mountpoint, 0) catch return;
-    defer allocator.free(mp_z);
-    const pid = c.fork();
-    if (pid < 0) return;
-    if (pid == 0) {
-        _ = c.setsid();
-        const pid2 = c.fork();
-        if (pid2 < 0) c._exit(127);
-        if (pid2 > 0) c._exit(0);
-        // So the caller never blocks on Thunar holding its pipes.
-        mount.detachStdio();
-        for ([_][*:0]const u8{ "thunar", "xdg-open" }) |prog| {
-            var argv = [_:null]?[*:0]const u8{ prog, mp_z.ptr };
-            _ = c.execvp(prog, @ptrCast(&argv));
-        }
-        c._exit(127);
+fn showFolder(path: []const u8) void {
+    for ([_][]const u8{ "thunar", "xdg-open" }) |program| {
+        _ = zutil.spawnDetached(&.{ program, path }) catch continue;
+        return;
     }
-    _ = c.waitpid(pid, null, 0);
 }

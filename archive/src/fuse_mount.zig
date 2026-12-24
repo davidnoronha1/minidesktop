@@ -1,7 +1,8 @@
-// Mountpoint naming, mount status detection (mountinfo + ENOTCONN), stale mount cleanup
+// Mountpoint naming, mount status detection, stale mount cleanup
 // and fusermount3-based unmount. Mounting itself is done by libfuse (see fuse_fs.zig).
 
 const std = @import("std");
+const linux = std.os.linux;
 const zutil = @import("zutil.zig");
 const safety = @import("safety.zig");
 
@@ -44,96 +45,40 @@ pub fn defaultCacheDir(allocator: std.mem.Allocator, mountpoint: []const u8) ![]
 }
 
 pub fn realpathAlloc(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
-    const z = try allocator.dupeSentinel(u8, path, 0);
-    defer allocator.free(z);
-    const rp = c.realpath(z.ptr, null) orelse return error.FileNotFound;
-    defer c.free(rp);
-    return allocator.dupe(u8, std.mem.span(rp));
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const len = try std.Io.Dir.cwd().realPathFile(zutil.io, path, &buf);
+    return allocator.dupe(u8, buf[0..len]);
 }
 
-/// Checks if `mountpoint` is currently mounted (via /proc/self/mountinfo) and whether
-/// it is alive or stale (ENOTCONN).
-pub const MountStatus = enum { not_mounted, mounted_alive, mounted_stale };
+pub const MountStatus = enum {
+    not_mounted,
+    mounted_alive,
+    /// Its daemon has gone.
+    mounted_stale,
+};
 
-/// Unescapes mountinfo octal sequences (\040, \011, \012, \134).
-fn unescapeMountinfo(allocator: std.mem.Allocator, s: []const u8) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(allocator);
-    var i: usize = 0;
-    while (i < s.len) {
-        if (s[i] == '\\' and i + 3 < s.len) {
-            const oct = s[i + 1 .. i + 4];
-            if (std.fmt.parseInt(u8, oct, 8)) |byte| {
-                try out.append(allocator, byte);
-                i += 4;
-                continue;
-            } else |_| {}
-        }
-        try out.append(allocator, s[i]);
-        i += 1;
-    }
-    return try out.toOwnedSlice(allocator);
-}
+/// STATX_ATTR_MOUNT_ROOT. std's `STATX_ATTR` has it at the wrong bit (Zig 0.17.1).
+const mount_root: u64 = 0x2000;
 
 pub fn checkMountStatus(allocator: std.mem.Allocator, mountpoint: []const u8) MountStatus {
-    const fd = c.open("/proc/self/mountinfo", c.O_RDONLY | c.O_CLOEXEC);
-    if (fd < 0) return .not_mounted;
-    defer _ = c.close(fd);
-
-    var buf: [65536]u8 = undefined;
-    var content: std.ArrayList(u8) = .empty;
-    defer content.deinit(allocator);
-    while (true) {
-        const n = c.read(fd, &buf, buf.len);
-        if (n <= 0) break;
-        content.appendSlice(allocator, buf[0..@intCast(n)]) catch break;
-    }
-
-    var found = false;
-    var lines = std.mem.splitScalar(u8, content.items, '\n');
-    while (lines.next()) |line| {
-        if (line.len == 0) continue;
-        // mountinfo fields: id parent major:minor root mountpoint ...
-        var fields = std.mem.splitScalar(u8, line, ' ');
-        _ = fields.next();
-        _ = fields.next();
-        _ = fields.next();
-        _ = fields.next();
-        const mp_raw = fields.next() orelse continue;
-        const mp = unescapeMountinfo(allocator, mp_raw) catch continue;
-        defer allocator.free(mp);
-        if (std.mem.eql(u8, mp, mountpoint)) {
-            found = true;
-            break;
-        }
-    }
-    if (!found) return .not_mounted;
-
-    const mp_z = allocator.dupeSentinel(u8, mountpoint, 0) catch return .mounted_alive;
-    defer allocator.free(mp_z);
-    var st: c.struct_stat = undefined;
-    if (c.stat(mp_z.ptr, &st) != 0) {
-        if (std.c._errno().* == c.ENOTCONN) return .mounted_stale;
-    }
-    return .mounted_alive;
+    const path = allocator.dupeSentinel(u8, mountpoint, 0) catch return .not_mounted;
+    defer allocator.free(path);
+    var stat: linux.Statx = undefined;
+    // Asks the daemon: the kernel's cached answer would hide that it has gone.
+    return switch (linux.errno(linux.statx(linux.AT.FDCWD, path, linux.AT.STATX_FORCE_SYNC, .BASIC_STATS, &stat))) {
+        .SUCCESS => if (@as(u64, @bitCast(stat.attributes)) & mount_root != 0) .mounted_alive else .not_mounted,
+        .NOTCONN => .mounted_stale,
+        else => .not_mounted,
+    };
 }
 
-/// Unmounts `mountpoint` using fusermount3 (-u, falling back to -uz if lazy).
 pub fn unmount(allocator: std.mem.Allocator, mountpoint: []const u8, lazy: bool) !void {
-    const mp_z = try allocator.dupeSentinel(u8, mountpoint, 0);
-    defer allocator.free(mp_z);
-    const flag: [*:0]const u8 = if (lazy) "-uz" else "-u";
-
-    const pid = c.fork();
-    if (pid < 0) return error.ForkFailed;
-    if (pid == 0) {
-        var argv = [_:null]?[*:0]const u8{ "fusermount3", flag, mp_z.ptr };
-        _ = c.execvp("fusermount3", @ptrCast(&argv));
-        c._exit(127);
-    }
-    var wstatus: c_int = 0;
-    _ = c.waitpid(pid, &wstatus, 0);
-    if (zutil.exitCode(wstatus) != 0) return error.UnmountFailed;
+    const result = try std.process.run(allocator, zutil.io, .{
+        .argv = &.{ "fusermount3", if (lazy) "-uz" else "-u", mountpoint },
+    });
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    if (result.term != .exited or result.term.exited != 0) return error.UnmountFailed;
 }
 
 /// Cleans up a stale ENOTCONN mountpoint and ensures the directory exists.
@@ -143,13 +88,6 @@ pub fn prepareMountpoint(allocator: std.mem.Allocator, mountpoint: []const u8) !
     if (status == .mounted_stale) {
         unmount(allocator, mountpoint, true) catch {};
     }
-    zutil.makePath(mountpoint, 0o700) catch |err| {
-        if (err == error.StaleMount) {
-            unmount(allocator, mountpoint, true) catch {};
-            try zutil.makePath(mountpoint, 0o700);
-        } else {
-            return err;
-        }
-    };
+    _ = try std.Io.Dir.cwd().createDirPathStatus(zutil.io, mountpoint, .fromMode(0o700));
     return .not_mounted;
 }

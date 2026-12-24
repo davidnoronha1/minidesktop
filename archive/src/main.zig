@@ -38,7 +38,7 @@ fn usage() void {
         \\  --version        Show version
         \\
     ;
-    _ = zutil.writeAll(c.STDERR_FILENO, text);
+    cli.stderrPrint(text, .{});
 }
 
 fn help(_: std.mem.Allocator, _: []const []const u8) !u8 {
@@ -75,6 +75,7 @@ fn runCommand(name: []const u8, args: []const []const u8) u8 {
 }
 
 pub fn main(init: std.process.Init) !void {
+    zutil.io = init.io;
     _ = c.signal(c.SIGPIPE, c.SIG_IGN);
 
     const argv = try init.minimal.args.toSlice(init.arena.allocator());

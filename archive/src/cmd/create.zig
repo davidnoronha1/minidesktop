@@ -5,8 +5,6 @@ const sz = @import("../sevenzip.zig");
 const volume = @import("../volume.zig");
 const zutil = @import("../zutil.zig");
 
-const c = @import("c");
-
 const Alloc = std.mem.Allocator;
 
 const Option = enum {
@@ -69,7 +67,7 @@ pub fn run(allocator: Alloc, args: []const []const u8) !u8 {
         return 2;
     }
 
-    if (password_stdin) password_fd = c.STDIN_FILENO;
+    if (password_stdin) password_fd = std.posix.STDIN_FILENO;
     if (password_fd) |fd| spec.password = readPasswordFromFd(allocator, fd);
 
     const stem = volume.archiveStem(files.items[0]);
@@ -80,14 +78,13 @@ pub fn run(allocator: Alloc, args: []const []const u8) !u8 {
     const format = spec.format orelse "zip";
     const file_name = try withExtension(arena, spec.name orelse default_name, format);
 
-    try zutil.makePath(folder, 0o755);
     const out_path = blk: {
-        const dir_fd = zutil.openDir(arena, folder) catch {
+        var dir = std.Io.Dir.cwd().createDirPathOpen(zutil.io, folder, .{}) catch {
             cli.stderrPrint("md-archive create: cannot open folder '{s}'\n", .{folder});
             return 1;
         };
-        defer _ = c.close(dir_fd);
-        const free_name = zutil.nonClashName(arena, dir_fd, file_name) catch {
+        defer dir.close(zutil.io);
+        const free_name = zutil.nonClashName(arena, dir, file_name) catch {
             cli.stderrPrint("md-archive create: cannot choose output name\n", .{});
             return 1;
         };
@@ -136,7 +133,7 @@ pub fn run(allocator: Alloc, args: []const []const u8) !u8 {
                 const msg = if (detail.len > 0) detail else "Format is not supported for creation";
                 if (no_dialog) cli.stderrPrint("md-archive create: {s}\n", .{msg}) else dialog.showError(allocator, "md-archive", msg);
             },
-            error.Cancelled => _ = c.unlink(out_path.ptr), // partial output
+            error.Cancelled => std.Io.Dir.cwd().deleteFile(zutil.io, out_path) catch {}, // partial output
             else => cli.report(allocator, no_dialog, "Failed to create archive: {s}", .{@errorName(e)}),
         }
         return 1;
@@ -177,15 +174,10 @@ fn askSpec(allocator: Alloc, arena: Alloc, spec: *Spec, default_name: []const u8
 fn readPasswordFromFd(allocator: Alloc, fd: i32) ?[]u8 {
     var buf: [1024]u8 = undefined;
     defer std.crypto.secureZero(u8, &buf);
-    var total: usize = 0;
-    while (total < buf.len) {
-        const n = c.read(fd, buf[total..].ptr, buf.len - total);
-        if (n < 0 and std.c._errno().* == c.EINTR) continue;
-        if (n <= 0) break;
-        total += @intCast(n);
-        if (std.mem.indexOfScalar(u8, buf[0..total], '\n') != null) break;
-    }
-    const line = std.mem.trimEnd(u8, std.mem.sliceTo(buf[0..total], '\n'), "\r");
+    const file: std.Io.File = .{ .handle = fd, .flags = .{ .nonblocking = false } };
+    var reader = file.readerStreaming(zutil.io, &buf);
+    const first = (reader.interface.takeDelimiter('\n') catch return null) orelse return null;
+    const line = std.mem.trimEnd(u8, first, "\r");
     if (line.len == 0) return null;
     return allocator.dupe(u8, line) catch null;
 }
@@ -217,34 +209,37 @@ fn withExtension(arena: Alloc, name: []const u8, format: []const u8) ![]const u8
 
 /// Adds `fs_path`, and everything below it, as `arc_path`. Skips special files.
 fn collectPath(arena: Alloc, items: *std.ArrayList(sz.CreateItem), fs_path: []const u8, arc_path: []const u8) !void {
-    const fs_z = try arena.dupeSentinel(u8, fs_path, 0);
-    var st: c.struct_stat = undefined;
-    if (c.lstat(fs_z.ptr, &st) != 0) return error.StatFailed;
-
-    const is_dir = c.S_ISDIR(st.st_mode);
-    const is_symlink = c.S_ISLNK(st.st_mode);
-    if (!is_dir and !is_symlink and !c.S_ISREG(st.st_mode)) return;
-
+    const cwd = std.Io.Dir.cwd();
+    const st = try cwd.statFile(zutil.io, fs_path, .{ .follow_symlinks = false });
+    const file_type: u32 = switch (st.kind) {
+        .directory => std.posix.S.IFDIR,
+        .sym_link => std.posix.S.IFLNK,
+        .file => std.posix.S.IFREG,
+        else => return,
+    };
+    var target: [std.fs.max_path_bytes]u8 = undefined;
     try items.append(arena, .{
-        .symlink_target = if (is_symlink) zutil.readLink(arena, fs_path) catch return else null,
-        .fs_path = fs_z,
+        .symlink_target = if (st.kind == .sym_link)
+            try arena.dupeSentinel(u8, target[0..try cwd.readLink(zutil.io, fs_path, &target)], 0)
+        else
+            null,
+        .fs_path = try arena.dupeSentinel(u8, fs_path, 0),
         .arc_path = try arena.dupeSentinel(u8, arc_path, 0),
-        .size = if (is_dir or is_symlink) 0 else @intCast(st.st_size),
-        .mtime_sec = @intCast(st.st_mtim.tv_sec),
-        .mtime_nsec = @intCast(@max(0, st.st_mtim.tv_nsec)),
-        .posix_mode = @intCast(st.st_mode),
-        .is_dir = is_dir,
-        .is_symlink = is_symlink,
+        .size = if (st.kind == .file) st.size else 0,
+        .mtime_sec = @intCast(@divFloor(st.mtime.nanoseconds, std.time.ns_per_s)),
+        .mtime_nsec = @intCast(@mod(st.mtime.nanoseconds, std.time.ns_per_s)),
+        .posix_mode = file_type | (st.permissions.toMode() & 0o7777),
+        .is_dir = st.kind == .directory,
+        .is_symlink = st.kind == .sym_link,
     });
-    if (!is_dir) return;
+    if (st.kind != .directory) return;
 
-    const dir = c.opendir(fs_z.ptr) orelse return error.OpenDirFailed;
-    defer _ = c.closedir(dir);
-    while (c.readdir(dir)) |ent| {
-        const name = std.mem.sliceTo(@as([*:0]const u8, @ptrCast(&ent.*.d_name)), 0);
-        if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
-        const child_fs = try std.fmt.allocPrint(arena, "{s}/{s}", .{ fs_path, name });
-        const child_arc = try std.fmt.allocPrint(arena, "{s}/{s}", .{ arc_path, name });
+    var dir = try cwd.openDir(zutil.io, fs_path, .{ .iterate = true });
+    defer dir.close(zutil.io);
+    var it = dir.iterate();
+    while (try it.next(zutil.io)) |entry| {
+        const child_fs = try std.fmt.allocPrint(arena, "{s}/{s}", .{ fs_path, entry.name });
+        const child_arc = try std.fmt.allocPrint(arena, "{s}/{s}", .{ arc_path, entry.name });
         collectPath(arena, items, child_fs, child_arc) catch continue;
     }
 }

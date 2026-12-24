@@ -4,11 +4,8 @@ const dialog = @import("../dialog.zig");
 const fuse_fs = @import("../fuse_fs.zig");
 const fuse_mount = @import("../fuse_mount.zig");
 const safety = @import("../safety.zig");
-const sync = @import("../sync.zig");
 const sz = @import("../sevenzip.zig");
 const zutil = @import("../zutil.zig");
-
-const c = @import("c");
 
 const Alloc = std.mem.Allocator;
 
@@ -73,11 +70,11 @@ pub fn run(allocator: Alloc, args: []const []const u8) !u8 {
     if (status != .mounted_alive) {
         if (foreground) return serve(allocator, archive_real, mountpoint, idle_timeout_sec, cache_cap_mb);
 
-        const daemon_pid = spawnDaemon(allocator, archive_real, idle_timeout_sec, cache_cap_mb) catch {
+        const daemon = spawnDaemon(allocator, archive_real, idle_timeout_sec, cache_cap_mb) catch {
             cli.stderrPrint("md-archive: failed to start mount daemon\n", .{});
             return 1;
         };
-        if (!waitUntilReady(allocator, mountpoint, daemon_pid)) {
+        if (!waitUntilReady(allocator, mountpoint, daemon)) {
             cli.stderrPrint("md-archive: mount did not become ready: {s}\n", .{mountpoint});
             return 1;
         }
@@ -86,58 +83,34 @@ pub fn run(allocator: Alloc, args: []const []const u8) !u8 {
     return 0;
 }
 
-/// Starts `md-archive mount --foreground` in its own session.
-pub fn spawnDaemon(allocator: Alloc, archive_real: []const u8, idle_timeout_sec: u64, cache_cap_mb: u64) !c.pid_t {
-    const self_z = zutil.readLink(allocator, "/proc/self/exe") catch try allocator.dupeSentinel(u8, "md-archive", 0);
-    defer allocator.free(self_z);
-    const arch_z = try allocator.dupeSentinel(u8, archive_real, 0);
-    defer allocator.free(arch_z);
-
-    var timeout_buf: [32]u8 = undefined;
-    const timeout_s = std.fmt.bufPrintSentinel(&timeout_buf, "{d}", .{idle_timeout_sec}, 0) catch unreachable;
-    var cache_buf: [32]u8 = undefined;
-    const cache_s = std.fmt.bufPrintSentinel(&cache_buf, "{d}", .{cache_cap_mb}, 0) catch unreachable;
-
-    const pid = c.fork();
-    if (pid < 0) return error.ForkFailed;
-    if (pid == 0) {
-        _ = c.setsid();
-        detachStdio();
-        var argv = [_:null]?[*:0]const u8{
-            self_z.ptr,
-            "mount",
-            "--foreground",
-            "--idle-timeout",
-            timeout_s.ptr,
-            "--cache-cap-mb",
-            cache_s.ptr,
-            arch_z.ptr,
-        };
-        _ = c.execv(self_z.ptr, @ptrCast(&argv));
-        c._exit(127);
-    }
-    return pid;
+/// Starts `md-archive mount --foreground` on its own.
+pub fn spawnDaemon(allocator: Alloc, archive_real: []const u8, idle_timeout_sec: u64, cache_cap_mb: u64) !std.process.Child {
+    const exe = try std.process.executablePathAlloc(zutil.io, allocator);
+    defer allocator.free(exe);
+    var timeout: [32]u8 = undefined;
+    var cap: [32]u8 = undefined;
+    return zutil.spawnDetached(&.{
+        exe,
+        "mount",
+        "--foreground",
+        "--idle-timeout",
+        try std.fmt.bufPrint(&timeout, "{d}", .{idle_timeout_sec}),
+        "--cache-cap-mb",
+        try std.fmt.bufPrint(&cap, "{d}", .{cache_cap_mb}),
+        archive_real,
+    });
 }
 
 /// Waits up to 15 seconds for the daemon's mount, or until the daemon exits.
-pub fn waitUntilReady(allocator: Alloc, mountpoint: []const u8, daemon_pid: c.pid_t) bool {
-    const deadline = sync.monotonicMs() + 15000;
-    while (sync.monotonicMs() < deadline) {
+pub fn waitUntilReady(allocator: Alloc, mountpoint: []const u8, daemon: std.process.Child) bool {
+    var child = daemon;
+    const deadline = zutil.nowMs() + 15000;
+    while (zutil.nowMs() < deadline) {
         if (fuse_mount.checkMountStatus(allocator, mountpoint) == .mounted_alive) return true;
-        if (c.waitpid(daemon_pid, null, c.WNOHANG) == daemon_pid) break;
-        _ = c.usleep(50 * 1000);
+        if (zutil.exitCode(&child) != null) break;
+        zutil.sleepMs(50);
     }
     return fuse_mount.checkMountStatus(allocator, mountpoint) == .mounted_alive;
-}
-
-/// In a forked child: points stdin/stdout/stderr at /dev/null.
-pub fn detachStdio() void {
-    const devnull = c.open("/dev/null", c.O_RDWR);
-    if (devnull < 0) return;
-    _ = c.dup2(devnull, c.STDIN_FILENO);
-    _ = c.dup2(devnull, c.STDOUT_FILENO);
-    _ = c.dup2(devnull, c.STDERR_FILENO);
-    if (devnull > 2) _ = c.close(devnull);
 }
 
 /// Mounts the archive and serves it until it is unmounted or idle.
@@ -173,9 +146,7 @@ fn serve(allocator: Alloc, archive_real: []const u8, mountpoint: []const u8, idl
     if (fuse_mount.checkMountStatus(allocator, mountpoint) != .not_mounted) {
         fuse_mount.unmount(allocator, mountpoint, true) catch {};
     }
-    const mp_z = allocator.dupeSentinel(u8, mountpoint, 0) catch return 0;
-    defer allocator.free(mp_z);
-    _ = c.rmdir(mp_z.ptr); // only if empty
+    std.Io.Dir.cwd().deleteDir(zutil.io, mountpoint) catch {}; // only if empty
     return 0;
 }
 

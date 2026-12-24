@@ -10,7 +10,7 @@ const std = @import("std");
 const zutil = @import("zutil.zig");
 const sz = @import("sevenzip.zig");
 const safety = @import("safety.zig");
-const sync = @import("sync.zig");
+const io = &zutil.io;
 const dialog = @import("dialog.zig");
 
 const c = @import("c");
@@ -23,8 +23,8 @@ pub const EntryState = enum(u8) {
 };
 
 const EntrySlot = struct {
-    mu: sync.Mutex = .{},
-    cond: sync.Cond = .{},
+    mu: std.Io.Mutex = .init,
+    cond: std.Io.Condition = .init,
     state: EntryState = .idle,
     fd: i32 = -1,
     bytes_written: u64 = 0,
@@ -37,8 +37,8 @@ const EntrySlot = struct {
 };
 
 const BlockState = struct {
-    mu: sync.Mutex = .{},
-    cond: sync.Cond = .{},
+    mu: std.Io.Mutex = .init,
+    cond: std.Io.Condition = .init,
     running: bool = false,
     cancel_flag: i32 = 0,
 };
@@ -50,15 +50,15 @@ pub const CacheManager = struct {
     cache_cap: u64,
     slots: []EntrySlot,
     blocks: std.AutoHashMap(u32, *BlockState),
-    blocks_mu: sync.Mutex = .{},
-    evict_mu: sync.Mutex = .{},
+    blocks_mu: std.Io.Mutex = .init,
+    evict_mu: std.Io.Mutex = .init,
     total_cache_bytes: u64 = 0,
-    pw_mu: sync.Mutex = .{},
+    pw_mu: std.Io.Mutex = .init,
     cached_password: [1024]u8 = std.mem.zeroes([1024]u8),
     has_cached_password: bool = false,
     pw_failed_once: bool = false,
     shutting_down: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    workers_mu: sync.Mutex = .{},
+    workers_mu: std.Io.Mutex = .init,
     workers: std.ArrayList(std.Thread) = .empty,
 
     pub fn init(
@@ -68,7 +68,7 @@ pub const CacheManager = struct {
         cache_cap: u64,
         initial_password: ?[]const u8,
     ) !*CacheManager {
-        try zutil.makePath(cache_dir, 0o700);
+        _ = try std.Io.Dir.cwd().createDirPathStatus(zutil.io, cache_dir, .fromMode(0o700));
 
         const self = try allocator.create(CacheManager);
         errdefer allocator.destroy(self);
@@ -82,8 +82,6 @@ pub const CacheManager = struct {
                 .is_solid = e.is_solid or archive.is_chained_tar,
                 .block_index = if (archive.is_chained_tar) 0 else e.block_index,
             };
-            slots[i].mu.init();
-            slots[i].cond.init();
         }
 
         const path_dup = try allocator.dupe(u8, archive.path);
@@ -99,10 +97,6 @@ pub const CacheManager = struct {
             .slots = slots,
             .blocks = std.AutoHashMap(u32, *BlockState).init(allocator),
         };
-        self.blocks_mu.init();
-        self.evict_mu.init();
-        self.pw_mu.init();
-        self.workers_mu.init();
 
         if (initial_password) |pw| {
             const n = @min(pw.len, self.cached_password.len - 1);
@@ -118,55 +112,43 @@ pub const CacheManager = struct {
         self.shutting_down.store(true, .release);
 
         // Cancel all running solid blocks and wake waiting readers
-        self.blocks_mu.lock();
+        self.blocks_mu.lockUncancelable(io.*);
         var bit = self.blocks.valueIterator();
         while (bit.next()) |bp| {
             @atomicStore(i32, &bp.*.cancel_flag, 1, .release);
         }
-        self.blocks_mu.unlock();
+        self.blocks_mu.unlock(io.*);
 
         self.wakeAll();
 
         // Join all worker threads
-        self.workers_mu.lock();
+        self.workers_mu.lockUncancelable(io.*);
         const threads = self.workers.toOwnedSlice(self.allocator) catch &[_]std.Thread{};
-        self.workers_mu.unlock();
+        self.workers_mu.unlock(io.*);
         for (threads) |t| t.join();
         if (threads.len > 0) self.allocator.free(threads);
 
-        // Close & unlink cache files and destroy mutexes/conds
+        // Close & unlink cache files
         for (self.slots, 0..) |*s, i| {
             if (s.fd >= 0) {
                 _ = c.close(s.fd);
                 s.fd = -1;
             }
             self.unlinkSlotFile(@intCast(i));
-            s.cond.deinit();
-            s.mu.deinit();
         }
         self.allocator.free(self.slots);
 
         var bit2 = self.blocks.valueIterator();
         while (bit2.next()) |bp| {
-            bp.*.cond.deinit();
-            bp.*.mu.deinit();
             self.allocator.destroy(bp.*);
         }
         self.blocks.deinit();
 
         // Remove cache dir (best effort)
-        if (self.allocator.dupeSentinel(u8, self.cache_dir, 0)) |dz| {
-            _ = c.rmdir(dz.ptr);
-            self.allocator.free(dz);
-        } else |_| {}
+        std.Io.Dir.cwd().deleteDir(zutil.io, self.cache_dir) catch {};
 
         // Zero cached password in memory
         std.crypto.secureZero(u8, &self.cached_password);
-
-        self.workers_mu.deinit();
-        self.pw_mu.deinit();
-        self.evict_mu.deinit();
-        self.blocks_mu.deinit();
 
         self.allocator.free(self.cache_dir);
         self.allocator.free(self.archive_path);
@@ -192,8 +174,8 @@ pub const CacheManager = struct {
     }
 
     fn accountBytes(self: *CacheManager, slot_idx: u32, add_bytes: u64) void {
-        self.evict_mu.lock();
-        defer self.evict_mu.unlock();
+        self.evict_mu.lockUncancelable(io.*);
+        defer self.evict_mu.unlock(io.*);
         self.total_cache_bytes += add_bytes;
         if (self.total_cache_bytes <= self.cache_cap) return;
 
@@ -203,11 +185,11 @@ pub const CacheManager = struct {
             var oldest: i64 = std.math.maxInt(i64);
             for (self.slots, 0..) |*s, i| {
                 if (i == slot_idx) continue;
-                s.mu.lock();
+                s.mu.lockUncancelable(io.*);
                 const evictable = (s.state == .complete or s.state == .failed) and
                     s.active_readers == 0 and s.fd >= 0;
                 const ts = s.last_access_ms;
-                s.mu.unlock();
+                s.mu.unlock(io.*);
                 if (evictable and ts < oldest) {
                     oldest = ts;
                     victim = i;
@@ -215,7 +197,7 @@ pub const CacheManager = struct {
             }
             const vi = victim orelse break;
             const vs = &self.slots[vi];
-            vs.mu.lock();
+            vs.mu.lockUncancelable(io.*);
             if ((vs.state == .complete or vs.state == .failed) and vs.active_readers == 0 and vs.fd >= 0) {
                 const freed = vs.cached_size;
                 _ = c.close(vs.fd);
@@ -224,7 +206,7 @@ pub const CacheManager = struct {
                 vs.bytes_written = 0;
                 vs.state = .idle;
                 vs.err_code = null;
-                vs.mu.unlock();
+                vs.mu.unlock(io.*);
                 self.unlinkSlotFile(@intCast(vi));
                 if (self.total_cache_bytes >= freed) {
                     self.total_cache_bytes -= freed;
@@ -232,7 +214,7 @@ pub const CacheManager = struct {
                     self.total_cache_bytes = 0;
                 }
             } else {
-                vs.mu.unlock();
+                vs.mu.unlock(io.*);
                 break;
             }
         }
@@ -240,8 +222,8 @@ pub const CacheManager = struct {
 
     fn passwordProviderFn(ctx: ?*anyopaque, out_buf: []u8) sz.PasswordStatus {
         const self: *CacheManager = @ptrCast(@alignCast(ctx.?));
-        self.pw_mu.lock();
-        defer self.pw_mu.unlock();
+        self.pw_mu.lockUncancelable(io.*);
+        defer self.pw_mu.unlock(io.*);
 
         if (self.has_cached_password and !self.pw_failed_once) {
             const len = std.mem.indexOfScalar(u8, &self.cached_password, 0) orelse self.cached_password.len;
@@ -265,20 +247,18 @@ pub const CacheManager = struct {
     }
 
     fn getBlockState(self: *CacheManager, block_index: u32) !*BlockState {
-        self.blocks_mu.lock();
-        defer self.blocks_mu.unlock();
+        self.blocks_mu.lockUncancelable(io.*);
+        defer self.blocks_mu.unlock(io.*);
         if (self.blocks.get(block_index)) |bs| return bs;
         const bs = try self.allocator.create(BlockState);
         bs.* = .{};
-        bs.mu.init();
-        bs.cond.init();
         try self.blocks.put(block_index, bs);
         return bs;
     }
 
     fn trackWorker(self: *CacheManager, thread: std.Thread) void {
-        self.workers_mu.lock();
-        defer self.workers_mu.unlock();
+        self.workers_mu.lockUncancelable(io.*);
+        defer self.workers_mu.unlock(io.*);
         self.workers.append(self.allocator, thread) catch {
             thread.detach();
         };
@@ -290,18 +270,18 @@ pub const CacheManager = struct {
         if (item_idx >= cache.slots.len) return true;
         const slot = &cache.slots[item_idx];
 
-        slot.mu.lock();
+        slot.mu.lockUncancelable(io.*);
         // If already complete (from earlier pass), skip rewriting
         if (slot.state == .complete and slot.fd >= 0) {
-            slot.mu.unlock();
+            slot.mu.unlock(io.*);
             return true;
         }
         if (slot.fd < 0) {
             const fd = cache.openSlotFile(item_idx) catch {
                 slot.state = .failed;
                 slot.err_code = error.IoError;
-                slot.cond.broadcast();
-                slot.mu.unlock();
+                slot.cond.broadcast(io.*);
+                slot.mu.unlock(io.*);
                 return false;
             };
             slot.fd = fd;
@@ -311,7 +291,7 @@ pub const CacheManager = struct {
         }
         const fd = slot.fd;
         var pos = slot.bytes_written;
-        slot.mu.unlock();
+        slot.mu.unlock(io.*);
 
         // Stream directly to tmpfs cache file via pwrite
         var written_total: usize = 0;
@@ -320,11 +300,11 @@ pub const CacheManager = struct {
             const n = c.pwrite(fd, chunk.ptr, chunk.len, @intCast(pos));
             if (n < 0) {
                 if (std.c._errno().* == c.EINTR) continue;
-                slot.mu.lock();
+                slot.mu.lockUncancelable(io.*);
                 slot.state = .failed;
                 slot.err_code = error.IoError;
-                slot.cond.broadcast();
-                slot.mu.unlock();
+                slot.cond.broadcast(io.*);
+                slot.mu.unlock(io.*);
                 return false;
             }
             const u: usize = @intCast(n);
@@ -333,12 +313,12 @@ pub const CacheManager = struct {
         }
 
         // Immediately publish new bytes and wake waiting FUSE readers!
-        slot.mu.lock();
+        slot.mu.lockUncancelable(io.*);
         slot.bytes_written = pos;
         slot.cached_size += data.len;
-        slot.last_access_ms = sync.monotonicMs();
-        slot.cond.broadcast();
-        slot.mu.unlock();
+        slot.last_access_ms = zutil.nowMs();
+        slot.cond.broadcast(io.*);
+        slot.mu.unlock(io.*);
 
         cache.accountBytes(item_idx, data.len);
         return true;
@@ -349,7 +329,7 @@ pub const CacheManager = struct {
         if (item_idx >= cache.slots.len) return true;
         const slot = &cache.slots[item_idx];
 
-        slot.mu.lock();
+        slot.mu.lockUncancelable(io.*);
         if (slot.fd < 0 and op_res == sz.c.MD7Z_OP_OK) {
             // Empty (0-byte) file: create empty cache file so future reads know it's complete.
             if (cache.openSlotFile(item_idx)) |fd| {
@@ -362,16 +342,16 @@ pub const CacheManager = struct {
         } else if (op_res == sz.c.MD7Z_OP_WRONG_PASSWORD) {
             slot.state = .failed;
             slot.err_code = error.WrongPassword;
-            cache.pw_mu.lock();
+            cache.pw_mu.lockUncancelable(io.*);
             cache.pw_failed_once = true;
-            cache.pw_mu.unlock();
+            cache.pw_mu.unlock(io.*);
         } else {
             slot.state = .failed;
             slot.err_code = error.ExtractFailed;
         }
-        slot.last_access_ms = sync.monotonicMs();
-        slot.cond.broadcast();
-        slot.mu.unlock();
+        slot.last_access_ms = zutil.nowMs();
+        slot.cond.broadcast(io.*);
+        slot.mu.unlock(io.*);
         return true;
     }
 
@@ -380,10 +360,10 @@ pub const CacheManager = struct {
     fn workerMain(cache: *CacheManager, indices: []u32, block_state: ?*BlockState) void {
         defer {
             if (block_state) |bs| {
-                bs.mu.lock();
+                bs.mu.lockUncancelable(io.*);
                 bs.running = false;
-                bs.cond.broadcast();
-                bs.mu.unlock();
+                bs.cond.broadcast(io.*);
+                bs.mu.unlock(io.*);
             }
             cache.allocator.free(indices);
         }
@@ -406,13 +386,13 @@ pub const CacheManager = struct {
             };
             for (indices) |idx| {
                 const s = &cache.slots[idx];
-                s.mu.lock();
+                s.mu.lockUncancelable(io.*);
                 if (s.state == .decoding) {
                     s.state = .failed;
                     s.err_code = ex_err;
-                    s.cond.broadcast();
+                    s.cond.broadcast(io.*);
                 }
-                s.mu.unlock();
+                s.mu.unlock(io.*);
             }
             return;
         };
@@ -433,31 +413,31 @@ pub const CacheManager = struct {
                 &err_buf,
             ) catch |err| {
                 if (err == error.WrongPassword and attempt + 1 < 5 and !cache.shutting_down.load(.acquire)) {
-                    cache.pw_mu.lock();
+                    cache.pw_mu.lockUncancelable(io.*);
                     cache.pw_failed_once = true;
-                    cache.pw_mu.unlock();
+                    cache.pw_mu.unlock(io.*);
                     // Reset failed slots back to decoding for retry
                     for (indices) |idx| {
                         const s = &cache.slots[idx];
-                        s.mu.lock();
+                        s.mu.lockUncancelable(io.*);
                         if (s.state == .failed and s.err_code != null and s.err_code.? == error.WrongPassword) {
                             s.state = .decoding;
                             s.err_code = null;
                         }
-                        s.mu.unlock();
+                        s.mu.unlock(io.*);
                     }
                     continue;
                 }
                 // Mark any still-decoding slots as failed
                 for (indices) |idx| {
                     const s = &cache.slots[idx];
-                    s.mu.lock();
+                    s.mu.lockUncancelable(io.*);
                     if (s.state == .decoding) {
                         s.state = .failed;
                         s.err_code = err;
-                        s.cond.broadcast();
+                        s.cond.broadcast(io.*);
                     }
-                    s.mu.unlock();
+                    s.mu.unlock(io.*);
                 }
                 return;
             };
@@ -467,15 +447,15 @@ pub const CacheManager = struct {
         // Ensure all requested slots transitioned out of .decoding (e.g. 0-byte items)
         for (indices) |idx| {
             const s = &cache.slots[idx];
-            s.mu.lock();
+            s.mu.lockUncancelable(io.*);
             if (s.state == .decoding) {
                 if (s.fd < 0) {
                     s.fd = cache.openSlotFile(idx) catch -1;
                 }
                 s.state = .complete;
-                s.cond.broadcast();
+                s.cond.broadcast(io.*);
             }
-            s.mu.unlock();
+            s.mu.unlock(io.*);
         }
     }
 
@@ -483,13 +463,13 @@ pub const CacheManager = struct {
         const slot = &self.slots[entry_idx];
 
         if (!slot.is_solid) {
-            slot.mu.lock();
+            slot.mu.lockUncancelable(io.*);
             if (slot.state == .complete and slot.fd >= 0) {
-                slot.mu.unlock();
+                slot.mu.unlock(io.*);
                 return;
             }
             if (slot.state == .decoding) {
-                slot.mu.unlock();
+                slot.mu.unlock(io.*);
                 return;
             }
             // Start dedicated non-solid worker thread for this entry
@@ -497,12 +477,12 @@ pub const CacheManager = struct {
             slot.bytes_written = 0;
             slot.cached_size = 0;
             slot.err_code = null;
-            slot.last_access_ms = sync.monotonicMs();
+            slot.last_access_ms = zutil.nowMs();
             if (slot.fd >= 0) {
                 _ = c.close(slot.fd);
                 slot.fd = -1;
             }
-            slot.mu.unlock();
+            slot.mu.unlock(io.*);
 
             const idxs = try self.allocator.alloc(u32, 1);
             idxs[0] = entry_idx;
@@ -513,27 +493,27 @@ pub const CacheManager = struct {
 
         // Solid block: check/start a single extraction pass for the whole block
         const bs = try self.getBlockState(slot.block_index);
-        bs.mu.lock();
-        defer bs.mu.unlock();
+        bs.mu.lockUncancelable(io.*);
+        defer bs.mu.unlock(io.*);
 
-        slot.mu.lock();
+        slot.mu.lockUncancelable(io.*);
         const need_start = (slot.state == .idle or slot.state == .failed or (slot.state == .complete and slot.fd < 0));
         const already_running_here = (slot.state == .decoding);
-        slot.mu.unlock();
+        slot.mu.unlock(io.*);
 
         if (!need_start or already_running_here) return;
 
         // If a previous solid-block worker is already running, wait for it to finish
         // so we don't spin on idle slots that weren't in its batch.
         while (bs.running and !self.shutting_down.load(.acquire)) {
-            bs.cond.timedWaitMs(&bs.mu, 100);
+            zutil.waitMs(&bs.cond, &bs.mu, 100);
         }
         if (self.shutting_down.load(.acquire)) return;
 
         // Re-check slot state after waiting
-        slot.mu.lock();
+        slot.mu.lockUncancelable(io.*);
         const still_need = (slot.state == .idle or slot.state == .failed or (slot.state == .complete and slot.fd < 0));
-        slot.mu.unlock();
+        slot.mu.unlock(io.*);
         if (!still_need) return;
 
         // Collect all entries in this solid block (sorted ascending)
@@ -551,19 +531,19 @@ pub const CacheManager = struct {
         // Mark uncached entries in this block as decoding
         for (block_list.items) |idx| {
             const s = &self.slots[idx];
-            s.mu.lock();
+            s.mu.lockUncancelable(io.*);
             if (s.state != .complete or s.fd < 0) {
                 s.state = .decoding;
                 s.bytes_written = 0;
                 s.cached_size = 0;
                 s.err_code = null;
-                s.last_access_ms = sync.monotonicMs();
+                s.last_access_ms = zutil.nowMs();
                 if (s.fd >= 0) {
                     _ = c.close(s.fd);
                     s.fd = -1;
                 }
             }
-            s.mu.unlock();
+            s.mu.unlock(io.*);
         }
 
         bs.running = true;
@@ -593,13 +573,13 @@ pub const CacheManager = struct {
         while (attempts < 3) : (attempts += 1) {
             try self.ensureDecodingStarted(entry_idx);
 
-            slot.mu.lock();
+            slot.mu.lockUncancelable(io.*);
             slot.active_readers += 1;
-            slot.last_access_ms = sync.monotonicMs();
+            slot.last_access_ms = zutil.nowMs();
             defer {
                 slot.active_readers -= 1;
-                slot.last_access_ms = sync.monotonicMs();
-                slot.mu.unlock();
+                slot.last_access_ms = zutil.nowMs();
+                slot.mu.unlock(io.*);
             }
 
             while (true) {
@@ -622,9 +602,9 @@ pub const CacheManager = struct {
                     // a short read as EOF and zero-fills the remainder of the folio.
                     if (want >= out_buf.len or slot.state != .decoding) {
                         const fd = slot.fd;
-                        slot.mu.unlock();
+                        slot.mu.unlock(io.*);
                         const n = c.pread(fd, out_buf.ptr, want, @intCast(offset));
-                        slot.mu.lock();
+                        slot.mu.lockUncancelable(io.*);
                         if (n < 0) return error.IoError;
                         return @intCast(n);
                     }
@@ -638,7 +618,7 @@ pub const CacheManager = struct {
                 }
 
                 // Wait briefly so we can also notice INTERRUPT flags promptly
-                slot.cond.timedWaitMs(&slot.mu, 100);
+                zutil.waitMs(&slot.cond, &slot.mu, 100);
             }
         }
         return error.IoError;
@@ -646,9 +626,9 @@ pub const CacheManager = struct {
 
     pub fn wakeAll(self: *CacheManager) void {
         for (self.slots) |*s| {
-            s.mu.lock();
-            s.cond.broadcast();
-            s.mu.unlock();
+            s.mu.lockUncancelable(io.*);
+            s.cond.broadcast(io.*);
+            s.mu.unlock(io.*);
         }
     }
 };

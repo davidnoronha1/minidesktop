@@ -1,8 +1,6 @@
 const std = @import("std");
 const zutil = @import("zutil.zig");
 
-const c = @import("c");
-
 /// Checks if `s` consists entirely of ASCII digits.
 fn allDigits(s: []const u8) bool {
     if (s.len == 0) return false;
@@ -12,31 +10,10 @@ fn allDigits(s: []const u8) bool {
     return true;
 }
 
-fn dirName(path: []const u8) []const u8 {
-    if (std.mem.lastIndexOfScalar(u8, path, '/')) |idx| {
-        if (idx == 0) return "/";
-        return path[0..idx];
-    }
-    return ".";
-}
-
-fn joinDirBase(allocator: std.mem.Allocator, dir: []const u8, base: []const u8) ![]u8 {
-    if (std.mem.eql(u8, dir, "/")) {
-        return std.fmt.allocPrint(allocator, "/{s}", .{base});
-    }
-    if (std.mem.eql(u8, dir, ".")) {
-        return allocator.dupe(u8, base);
-    }
-    return std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir, base });
-}
-
-/// Joins `dir` and `base`; returns the path if a file exists there.
+/// The path of the file `base` in `dir`, if there is one.
 fn existingPath(allocator: std.mem.Allocator, dir: []const u8, base: []const u8) !?[]u8 {
-    const path = try joinDirBase(allocator, dir, base);
-    errdefer allocator.free(path);
-    const path_z = try allocator.dupeSentinel(u8, path, 0);
-    defer allocator.free(path_z);
-    if (c.access(path_z.ptr, c.F_OK) == 0) return path;
+    const path = try std.fs.path.join(allocator, &.{ dir, base });
+    if (std.Io.Dir.cwd().access(zutil.io, path, .{})) |_| return path else |_| {}
     allocator.free(path);
     return null;
 }
@@ -71,7 +48,7 @@ fn firstVolumeName(allocator: std.mem.Allocator, base: []const u8) !?[]u8 {
 ///   foo.r00          -> foo.rar  (if foo.rar exists)
 /// Returns an owned slice (always allocated with `allocator`).
 pub fn resolveFirstVolume(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
-    const dir = dirName(path);
+    const dir = std.fs.path.dirname(path) orelse "";
     const base = zutil.basename(path);
 
     // Numeric split volumes and RAR partN.rar
@@ -105,7 +82,7 @@ pub fn resolveFirstVolume(allocator: std.mem.Allocator, path: []const u8) ![]u8 
 pub fn missingFirstVolumeName(allocator: std.mem.Allocator, path: []const u8) !?[]u8 {
     const first_base = try firstVolumeName(allocator, zutil.basename(path)) orelse return null;
     errdefer allocator.free(first_base);
-    if (try existingPath(allocator, dirName(path), first_base)) |found| {
+    if (try existingPath(allocator, std.fs.path.dirname(path) orelse "", first_base)) |found| {
         allocator.free(found);
         allocator.free(first_base);
         return null;
@@ -116,7 +93,7 @@ pub fn missingFirstVolumeName(allocator: std.mem.Allocator, path: []const u8) !?
 /// Checks a `.001` sequence for gaps (e.g. `.001` and `.003` exist, `.002` missing).
 /// Returns the missing volume basename if a gap is found, else null.
 pub fn checkSplitGap(allocator: std.mem.Allocator, first_path: []const u8) !?[]u8 {
-    const dir = dirName(first_path);
+    const dir = std.fs.path.dirname(first_path) orelse "";
     const base = zutil.basename(first_path);
 
     const dot = std.mem.lastIndexOfScalar(u8, base, '.') orelse return null;
