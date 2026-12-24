@@ -2,7 +2,7 @@ import { DataList, Flex, Progress, Text } from "@radix-ui/themes";
 import { batteryColor, state } from "../common";
 import { DeviceIcon } from "../icons";
 import { Charge, Empty, Panel, Row, Section } from "./Panel";
-import { Parts } from "./Parts";
+import { Parts, partsOf } from "./Parts";
 
 const duration = (minutes: number) => `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
 const fixed = (n: number | null, unit: string, digits = 1) => (n === null ? null : `${n.toFixed(digits)} ${unit}`);
@@ -38,7 +38,7 @@ function Details({ battery: b }: any) {
           .map(([k, v]) => (
             <DataList.Item key={k}>
               <DataList.Label>{k}</DataList.Label>
-              <DataList.Value>{v}</DataList.Value>
+              <DataList.Value style={{ display: "block", textAlign: "right" }}>{v}</DataList.Value>
             </DataList.Item>
           ))}
       </DataList.Root>
@@ -51,14 +51,17 @@ function BluetoothDevices() {
   if (!devices.length) return null;
   return (
     <Section title="Bluetooth devices">
-      {devices.map((d: any) => (
-        <Flex key={d.mac} direction="column" gap="2">
-          <Row icon={<DeviceIcon icon={d.icon} />} name={d.name}>
-            {!d.parts && <Charge percent={d.battery} />}
-          </Row>
-          {d.parts && <Parts parts={d.parts} />}
-        </Flex>
-      ))}
+      {devices.map((d: any) => {
+        const parts = partsOf(d);
+        return (
+          <Flex key={d.mac} direction="column" gap="2">
+            <Row icon={<DeviceIcon icon={d.icon} />} name={d.name}>
+              {!parts.length && <Charge percent={d.battery} />}
+            </Row>
+            {parts.length > 0 && <Parts parts={parts} />}
+          </Flex>
+        );
+      })}
     </Section>
   );
 }

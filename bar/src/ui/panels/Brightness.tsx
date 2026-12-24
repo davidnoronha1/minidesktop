@@ -75,8 +75,10 @@ function Keyboard() {
   if (!keyboard) return null;
   return (
     <Section title="Keyboard">
-      <KeyboardLevel keyboard={keyboard} />
-      {keyboard.rgb === "ready" && <KeyboardColor keyboard={keyboard} />}
+      <Flex direction="column" gap="3">
+        <KeyboardLevel keyboard={keyboard} />
+        {keyboard.rgb === "ready" && <KeyboardColor keyboard={keyboard} />}
+      </Flex>
       {keyboard.rgb === "locked" && (
         <Empty>
           Effects and colour need a one-time permission: run{" "}

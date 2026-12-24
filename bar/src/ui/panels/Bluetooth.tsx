@@ -3,17 +3,18 @@ import { Trash2 } from "lucide-preact";
 import { command, state } from "../common";
 import { DeviceIcon } from "../icons";
 import { Charge, Empty, Panel, Row, Section } from "./Panel";
-import { Parts } from "./Parts";
+import { Parts, partsOf } from "./Parts";
 
 function Device({ device, busy }: any) {
-  const { mac, name, icon, paired, connected, battery, parts } = device;
+  const { mac, name, icon, paired, connected, battery } = device;
+  const parts = partsOf(device);
   const act = (action: string) => command("bluetooth_device", { action, mac });
   const primary = connected ? "disconnect" : paired ? "connect" : "pair";
   const status = busy === mac ? "Working…" : connected ? "Connected" : paired ? "Paired" : "Not paired";
   return (
     <>
       <Row icon={<DeviceIcon icon={icon} />} name={name} status={status}>
-        {battery !== null && connected && !parts && <Charge percent={battery} />}
+        {battery !== null && connected && !parts.length && <Charge percent={battery} />}
         {paired && !connected && (
           <IconButton
             size="1"
@@ -36,7 +37,7 @@ function Device({ device, busy }: any) {
           {primary[0].toUpperCase() + primary.slice(1)}
         </Button>
       </Row>
-      {connected && parts && <Parts parts={parts} />}
+      {connected && parts.length > 0 && <Parts parts={parts} />}
     </>
   );
 }
