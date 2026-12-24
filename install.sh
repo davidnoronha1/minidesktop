@@ -6,8 +6,15 @@ cd "$(dirname "$0")" || exit
 [ $# -gt 0 ] || set -- dialog launch bar archive pdf wallpaper
 
 dialog=dialog/zig-out/bin/md-dialog
-[ -x "$dialog" ] || make -C dialog build || exit
-bin=$PWD/aerogel/zig-out/bin
+built=aerogel/zig-out/bin
+[ -x "$dialog" ] && [ -x $built/md-layer-proxy ] && [ -x $built/aerogel-prod ] || make -C dialog build || exit
+
+# The window opens in the daemon the installed tools share, and that only accepts the md-layer-proxy
+# path it was started with. So use the installed copies, not the ones in the build folder.
+bin=${PREFIX:-$HOME/.local}/bin
+for program in md-layer-proxy aerogel-prod; do
+    [ -x "$bin/$program" ] || install -Dm755 "$built/$program" "$bin/$program" || exit
+done
 export AEROGEL_DAEMON="${AEROGEL_DAEMON:-$bin/aerogel-prod}" AEROGEL_LAYER_PROXY="${AEROGEL_LAYER_PROXY:-$bin/md-layer-proxy}"
 tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
 
