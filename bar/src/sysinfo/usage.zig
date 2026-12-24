@@ -10,7 +10,7 @@ const spawn = @import("spawn.zig");
 const sysfs = @import("sysfs.zig");
 const groups_mod = @import("groups.zig");
 const nvidia = @import("vendor/nvidia.zig");
-const wake = @import("wake.zig");
+const os = @import("os.zig");
 
 pub const interval_ms = 2000;
 pub const history_len = 60;
@@ -183,7 +183,7 @@ pub const Monitor = struct {
             .io = io,
             .listener = listener,
             .cores = @intCast(std.Thread.getCpuCount() catch 1),
-            .sample_at = wake.milliseconds(io),
+            .sample_at = os.milliseconds(io),
             .gpu = .init(allocator, io),
             .top_arena = .init(allocator),
         };
@@ -275,7 +275,7 @@ pub const Monitor = struct {
         self.top_arena.deinit();
         self.top_arena = arena;
         self.top = top;
-        self.top_at = wake.milliseconds(self.io);
+        self.top_at = os.milliseconds(self.io);
         self.sendActivity();
     }
 
@@ -294,7 +294,7 @@ pub const Monitor = struct {
             .vram = series[2][0..n],
             .gpu = series[3][0..n],
             .totals = self.totals,
-            .top = if (wake.milliseconds(self.io) - self.top_at < stale_ms) self.top else null,
+            .top = if (os.milliseconds(self.io) - self.top_at < stale_ms) self.top else null,
         } });
     }
 
@@ -313,7 +313,7 @@ pub const Monitor = struct {
             const memory = if (old.found_existing and old.value_ptr.start == stat.start) old.value_ptr.memory else Memory{};
             old.value_ptr.* = .{ .start = stat.start, .ticks = stat.ticks, .memory = memory };
         }
-        self.seen_at = wake.milliseconds(self.io);
+        self.seen_at = os.milliseconds(self.io);
     }
 
     fn scan(self: *Monitor, arena: Allocator) !Top {
@@ -329,10 +329,10 @@ pub const Monitor = struct {
             while (it.next(self.io) catch null) |entry| {
                 const pid = std.fmt.parseInt(u32, entry.name, 10) catch continue;
                 const previous = if (self.seen.get(pid)) |old| (if (old.memory.at > 0) old.memory else null) else null;
-                try memory.put(arena, pid, processMemory(self.io, pid, page_size, previous, wake.milliseconds(self.io)));
+                try memory.put(arena, pid, processMemory(self.io, pid, page_size, previous, os.milliseconds(self.io)));
             }
         }
-        const now = wake.milliseconds(self.io);
+        const now = os.milliseconds(self.io);
         const elapsed = now - self.seen_at;
 
         var procs: std.ArrayList(groups_mod.Proc) = .empty;

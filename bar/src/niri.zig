@@ -279,101 +279,83 @@ pub fn sendAction(io: std.Io, socket_path: []const u8, action: anytype) !void {
     _ = reader.interface.discardDelimiterInclusive('\n') catch {};
 }
 
+/// Keeps the store's workspaces and windows up to date. Runs on one of aerogel's loops.
 pub const Watcher = struct {
     allocator: Allocator,
     io: std.Io,
-    socket_path: []u8,
+    socket_path: []const u8,
     store: *state_mod.Store,
-    icons: *const icons_mod.Icons,
-    stopping: std.atomic.Value(bool) = .init(false),
-    current_fd: std.atomic.Value(c_int) = .init(-1),
-    thread: ?std.Thread = null,
+    app_icons: icons_mod.AppIcons,
+    model: Model,
+    events: ?std.Io.net.Stream = null,
+    /// The part of a line read so far.
+    pending: std.ArrayList(u8) = .empty,
+    /// When to connect. At first, at once.
+    at: ?i64 = 0,
 
-    pub fn start(
-        allocator: Allocator,
-        io: std.Io,
-        socket_path: []const u8,
-        store: *state_mod.Store,
-        icons: *const icons_mod.Icons,
-    ) !*Watcher {
-        const self = try allocator.create(Watcher);
-        errdefer allocator.destroy(self);
-        self.* = .{
+    pub fn init(allocator: Allocator, io: std.Io, socket_path: []const u8, store: *state_mod.Store, icons: *const icons_mod.Icons) Watcher {
+        return .{
             .allocator = allocator,
             .io = io,
-            .socket_path = try allocator.dupe(u8, socket_path),
+            .socket_path = socket_path,
             .store = store,
-            .icons = icons,
+            .app_icons = .{ .allocator = allocator, .icons = icons },
+            .model = .init(allocator),
         };
-        errdefer allocator.free(self.socket_path);
-        self.thread = try std.Thread.spawn(.{}, runLoop, .{self});
-        return self;
     }
 
-    pub fn stop(self: *Watcher) void {
-        self.stopping.store(true, .release);
-        const fd = self.current_fd.load(.acquire);
-        if (fd >= 0) _ = c.shutdown(fd, c.SHUT.RDWR);
-        if (self.thread) |t| {
-            t.join();
-            self.thread = null;
-        }
-        self.allocator.free(self.socket_path);
-        self.allocator.destroy(self);
+    pub fn deinit(self: *Watcher) void {
+        if (self.events) |stream| stream.close(self.io);
+        self.pending.deinit(self.allocator);
+        self.model.deinit();
+        self.app_icons.deinit();
     }
 
-    fn runLoop(self: *Watcher) void {
-        var app_icons: icons_mod.AppIcons = .{ .allocator = self.allocator, .icons = self.icons };
-        defer app_icons.deinit();
-        var model = Model.init(self.allocator);
-        defer model.deinit();
-
-        while (!self.stopping.load(.acquire)) {
-            const stream = connectUnix(self.io, self.socket_path) catch {
-                if (self.stopping.load(.acquire)) return;
-                std.Io.sleep(self.io, .{ .nanoseconds = 500 * std.time.ns_per_ms }, .awake) catch {};
-                continue;
-            };
-            self.current_fd.store(stream.socket.handle, .release);
-
-            self.streamOnce(stream, &model, &app_icons);
-
-            self.current_fd.store(-1, .release);
-            stream.close(self.io);
-
-            if (self.stopping.load(.acquire)) return;
-            std.Io.sleep(self.io, .{ .nanoseconds = 250 * std.time.ns_per_ms }, .awake) catch {};
-        }
+    pub fn pollfds(self: *const Watcher) [1]std.posix.pollfd {
+        const fd = if (self.events) |stream| stream.socket.handle else -1;
+        return .{.{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 }};
     }
 
-    fn streamOnce(self: *Watcher, stream: std.Io.net.Stream, model: *Model, app_icons: *icons_mod.AppIcons) void {
-        writeLine(self.io, stream, "\"EventStream\"") catch return;
+    pub fn deadline(self: *const Watcher) ?i64 {
+        return self.at;
+    }
 
-        var pending: std.ArrayList(u8) = .empty;
-        defer pending.deinit(self.allocator);
+    pub fn step(self: *Watcher, fds: []const std.posix.pollfd, now: i64) void {
+        if (fds[0].revents != 0) self.readEvents() catch {
+            self.events.?.close(self.io);
+            self.events = null;
+            self.at = now + 250;
+        };
+        if (now < self.at orelse return) return;
+        self.at = null;
+        self.connect() catch {
+            self.at = now + 500;
+        };
+    }
 
+    fn connect(self: *Watcher) !void {
+        const stream = try connectUnix(self.io, self.socket_path);
+        errdefer stream.close(self.io);
+        try writeLine(self.io, stream, "\"EventStream\"");
+        self.pending.clearRetainingCapacity();
+        self.events = stream;
+    }
+
+    fn readEvents(self: *Watcher) !void {
         var buf: [8192]u8 = undefined;
-        while (!self.stopping.load(.acquire)) {
-            const n = c.read(stream.socket.handle, &buf, buf.len);
-            if (n < 0) {
-                if (c.errno(n) == .INTR) continue;
-                return;
-            }
-            if (n == 0) return;
+        const n = c.read(self.events.?.socket.handle, &buf, buf.len);
+        if (n < 0 and c.errno(n) == .INTR) return;
+        if (n <= 0) return error.Disconnected;
+        try self.pending.appendSlice(self.allocator, buf[0..@intCast(n)]);
 
-            pending.appendSlice(self.allocator, buf[0..@intCast(n)]) catch return;
-
-            var offset: usize = 0;
-            while (std.mem.indexOfScalarPos(u8, pending.items, offset, '\n')) |nl| {
-                const line = pending.items[offset..nl];
-                offset = nl + 1;
-                const dirty = model.applyEventLine(line, app_icons) catch continue;
-                if (dirty.workspaces or dirty.windows) {
-                    model.pushToStore(self.store, dirty) catch {};
-                }
-            }
-            pending.replaceRangeAssumeCapacity(0, offset, "");
+        var offset: usize = 0;
+        while (std.mem.indexOfScalarPos(u8, self.pending.items, offset, '\n')) |nl| {
+            const line = self.pending.items[offset..nl];
+            offset = nl + 1;
+            const dirty = self.model.applyEventLine(line, &self.app_icons) catch continue;
+            if (dirty.workspaces or dirty.windows) self.model.pushToStore(self.store, dirty) catch {};
         }
+        self.pending.replaceRangeAssumeCapacity(0, offset, "");
     }
 };
 

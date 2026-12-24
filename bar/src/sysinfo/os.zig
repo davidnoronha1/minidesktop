@@ -1,36 +1,8 @@
-//! A pipe that interrupts a thread waiting in poll().
+//! Shorthand for descriptors, inotify and the clock, for sources on aerogel's loops.
 
 const std = @import("std");
 const c = std.c;
 const linux = std.os.linux;
-
-pub const Wake = struct {
-    fds: [2]c_int,
-
-    pub fn init() !Wake {
-        var fds: [2]c_int = undefined;
-        // Not inherited by the programs that get started.
-        if (linux.errno(linux.pipe2(&fds, .{ .CLOEXEC = true, .NONBLOCK = true })) != .SUCCESS) return error.PipeFailed;
-        return .{ .fds = fds };
-    }
-
-    pub fn deinit(self: Wake) void {
-        for (self.fds) |fd| _ = c.close(fd);
-    }
-
-    pub fn signal(self: Wake) void {
-        _ = c.write(self.fds[1], "x", 1);
-    }
-
-    /// Forget the signals so far.
-    pub fn clear(self: Wake) void {
-        _ = drain(self.fds[0]);
-    }
-
-    pub fn pollfd(self: Wake) std.posix.pollfd {
-        return readable(self.fds[0]);
-    }
-};
 
 pub fn readable(fd: c_int) std.posix.pollfd {
     return .{ .fd = fd, .events = std.posix.POLL.IN, .revents = 0 };

@@ -16,7 +16,7 @@ const Listener = @import("sysinfo.zig").Listener;
 const backlight = @import("backlight.zig");
 const keyboard = @import("keyboard.zig");
 const power = @import("power.zig");
-const wake = @import("wake.zig");
+const os = @import("os.zig");
 
 const watched_ms = 5_000;
 /// Not all battery firmware reports every percent it loses.
@@ -82,7 +82,7 @@ pub const Watcher = struct {
             .keyboard = .{ .allocator = allocator, .io = io, .listener = listener },
             .power = reader,
             .uevents = openUevents(),
-            .inotify = wake.inotify(),
+            .inotify = os.inotify(),
         };
     }
 
@@ -107,7 +107,7 @@ pub const Watcher = struct {
     }
 
     pub fn pollfds(self: *const Watcher) [2]std.posix.pollfd {
-        return .{ wake.readable(self.uevents), wake.readable(self.inotify) };
+        return .{ os.readable(self.uevents), os.readable(self.inotify) };
     }
 
     pub fn deadline(self: *const Watcher) ?i64 {
@@ -118,7 +118,7 @@ pub const Watcher = struct {
         if (fds[0].revents != 0 or fds[1].revents != 0) {
             var changes = self.announced();
             if (changes.power) self.settling = true;
-            if (fds[1].revents != 0 and wake.drain(self.inotify)) changes.keyboard = true;
+            if (fds[1].revents != 0 and os.drain(self.inotify)) changes.keyboard = true;
             self.refresh(changes);
         } else if (now >= self.read_at) {
             self.settling = false;
@@ -157,7 +157,7 @@ pub const Watcher = struct {
             // Again each time: the keyboard's driver may have loaded since.
             if (keyboard.findDevice(a, self.io)) |dir| {
                 if (std.fmt.allocPrintSentinel(a, "{s}/brightness", .{dir}, 0)) |path| {
-                    _ = wake.addWatch(self.inotify, path, linux.IN.MODIFY);
+                    _ = os.addWatch(self.inotify, path, linux.IN.MODIFY);
                 } else |_| {}
             }
             self.keyboard.refresh();

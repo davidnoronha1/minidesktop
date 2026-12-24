@@ -1,6 +1,6 @@
-//! The sources, scheduled on two loops. What should react at once (sound, lights, Bluetooth)
-//! runs on the host's; what takes a while (batteries, CPU, memory and process figures) on a
-//! background loop of its own, where it delays nothing else.
+//! Puts each source on one of the program's two loops. What should react at once (sound, lights,
+//! Bluetooth) is on the main one; what takes a while (batteries, CPU, memory and process
+//! figures) on its worker, where it delays nothing else.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -12,24 +12,11 @@ const devices = @import("devices.zig");
 const keyboard = @import("keyboard.zig");
 const power = @import("power.zig");
 const usage = @import("usage.zig");
-const wake = @import("wake.zig");
-
-/// What other threads have asked for, until a loop gets to it.
-const Asked = struct {
-    watch: ?sysinfo.Topics = null,
-    activity: bool = false,
-    effect: ?struct { effect: keyboard.Effect, color: u24 } = null,
-    bluetooth: ?bluetooth.Request = null,
-};
 
 pub const Sources = struct {
     allocator: Allocator,
-    io: std.Io,
     main: *aerogel.Tasks,
-    background: aerogel.Tasks,
-    /// Guards `asked`, and is only ever held briefly.
-    mutex: std.Io.Mutex = .init,
-    asked: Asked = .{},
+    worker: *aerogel.Tasks,
 
     audio: audio.Watcher,
     bluetooth: bluetooth.Watcher,
@@ -37,103 +24,66 @@ pub const Sources = struct {
     power: power.Reader,
     usage: usage.Monitor,
 
-    /// Only on `main`'s thread, or before it runs.
     pub fn start(allocator: Allocator, io: std.Io, main: *aerogel.Tasks, listener: sysinfo.Listener) !*Sources {
+        const worker = try main.worker();
         const self = try allocator.create(Sources);
-        errdefer allocator.destroy(self);
-        var background: aerogel.Tasks = try .init(allocator, io);
-        errdefer background.deinit();
         self.* = .{
             .allocator = allocator,
-            .io = io,
             .main = main,
-            .background = background,
+            .worker = worker,
             .audio = .init(allocator, io, listener),
             .bluetooth = .init(allocator, io, listener),
             .devices = .init(allocator, io, listener, &self.power),
-            .power = .{ .allocator = allocator, .io = io, .listener = listener, .loop = &self.background },
+            .power = .{ .allocator = allocator, .io = io, .listener = listener, .loop = worker },
             .usage = .init(allocator, io, listener),
         };
-        errdefer self.deinitSources();
+        errdefer self.stop();
         try main.add(.init(&self.audio));
         try main.add(.init(&self.bluetooth));
         try main.add(.init(&self.devices));
-        try self.background.add(.init(&self.usage));
-        try self.background.start();
+        try worker.add(.init(&self.usage));
         return self;
     }
 
-    /// Only on `main`'s thread, or while it isn't running.
+    /// Returns once nothing of it is running any more.
     pub fn stop(self: *Sources) void {
-        // Returns once the job in progress has finished.
-        self.background.stop();
-        self.deinitSources();
-        self.background.deinit();
-        self.allocator.destroy(self);
-    }
-
-    fn deinitSources(self: *Sources) void {
         for ([_]*anyopaque{ self, &self.audio, &self.bluetooth, &self.devices }) |ctx| self.main.remove(ctx);
         self.usage.deinit();
         self.devices.deinit();
         self.bluetooth.deinit();
         self.audio.deinit();
+        self.allocator.destroy(self);
     }
 
-    pub fn watch(self: *Sources, topics: sysinfo.Topics) void {
-        {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
-            self.asked.watch = topics;
-            self.asked.activity = topics.contains(.activity);
-        }
-        self.main.post(self, applyWatch) catch {};
-        self.background.post(self, applyActivity) catch {};
+    pub fn watch(self: *Sources, topics: sysinfo.Topics) !void {
+        try self.main.postWith(self, watchOnMain, topics);
+        try self.worker.postWith(self, watchOnWorker, topics);
     }
 
-    pub fn setEffect(self: *Sources, effect: keyboard.Effect, color: u24) void {
-        {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
-            self.asked.effect = .{ .effect = effect, .color = color };
-        }
-        self.main.post(self, applyEffect) catch {};
-    }
-
-    pub fn askBluetooth(self: *Sources, request: bluetooth.Request) !void {
-        {
-            self.mutex.lockUncancelable(self.io);
-            defer self.mutex.unlock(self.io);
-            self.asked.bluetooth = request;
-        }
-        try self.main.post(self, applyBluetooth);
-    }
-
-    /// Take one of the things asked for.
-    fn take(self: *Sources, comptime field: std.meta.FieldEnum(Asked)) @FieldType(Asked, @tagName(field)) {
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        const value = @field(self.asked, @tagName(field));
-        if (field != .activity) @field(self.asked, @tagName(field)) = null;
-        return value;
-    }
-
-    fn applyWatch(self: *Sources) void {
-        const topics = self.take(.watch) orelse return;
-        self.devices.watch(.{ .power = topics.contains(.power), .keyboard = topics.contains(.keyboard) }, wake.milliseconds(self.io));
+    fn watchOnMain(self: *Sources, topics: sysinfo.Topics) void {
+        self.devices.watch(.{ .power = topics.contains(.power), .keyboard = topics.contains(.keyboard) }, self.main.now());
         self.bluetooth.watch(topics.contains(.bluetooth));
     }
 
-    fn applyActivity(self: *Sources) void {
-        self.usage.watch(self.take(.activity), wake.milliseconds(self.io));
+    fn watchOnWorker(self: *Sources, topics: sysinfo.Topics) void {
+        self.usage.watch(topics.contains(.activity), self.worker.now());
     }
 
-    fn applyEffect(self: *Sources) void {
-        const asked = self.take(.effect) orelse return;
+    pub const Effect = struct { effect: keyboard.Effect, color: u24 };
+
+    pub fn setEffect(self: *Sources, effect: Effect) !void {
+        try self.main.postWith(self, applyEffect, effect);
+    }
+
+    fn applyEffect(self: *Sources, asked: Effect) void {
         self.devices.keyboard.setEffect(asked.effect, asked.color);
     }
 
-    fn applyBluetooth(self: *Sources) void {
-        self.bluetooth.act(self.take(.bluetooth) orelse return);
+    pub fn askBluetooth(self: *Sources, request: bluetooth.Request) !void {
+        try self.main.postWith(self, applyBluetooth, request);
+    }
+
+    fn applyBluetooth(self: *Sources, request: bluetooth.Request) void {
+        self.bluetooth.act(request);
     }
 };

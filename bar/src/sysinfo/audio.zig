@@ -7,7 +7,7 @@ const c = std.c;
 const linux = std.os.linux;
 const Listener = @import("sysinfo.zig").Listener;
 const spawn = @import("spawn.zig");
-const wake = @import("wake.zig");
+const os = @import("os.zig");
 
 pub const Device = struct {
     name: []const u8,
@@ -171,7 +171,7 @@ pub const Watcher = struct {
 
     pub fn pollfds(self: *const Watcher) [2]std.posix.pollfd {
         const stdout = if (self.child) |child| child.stdout.?.handle else -1;
-        return .{ wake.readable(stdout), wake.readable(self.inotify) };
+        return .{ os.readable(stdout), os.readable(self.inotify) };
     }
 
     pub fn deadline(self: *const Watcher) ?i64 {
@@ -183,7 +183,7 @@ pub const Watcher = struct {
     pub fn step(self: *Watcher, fds: []const std.posix.pollfd, now: i64) void {
         if (fds[0].revents != 0) self.readEvents(now);
         // The socket's file exists a moment before the server listens on it.
-        if (fds[1].revents != 0 and wake.drain(self.inotify)) self.at = now + 200;
+        if (fds[1].revents != 0 and os.drain(self.inotify)) self.at = now + 200;
         const at = self.at orelse return;
         if (now < at) return;
         self.at = null;
@@ -226,11 +226,11 @@ pub const Watcher = struct {
             return;
         };
 
-        if (self.inotify < 0) self.inotify = wake.inotify();
+        if (self.inotify < 0) self.inotify = os.inotify();
         // Watch before looking, so a server starting in between isn't missed. The folder
         // may not exist yet either.
-        const watching = wake.addWatch(self.inotify, runtime_dir.?, linux.IN.CREATE);
-        _ = wake.addWatch(self.inotify, pulse_dir, linux.IN.CREATE);
+        const watching = os.addWatch(self.inotify, runtime_dir.?, linux.IN.CREATE);
+        _ = os.addWatch(self.inotify, pulse_dir, linux.IN.CREATE);
         if (answers(&address)) return self.subscribe(now);
         self.at = if (watching) null else now + 5000;
     }

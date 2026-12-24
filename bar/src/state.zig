@@ -1,5 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const aerogel = @import("aerogel");
 
 pub const Workspace = struct {
     id: u64,
@@ -32,32 +33,26 @@ fn emptyValue(key: Key) []const u8 {
 }
 
 pub const PushFn = *const fn (ctx: ?*anyopaque, patch_json: []const u8) void;
-pub const TrayWriteFn = *const fn (ctx: *anyopaque, s: *std.json.Stringify) anyerror!void;
 
-/// Thread-safe state store that caches per-key JSON, coalesces bursts,
-/// and emits minimal patch JSON objects containing only changed keys.
+/// Bursts of changes are pushed together (one frame).
+const push_delay_ms = 16;
+
+/// Holds each key's JSON, and pushes the ones that changed as one JSON object. May be used from
+/// any thread.
 pub const Store = struct {
     allocator: Allocator,
     io: std.Io,
     mutex: std.Io.Mutex = .init,
-    cond: std.Io.Condition = .init,
 
     /// Latest serialized value of each top-level key (served by GET /_md/state).
     current: [keys.len][]u8,
     /// Last value pushed over the bridge (for exact diffing and A->B->A suppression).
     pushed: [keys.len][]u8,
 
-    tray_dirty: bool = false,
-    has_changes: bool = false,
-    stopping: bool = false,
+    push: ?Push = null,
 
-    push_fn: ?PushFn = null,
-    push_ctx: ?*anyopaque = null,
-
-    tray_write_fn: ?TrayWriteFn = null,
-    tray_ctx: ?*anyopaque = null,
-
-    sender_thread: ?std.Thread = null,
+    /// `push` is called on `loop`.
+    pub const Push = struct { loop: *aerogel.Tasks, ctx: ?*anyopaque, push: PushFn };
 
     pub fn init(allocator: Allocator, io: std.Io) !*Store {
         const self = try allocator.create(Store);
@@ -80,107 +75,41 @@ pub const Store = struct {
     }
 
     pub fn deinit(self: *Store) void {
-        self.stop();
+        if (self.push) |to| to.loop.remove(self);
         for (self.current) |v| self.allocator.free(v);
         for (self.pushed) |v| self.allocator.free(v);
         self.allocator.destroy(self);
-    }
-
-    pub fn setTraySource(self: *Store, ctx: *anyopaque, write_fn: TrayWriteFn) void {
-        self.mutex.lock(self.io) catch return;
-        self.tray_ctx = ctx;
-        self.tray_write_fn = write_fn;
-        self.tray_dirty = true;
-        self.has_changes = true;
-        self.cond.signal(self.io);
-        self.mutex.unlock(self.io);
-    }
-
-    pub fn clearTraySource(self: *Store) void {
-        self.mutex.lock(self.io) catch return;
-        self.tray_ctx = null;
-        self.tray_write_fn = null;
-        self.mutex.unlock(self.io);
-    }
-
-    pub fn startSender(self: *Store, push_fn: PushFn, push_ctx: ?*anyopaque) !void {
-        self.mutex.lock(self.io) catch return error.LockFailed;
-        self.push_fn = push_fn;
-        self.push_ctx = push_ctx;
-        self.mutex.unlock(self.io);
-
-        self.sender_thread = try std.Thread.spawn(.{}, senderLoop, .{self});
-    }
-
-    pub fn stop(self: *Store) void {
-        self.mutex.lock(self.io) catch return;
-        self.stopping = true;
-        self.cond.signal(self.io);
-        self.mutex.unlock(self.io);
-
-        if (self.sender_thread) |t| {
-            t.join();
-            self.sender_thread = null;
-        }
     }
 
     pub fn set(self: *Store, key: Key, value: anytype) !void {
         self.replace(key, try std.json.Stringify.valueAlloc(self.allocator, value, .{}));
     }
 
-    /// Non-blocking callback safe to invoke from tray.zig's thread.
-    pub fn markTrayDirty(self: *Store) void {
-        self.mutex.lock(self.io) catch return;
-        self.tray_dirty = true;
-        self.has_changes = true;
-        self.cond.signal(self.io);
-        self.mutex.unlock(self.io);
+    pub fn setJson(self: *Store, key: Key, json: []const u8) !void {
+        self.replace(key, try self.allocator.dupe(u8, json));
     }
 
     /// Takes ownership of `new_json`.
     fn replace(self: *Store, key: Key, new_json: []u8) void {
-        self.mutex.lock(self.io) catch {
-            self.allocator.free(new_json);
-            return;
-        };
-        defer self.mutex.unlock(self.io);
-        const slot = &self.current[@backingInt(key)];
-        if (std.mem.eql(u8, slot.*, new_json)) {
-            self.allocator.free(new_json);
-            return;
+        {
+            self.mutex.lockUncancelable(self.io);
+            defer self.mutex.unlock(self.io);
+            const slot = &self.current[@backingInt(key)];
+            if (std.mem.eql(u8, slot.*, new_json)) return self.allocator.free(new_json);
+            self.allocator.free(slot.*);
+            slot.* = new_json;
         }
-        self.allocator.free(slot.*);
-        slot.* = new_json;
-        self.has_changes = true;
-        self.cond.signal(self.io);
+        if (self.push) |to| to.loop.postOnce(self, pushChanges, push_delay_ms) catch {};
     }
 
-    /// Refresh tray JSON if tray_dirty is set (called outside Store lock to avoid lock inversion).
-    fn refreshTrayIfDirty(self: *Store) void {
-        self.mutex.lock(self.io) catch return;
-        if (!self.tray_dirty) {
-            self.mutex.unlock(self.io);
-            return;
-        }
-        const ctx = self.tray_ctx;
-        const wfn = self.tray_write_fn;
-        self.tray_dirty = false;
-        self.mutex.unlock(self.io);
-
-        if (ctx != null and wfn != null) {
-            var out: std.Io.Writer.Allocating = .init(self.allocator);
-            defer out.deinit();
-            var s: std.json.Stringify = .{ .writer = &out.writer };
-            wfn.?(ctx.?, &s) catch return;
-            const json = out.toOwnedSlice() catch return;
-            self.replace(.tray, json);
-        }
+    fn pushChanges(self: *Store) void {
+        const patch = (self.takePatchJson(self.allocator) catch null) orelse return;
+        defer self.allocator.free(patch);
+        self.push.?.push(self.push.?.ctx, patch);
     }
 
     /// Return full state JSON (caller owns returned slice).
     pub fn fullStateJson(self: *Store, allocator: Allocator) ![]u8 {
-        self.refreshTrayIfDirty();
-
         self.mutex.lock(self.io) catch return error.LockFailed;
         defer self.mutex.unlock(self.io);
 
@@ -196,12 +125,8 @@ pub const Store = struct {
     /// Build a patch JSON containing ONLY keys that differ from what was pushed,
     /// and remember them as pushed. Returns null if nothing changed.
     pub fn takePatchJson(self: *Store, allocator: Allocator) !?[]u8 {
-        self.refreshTrayIfDirty();
-
         self.mutex.lock(self.io) catch return error.LockFailed;
         defer self.mutex.unlock(self.io);
-
-        self.has_changes = false;
 
         var out: std.Io.Writer.Allocating = .init(allocator);
         defer out.deinit();
@@ -217,34 +142,6 @@ pub const Store = struct {
         if (!changed) return null;
         try out.writer.writeByte('}');
         return try out.toOwnedSlice();
-    }
-
-    fn senderLoop(self: *Store) void {
-        while (true) {
-            self.mutex.lock(self.io) catch return;
-            while (!self.has_changes and !self.tray_dirty and !self.stopping) {
-                self.cond.wait(self.io, &self.mutex) catch {
-                    self.mutex.unlock(self.io);
-                    return;
-                };
-            }
-            if (self.stopping) {
-                self.mutex.unlock(self.io);
-                return;
-            }
-            const pfn = self.push_fn;
-            const pctx = self.push_ctx;
-            self.mutex.unlock(self.io);
-
-            // Coalesce rapid event bursts (one frame ~16ms).
-            std.Io.sleep(self.io, .{ .nanoseconds = 16 * std.time.ns_per_ms }, .awake) catch {};
-
-            const patch_opt = self.takePatchJson(self.allocator) catch null;
-            if (patch_opt) |patch| {
-                defer self.allocator.free(patch);
-                if (pfn) |f| f(pctx, patch);
-            }
-        }
     }
 };
 

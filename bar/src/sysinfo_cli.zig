@@ -32,10 +32,8 @@ pub fn main(init: std.process.Init) !u8 {
     defer loop.deinit();
     var system = sysinfo.System.start(init.gpa, init.io, &loop, .{ .ctx = &printer, .on_event = Printer.onEvent });
     defer system.stop();
-    system.watch(topics);
+    try system.watch(topics);
     try loop.start();
-    // Before `system.stop`, which needs the loop to be still.
-    defer loop.stop();
 
     var buffer: [4096]u8 = undefined;
     var stdin = std.Io.File.stdin().reader(init.io, &buffer);

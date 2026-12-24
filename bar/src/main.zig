@@ -255,50 +255,24 @@ fn reloadPages(ctx: ?*anyopaque) void {
     if (app.bridge) |br| br.enqueueMessage("md-bar-reload", "");
 }
 
-fn onTrayChange(ctx: ?*anyopaque) void {
+fn onTrayChange(ctx: ?*anyopaque, json: []const u8) void {
     const store: *state_mod.Store = @ptrCast(@alignCast(ctx.?));
-    store.markTrayDirty();
-}
-
-fn writeTrayJson(ctx: *anyopaque, s: *std.json.Stringify) anyerror!void {
-    const tray: *tray_mod.Tray = @ptrCast(@alignCast(ctx));
-    try tray.writeJson(s);
+    store.setJson(.tray, json) catch {};
 }
 
 fn writeErr(msg: []const u8) void {
     std.debug.print("md-bar: {s}\n", .{msg});
 }
 
-/// Set once the app's loop has stopped, so `openWindow` closes the bar's control
-/// connection (and therefore its daemon window).
-var stop_flag: std.atomic.Value(bool) = .init(false);
-
-/// The bar's window in the shared daemon.
-const Window = struct {
-    init: std.process.Init,
-    app: *aerogel.App,
-    options: aerogel.client.WindowOptions,
-    failed: bool = false,
-
-    fn run(self: *Window) void {
-        defer self.app.requestStop();
-        _ = aerogel.client.openWindow(self.init, self.options) catch |err| {
-            self.failed = true;
-            switch (err) {
-                error.DaemonBrowserWrapperMismatch => writeErr(
-                    "an aerogel daemon is already running without the matching md-layer-proxy wrapper; run 'aerogel daemon shutdown' and retry",
-                ),
-                error.DaemonStartTimeout => writeErr("timed out waiting for aerogel daemon to start"),
-                error.DaemonBinaryNotFound => writeErr("aerogel daemon binary not found (set AEROGEL_DAEMON or add aerogel-prod to PATH)"),
-                else => {
-                    var buf: [256]u8 = undefined;
-                    const msg = std.fmt.bufPrint(&buf, "failed to open bar window via aerogel daemon: {s}", .{@errorName(err)}) catch "failed to open bar window via aerogel daemon";
-                    writeErr(msg);
-                },
-            }
-        };
-    }
-};
+fn windowError(err: anyerror) void {
+    var buf: [256]u8 = undefined;
+    writeErr(switch (err) {
+        error.DaemonBrowserWrapperMismatch => "an aerogel daemon is already running without the matching md-layer-proxy wrapper; run 'aerogel daemon shutdown' and retry",
+        error.DaemonStartTimeout => "timed out waiting for aerogel daemon to start",
+        error.DaemonBinaryNotFound => "aerogel daemon binary not found (set AEROGEL_DAEMON or add aerogel-prod to PATH)",
+        else => std.fmt.bufPrint(&buf, "failed to open the bar's window: {t}", .{err}) catch "failed to open the bar's window",
+    });
+}
 
 pub fn main(init: std.process.Init) u8 {
     const allocator = init.gpa;
@@ -391,7 +365,13 @@ pub fn main(init: std.process.Init) u8 {
         writeErr("aerogel server missing");
         return 1;
     };
-    // Runs on the app's loop, with the page server.
+    const worker = loop.worker() catch {
+        writeErr("failed to start aerogel's worker");
+        return 1;
+    };
+    // Before anything that changes it.
+    store.push = .{ .loop = loop, .ctx = app, .push = pushPatch };
+
     var system = sysinfo.System.start(allocator, io, loop, .{ .ctx = store, .on_event = onSystemEvent });
     defer system.stop();
 
@@ -410,15 +390,8 @@ pub fn main(init: std.process.Init) u8 {
         .control_path = control_path,
     };
 
-    const tray = tray_mod.Tray.create(allocator, io, &icons, onTrayChange, store) catch null;
-    defer if (tray) |tr| {
-        store.clearTraySource();
-        tr.destroy();
-    };
-    if (tray) |tr| {
-        host.tray = tr;
-        store.setTraySource(tr, writeTrayJson);
-    }
+    host.tray = tray_mod.Tray.create(allocator, worker, &icons, .{ .ctx = store, .on_change = onTrayChange }) catch null;
+    defer if (host.tray) |tray| tray.destroy();
 
     const srv = app.server orelse {
         writeErr("aerogel server missing");
@@ -430,27 +403,22 @@ pub fn main(init: std.process.Init) u8 {
         return 1;
     };
 
-    store.startSender(pushPatch, app) catch {
-        writeErr("failed to start state sender thread");
-        return 1;
+    var niri: ?niri_mod.Watcher = if (niri_socket) |sock| .init(allocator, io, sock, store, &icons) else null;
+    defer if (niri) |*watcher| {
+        loop.remove(watcher);
+        watcher.deinit();
     };
+    if (niri) |*watcher| loop.add(.init(watcher)) catch {};
 
-    const niri_watcher = if (niri_socket) |sock|
-        niri_mod.Watcher.start(allocator, io, sock, store, &icons) catch null
-    else
-        null;
-    defer if (niri_watcher) |nw| nw.stop();
-
-    const ui_watcher = if (ui_dir) |dir| live_mod.Watcher.start(allocator, dir, reloadPages, app) catch blk: {
+    var ui: ?live_mod.Watcher = if (ui_dir) |dir| live_mod.Watcher.init(allocator, dir, reloadPages, app) catch blk: {
         writeErr("cannot watch the --ui folder; pages won't reload by themselves");
         break :blk null;
     } else null;
-    defer if (ui_watcher) |w| w.stop();
-
-    app.start() catch {
-        writeErr("failed to start md-bar HTTP server");
-        return 1;
+    defer if (ui) |*watcher| {
+        loop.remove(watcher);
+        watcher.deinit();
     };
+    if (ui) |*watcher| loop.add(.init(watcher)) catch {};
 
     const bar_url = std.fmt.allocPrint(allocator, "http://localhost:{d}/md-bar.html", .{srv.port}) catch {
         writeErr("out of memory building bar URL");
@@ -458,21 +426,14 @@ pub fn main(init: std.process.Init) u8 {
     };
     defer allocator.free(bar_url);
 
-    // `openWindow` blocks until the window closes, and the app's loop serves it meanwhile.
-    var window: Window = .{ .init = init, .app = app, .options = .{
+    // Until the window closes, or SIGINT or SIGTERM.
+    _ = app.runInDaemonWindow(init, .{
         .url = bar_url,
         .browser_wrapper = wrapper,
         .browser_args = proxy_cfg.default_browser_args,
-        .stop_flag = &stop_flag,
-    } };
-    const window_thread = std.Thread.spawn(.{}, Window.run, .{&window}) catch {
-        writeErr("failed to start the window thread");
+    }) catch |err| {
+        windowError(err);
         return 1;
     };
-    // Until the window closes, or SIGINT or SIGTERM.
-    app.wait();
-    stop_flag.store(true, .release);
-    window_thread.join();
-
-    return if (window.failed) 1 else 0;
+    return 0;
 }

@@ -8,7 +8,7 @@ const c = std.c;
 const linux = std.os.linux;
 const spawn = @import("../spawn.zig");
 const sysfs = @import("../sysfs.zig");
-const wake = @import("../wake.zig");
+const os = @import("../os.zig");
 
 /// Opened by every program that uses the GPU, and closed when it exits.
 const gpu_nodes = [_][*:0]const u8{ "/dev/nvidia0", "/dev/nvidiactl" };
@@ -63,7 +63,7 @@ pub const Gpu = struct {
     wanted: bool = false,
 
     pub fn init(allocator: Allocator, io: std.Io) Gpu {
-        var self: Gpu = .{ .allocator = allocator, .io = io, .opened = wake.inotify() };
+        var self: Gpu = .{ .allocator = allocator, .io = io, .opened = os.inotify() };
         self.watchNodes();
         return self;
     }
@@ -89,7 +89,7 @@ pub const Gpu = struct {
 
     fn due(self: *Gpu, tick: u64, watched: bool) bool {
         if (!self.present or self.asleep()) return false;
-        if (wake.drain(self.opened)) self.until = tick + gpu_busy_for;
+        if (os.drain(self.opened)) self.until = tick + gpu_busy_for;
         defer self.wanted = false;
         if (self.wanted) return true;
         const every: u64 = if (tick < self.until or watched) gpu_every else gpu_idle_every;
@@ -134,13 +134,13 @@ pub const Gpu = struct {
     }
 
     fn watchNodes(self: *Gpu) void {
-        for (gpu_nodes) |node| _ = wake.addWatch(self.opened, node, linux.IN.OPEN | linux.IN.CLOSE);
+        for (gpu_nodes) |node| _ = os.addWatch(self.opened, node, linux.IN.OPEN | linux.IN.CLOSE);
     }
 
     /// nvidia-smi opens the GPU too. After its first run, the files to watch are sure to exist.
     fn ignoreOwnUse(self: *Gpu) void {
         self.watchNodes();
-        _ = wake.drain(self.opened);
+        _ = os.drain(self.opened);
     }
 };
 

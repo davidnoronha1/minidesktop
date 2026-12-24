@@ -157,7 +157,7 @@ fn waitFor(watcher: *Watcher, bluez: ?*Bluez, seen: *Seen, text: []const u8) !vo
         if (bluez) |b| try b.serve();
         var fds = watcher.pollfds();
         _ = std.c.poll(&fds, fds.len, 1);
-        watcher.step(&fds, sysinfo.wake.milliseconds(std.testing.io));
+        watcher.step(&fds, sysinfo.os.milliseconds(std.testing.io));
     }
     std.debug.print("waited for {s}\nthe last event is {s}\n", .{ text, seen.json.items });
     return error.Timeout;

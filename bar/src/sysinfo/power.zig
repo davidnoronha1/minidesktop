@@ -1,5 +1,5 @@
 //! Batteries and the charger. `devices.zig` says when to read them; `Reader` does it on the
-//! background loop, since firmware can be slow to answer.
+//! worker loop, since firmware can be slow to answer.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -14,16 +14,13 @@ pub const Reader = struct {
     io: std.Io,
     listener: Listener,
     loop: *aerogel.Tasks,
-    waiting: std.atomic.Value(bool) = .init(false),
 
     /// Asked again before they have been read, the batteries are still read once.
     pub fn request(self: *Reader) void {
-        if (self.waiting.swap(true, .acq_rel)) return;
-        self.loop.post(self, send) catch self.waiting.store(false, .release);
+        self.loop.postOnce(self, send, 0) catch {};
     }
 
     fn send(self: *Reader) void {
-        self.waiting.store(false, .release);
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const list = read(arena.allocator(), self.io) catch return;

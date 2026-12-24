@@ -106,6 +106,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .link_libc = true,
         });
+        module.addImport("aerogel", aerogel_dep.module("aerogel"));
         module.addImport("sysinfo", sysinfo);
         module.addImport("dbus", dbus);
         const run = b.addSystemCommand(&.{

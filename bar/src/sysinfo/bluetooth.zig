@@ -7,7 +7,7 @@ const dbus = @import("dbus");
 const c = dbus.c;
 const Listener = @import("sysinfo.zig").Listener;
 const earbuds = @import("vendor/nothing_earbuds.zig");
-const wake = @import("wake.zig");
+const os = @import("os.zig");
 
 pub const Device = struct {
     mac: []const u8,
@@ -223,7 +223,7 @@ pub const Watcher = struct {
     }
 
     pub fn pollfds(self: *const Watcher) [2]std.posix.pollfd {
-        var bus = wake.readable(-1);
+        var bus = os.readable(-1);
         if (self.conn) |conn| {
             _ = c.dbus_connection_get_unix_fd(conn, &bus.fd);
             if (c.dbus_connection_has_messages_to_send(conn) != 0) bus.events |= std.posix.POLL.OUT;
@@ -237,7 +237,7 @@ pub const Watcher = struct {
             if (c.dbus_connection_get_dispatch_status(conn) == c.DBUS_DISPATCH_DATA_REMAINS) return 0;
         }
         const give_up_at = if (self.running) |running| running.give_up_at else null;
-        return wake.earliest(&.{ self.connect_at, self.refresh_at, self.scan_until, give_up_at, self.earbuds.deadline() });
+        return os.earliest(&.{ self.connect_at, self.refresh_at, self.scan_until, give_up_at, self.earbuds.deadline() });
     }
 
     pub fn step(self: *Watcher, fds: []const std.posix.pollfd, now: i64) void {
@@ -333,7 +333,7 @@ pub const Watcher = struct {
     }
 
     pub fn act(self: *Watcher, request: Request) void {
-        const now = wake.milliseconds(self.io);
+        const now = os.milliseconds(self.io);
         switch (request) {
             .power => |on| _ = self.call(self.adapter, c.DBUS_INTERFACE_PROPERTIES, "Set", .{
                 adapter_interface, "Powered", .{ .variant = on },

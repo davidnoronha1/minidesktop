@@ -1,10 +1,10 @@
-//! What the computer is doing: sound, screen and keyboard light, Bluetooth, batteries, CPU,
-//! memory and VRAM. It knows nothing about who is asking: a program gives `System.start` a
+//! What the computer is doing: sound, screen and keyboard light, Bluetooth, batteries,
+//! CPU, memory and VRAM. It knows nothing about who is asking: a program gives `System.start` a
 //! listener, receives an `Event` whenever something changes, and changes things with `Command`s.
 //!
 //! Sources wait for the system to announce a change. The only figures read on a timer are the
 //! ones Linux has no event for; each such place says why. The program lends its event loop
-//! (`aerogel.Tasks`); slower work runs on a second one.
+//! (`aerogel.Tasks`), whose worker does the slower work.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -19,7 +19,7 @@ const Sources = @import("sources.zig").Sources;
 pub const power = @import("power.zig");
 pub const spawn = @import("spawn.zig");
 pub const usage = @import("usage.zig");
-pub const wake = @import("wake.zig");
+pub const os = @import("os.zig");
 
 /// The latest value of one topic. Null: the computer has no such thing, or it can't be read.
 pub const Event = union(enum) {
@@ -73,13 +73,12 @@ pub const System = struct {
     io: std.Io,
     sources: ?*Sources,
 
-    /// Events arrive while `loop` runs. Call on its thread, or before it runs. If nothing can
-    /// be started, commands still work and no events arrive.
+    /// Events arrive while `loop` runs. If nothing can be started, commands still work and no events arrive.
     pub fn start(allocator: Allocator, io: std.Io, loop: *aerogel.Tasks, listener: Listener) System {
         return .{ .allocator = allocator, .io = io, .sources = Sources.start(allocator, io, loop, listener) catch null };
     }
 
-    /// Call on the loop's thread, or once it has stopped. No events arrive after this returns.
+    /// No events arrive after this returns.
     pub fn stop(self: *System) void {
         if (self.sources) |s| s.stop();
         self.* = undefined;
@@ -89,7 +88,7 @@ pub const System = struct {
     pub fn run(self: *System, command: Command) !void {
         const a = self.allocator;
         switch (command) {
-            .watch => |list| self.watch(.initMany(list)),
+            .watch => |list| try self.watch(.initMany(list)),
             .volume => |v| audio.setVolume(a, v.direction, v.name, v.percent),
             .volume_step => |delta| audio.stepVolume(a, self.io, delta),
             .mute => |m| audio.pactl(a, "mute", m.direction, m.name, "toggle"),
@@ -97,7 +96,7 @@ pub const System = struct {
             .brightness => |percent| backlight.set(a, self.io, percent),
             .brightness_step => |delta| backlight.step(a, self.io, delta),
             .keyboard_level => |level| keyboard.setLevel(a, self.io, level),
-            .keyboard_effect => |e| if (self.sources) |s| s.setEffect(e.effect, e.color),
+            .keyboard_effect => |e| if (self.sources) |s| try s.setEffect(.{ .effect = e.effect, .color = e.color }),
             .bluetooth_power => |on| if (self.sources) |s| try s.askBluetooth(.{ .power = on }),
             .bluetooth_scan => if (self.sources) |s| try s.askBluetooth(.scan),
             .bluetooth_device => |d| {
@@ -107,8 +106,8 @@ pub const System = struct {
         }
     }
 
-    pub fn watch(self: *System, topics: Topics) void {
-        if (self.sources) |s| s.watch(topics);
+    pub fn watch(self: *System, topics: Topics) !void {
+        if (self.sources) |s| try s.watch(topics);
     }
 };
 

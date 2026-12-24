@@ -43,8 +43,8 @@ changes back for 200 ms.
 Chromium windows aren't transparent, so `page.css` paints in two key colours that the proxy
 rewrites: nothing, and the panel background, solid unless `background_alpha` is lowered (see `src/proxy_cfg.zig`).
 
-- Nothing a page asks for waits on the system: requests return what background threads have
-  already collected, and newer figures follow.
+- Nothing a page asks for waits on the system: requests return what has already
+  been collected, and newer figures follow.
 - Processes are grouped by application (`src/sysinfo/groups.zig`): each belongs to its topmost ancestor
   below a shell, terminal, compositor or supervisor.
 - CPU is a share of all threads. Memory per application is proportional (PSS).
@@ -88,6 +88,8 @@ Environment variables:
 - Protects `/_md/state` and `/_md/action` with origin validation and a per-process `X-MD-Token` header.
 - niri workspaces and windows come from `$NIRI_SOCKET`'s `EventStream`, the tray and its menus
   from D-Bus signals (`src/tray/`), and everything else from `sysinfo` (below).
+- Starts no threads of its own: niri, the live reload and pushing changes run on aerogel's loop,
+  and the tray, whose applications can be slow to answer, on its worker.
 - Coalesces changes and pushes JSON patches containing only the top-level keys that changed.
 - Exits cleanly when the bar browser window exits.
 
@@ -108,9 +110,9 @@ other program. The `watch` command lists what someone is looking at; figures tha
 an event are kept fresh only for those topics. The page sends it as panels open and close.
 
 The program lends it an event loop (`aerogel.Tasks`): `md-bar` lends the one that serves its
-page, so sound, lights and Bluetooth add no thread. Slower work (reading the batteries, and the
-CPU, memory and process figures) runs on a second loop with a thread of its own, so it delays
-nothing. `sources.zig` puts each source on one of the two. What only some hardware has is in
+page, so sound, lights and Bluetooth add no thread. Slower work (the batteries, and the
+CPU, memory and process figures) runs on that loop's `worker()`, so it delays nothing.
+`sources.zig` puts each source on one of the two. What only some hardware has is in
 `vendor/`: Nothing and CMF earbuds, ASUS keyboard effects and NVIDIA GPUs.
 
 | Topic | Woken by | Then reads | Timer |
