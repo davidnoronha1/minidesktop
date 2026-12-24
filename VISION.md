@@ -41,14 +41,15 @@ minidesktop/
 ```
 
 Every tool directory builds, installs and uninstalls on its own (`make`, `make install`,
-`make uninstall`) and never touches another tool's files. No tool changes the user's default
-mime associations on its own. Setting defaults is a documented, explicit step.
+`make uninstall`) and never touches another tool's files; the same commands at the top do all of
+them. Only `md-archive` makes itself a default application when installed, because Thunar's archive
+plugin uses the default one. For the others that is a documented, explicit step.
 
 ## Tools
 
 | Tool | Replaces | How | Status |
 |---|---|---|---|
-| `md-archive` | xarchiver | 7-Zip's library (statically linked, all its formats) with async streaming reads; pure Zig read-only FUSE mount opened in Thunar; `.tap` for thunar-archive-plugin | in progress |
+| `md-archive` | xarchiver | 7-Zip's library (statically linked, all its formats) with async streaming reads; FUSE mount opened in Thunar, writable for zip, 7z and tar; `.tap` for thunar-archive-plugin | in progress |
 | `md-dialog` | zenity | zenity-compatible CLI subset; web dialogs in windows of the shared aerogel daemon | in progress |
 | `md-pdf` | evince/atril/xournal | front end only: pdf.js annotation editor as an installed Chromium web app (File System Access API, offline service worker); no server or native code at run time; save writes back to the file; installed headlessly by aerogel's `install-pwa` | in progress |
 | `md-wallpaper` | azote/waypaper/nitrogen, plus an image viewer | front end only, in aerogel's shared host: a folder picker (read-only), a viewer, and previews of the image as a wallpaper (fill/fit/stretch/center/tile/solid colour); doesn't set the wallpaper | in progress |

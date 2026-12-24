@@ -2,6 +2,10 @@ ZIG ?= $(shell command -v zig 2>/dev/null || echo $(HOME)/.local/bin/zig)
 PREFIX ?= $(HOME)/.local
 BINDIR = $(PREFIX)/bin
 DESKTOPDIR = $(PREFIX)/share/applications
+MIME_TYPES = $(subst ;, ,$(shell sed -n 's/^MimeType=//p' md-archive.desktop))
+MIMEAPPS = $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/mimeapps.list
+TAPDIR ?= /usr/libexec/thunar-archive-plugin
+SUDO ?= $(if $(shell test -w "$(TAPDIR)" && echo y),,sudo)
 # Runtime state for `make run` lives in one folder, outside the repo.
 SAMPLE_DIR ?= $(if $(XDG_DATA_HOME),$(XDG_DATA_HOME),$(HOME)/.local/share)/aerogel/samples
 SAMPLE = $(SAMPLE_DIR)/sample.zip
@@ -10,7 +14,7 @@ RAR ?= true
 
 ZIG_FLAGS = -Doptimize=$(OPTIMIZE) -Drar=$(RAR)
 
-.PHONY: all build run test test-unit test-integration install install-tap uninstall clean watch
+.PHONY: all build run test test-unit test-integration install uninstall clean watch
 
 all: build
 
@@ -39,30 +43,31 @@ test-unit:
 
 test-integration: build
 	python3 tests/test_integration.py
+	python3 tests/test_write.py
 
+# Installs for this user and registers with Thunar: archives open with md-archive, and the
+# archive plugin's Create Archive and Extract entries use it. The plugin only looks in a system
+# folder, so that one file needs sudo (which asks only when the file is new or has changed).
 install: build
 	install -d "$(BINDIR)" "$(DESKTOPDIR)"
 	install -m 0755 zig-out/bin/md-archive "$(BINDIR)/md-archive"
-	install -m 0644 md-archive.desktop "$(DESKTOPDIR)/md-archive.desktop"
-	@if command -v update-desktop-database >/dev/null 2>&1; then \
-		update-desktop-database "$(DESKTOPDIR)" 2>/dev/null || true; \
+	sed "s|^Exec=md-archive|Exec=$(BINDIR)/md-archive|" md-archive.desktop > "$(DESKTOPDIR)/md-archive.desktop"
+	-update-desktop-database "$(DESKTOPDIR)"
+	xdg-mime default md-archive.desktop $(MIME_TYPES)
+	@if [ ! -d "$(TAPDIR)" ]; then echo "thunar-archive-plugin is not installed, so Thunar has no Create Archive and Extract entries."; \
+	elif ! cmp -s md-archive.tap "$(TAPDIR)/md-archive.tap"; then \
+		$(SUDO) install -m 0755 md-archive.tap "$(TAPDIR)/md-archive.tap" || \
+		echo "Not installed: $(TAPDIR)/md-archive.tap. Run make install again for Thunar's Create Archive and Extract entries."; \
 	fi
-	@echo "Installed md-archive to $(BINDIR)/md-archive and $(DESKTOPDIR)/md-archive.desktop"
-	@echo "Default MIME associations were NOT modified."
 
-install-tap:
-	@echo "Run the following command to install the thunar-archive-plugin wrapper:"
-	@echo "  sudo install -m 0755 $(CURDIR)/md-archive.tap /usr/libexec/thunar-archive-plugin/md-archive.tap"
-
+# The archive types go back to the next application that handles them.
 uninstall:
-	rm -f "$(BINDIR)/md-archive"
-	rm -f "$(DESKTOPDIR)/md-archive.desktop"
-	@if command -v update-desktop-database >/dev/null 2>&1; then \
-		update-desktop-database "$(DESKTOPDIR)" 2>/dev/null || true; \
+	rm -f "$(BINDIR)/md-archive" "$(DESKTOPDIR)/md-archive.desktop"
+	-update-desktop-database "$(DESKTOPDIR)"
+	@if [ -f "$(MIMEAPPS)" ]; then \
+		sed -i --follow-symlinks -e '/=md-archive\.desktop;*$$/d' -e 's/md-archive\.desktop;//' "$(MIMEAPPS)"; \
 	fi
-	@echo "Removed md-archive from $(BINDIR) and $(DESKTOPDIR)"
-	@echo "If you installed the .tap script, remove it with:"
-	@echo "  sudo rm -f /usr/libexec/thunar-archive-plugin/md-archive.tap"
+	@if [ -e "$(TAPDIR)/md-archive.tap" ]; then $(SUDO) rm -f "$(TAPDIR)/md-archive.tap"; fi
 
 clean:
 	rm -rf zig-out .zig-cache

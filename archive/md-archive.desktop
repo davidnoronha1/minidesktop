@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Archive Mount (md-archive)
-Comment=Browse archives read-only in Thunar via FUSE
+Name=Open as Folder (md-archive)
+Comment=Open an archive as a folder in the file manager, to look at and change
 Exec=md-archive open %F
 Icon=package-x-generic
 Terminal=false

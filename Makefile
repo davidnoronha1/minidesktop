@@ -1,0 +1,24 @@
+# All the tools at once. Each folder has the same targets for its own tool, and more.
+# PREFIX=... changes where they are installed (default ~/.local).
+
+TOOLS := wlproxy dialog bar archive pdf wallpaper
+PREFIX ?= $(HOME)/.local
+
+.PHONY: all build test install uninstall clean
+
+all: build
+
+build test install: node_modules
+	@for tool in $(TOOLS); do $(MAKE) -C $$tool $@ || exit; done
+
+clean:
+	@for tool in $(TOOLS); do $(MAKE) -C $$tool $@ || exit; done
+
+# aerogel-prod is shared, so the tools themselves leave it.
+uninstall:
+	@for tool in $(TOOLS); do $(MAKE) -C $$tool $@ || exit; done
+	rm -f "$(PREFIX)/bin/aerogel-prod"
+
+node_modules: package.json
+	bun install
+	@touch $@
