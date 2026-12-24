@@ -456,13 +456,13 @@ fn devicePath(buf: []u8, adapter: []const u8, mac: [17]u8) ![:0]const u8 {
 }
 
 test "isAddress accepts only MAC addresses" {
-    try std.testing.expect(isAddress("2C:BE:EB:E5:4D:59"));
-    try std.testing.expect(!isAddress("2C:BE:EB:E5:4D:5"));
+    try std.testing.expect(isAddress("00:11:22:33:44:59"));
+    try std.testing.expect(!isAddress("00:11:22:33:44:5"));
     try std.testing.expect(!isAddress("--agent=xxxxxxxxx"));
 }
 
 test "devicePath" {
     var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("/org/bluez/hci0/dev_2C_BE_EB_E5_4D_59", try devicePath(&buf, "/org/bluez/hci0", "2c:be:eb:e5:4d:59".*));
-    try std.testing.expectError(error.NoAdapter, devicePath(&buf, "", "2C:BE:EB:E5:4D:59".*));
+    try std.testing.expectEqualStrings("/org/bluez/hci0/dev_00_11_22_33_44_59", try devicePath(&buf, "/org/bluez/hci0", "00:11:22:33:44:59".*));
+    try std.testing.expectError(error.NoAdapter, devicePath(&buf, "", "00:11:22:33:44:59".*));
 }
