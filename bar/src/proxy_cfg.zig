@@ -1,4 +1,5 @@
 const std = @import("std");
+const aerogel = @import("aerogel");
 const linux = std.os.linux;
 const schema = @import("proxy_schema");
 
@@ -87,51 +88,18 @@ pub fn formatBrowserWrapper(
     return buf.toOwnedSlice(allocator);
 }
 
-fn isExecutable(io: std.Io, path: []const u8) bool {
-    const st = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
-    if (st.kind != .file) return false;
-    std.Io.Dir.cwd().access(io, path, .{ .execute = true }) catch return false;
-    return true;
-}
-
-/// Locate the `md-layer-proxy` binary.
-pub fn findProxy(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    env: *const std.process.Environ.Map,
-) ![]u8 {
-    if (env.get("MD_BAR_PROXY")) |p| {
-        if (p.len > 0) {
-            if (isExecutable(io, p)) return allocator.dupe(u8, p);
-        }
+/// Locate md-layer-proxy: `$MD_BAR_PROXY`, next to md-bar, in `$PATH`, or in ~/.local/bin.
+pub fn findProxy(arena: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) ![]u8 {
+    const name = "md-layer-proxy";
+    const own_dir = std.process.executableDirPathAlloc(io, arena) catch "";
+    for ([_][]const u8{
+        env.get("MD_BAR_PROXY") orelse "",
+        try std.fs.path.join(arena, &.{ own_dir, name }),
+        name,
+        try std.fs.path.join(arena, &.{ env.get("HOME") orelse "", ".local", "bin", name }),
+    }) |candidate| {
+        return aerogel.utils.findProgram(arena, io, env.get("PATH"), candidate) catch continue;
     }
-
-    // Sibling of the running md-bar executable.
-    if (std.process.executableDirPathAlloc(io, allocator)) |exe_dir| {
-        defer allocator.free(exe_dir);
-        const sibling = try std.fs.path.join(allocator, &.{ exe_dir, "md-layer-proxy" });
-        if (isExecutable(io, sibling)) return sibling;
-        allocator.free(sibling);
-    } else |_| {}
-
-    // $PATH
-    if (env.get("PATH")) |path_env| {
-        var it = std.mem.splitScalar(u8, path_env, ':');
-        while (it.next()) |dir| {
-            if (dir.len == 0) continue;
-            const candidate = try std.fs.path.join(allocator, &.{ dir, "md-layer-proxy" });
-            if (isExecutable(io, candidate)) return candidate;
-            allocator.free(candidate);
-        }
-    }
-
-    // ~/.local/bin/md-layer-proxy
-    if (env.get("HOME")) |home| {
-        const candidate = try std.fs.path.join(allocator, &.{ home, ".local", "bin", "md-layer-proxy" });
-        if (isExecutable(io, candidate)) return candidate;
-        allocator.free(candidate);
-    }
-
     return error.ProxyNotFound;
 }
 

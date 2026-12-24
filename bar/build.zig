@@ -75,6 +75,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
 
+    test_module.addImport("aerogel", aerogel_dep.module("aerogel"));
     test_module.addImport("sysinfo", sysinfo);
     test_module.addImport("libdbus", libdbus);
     addProxySchema(b, test_module);

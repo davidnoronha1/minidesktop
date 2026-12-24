@@ -91,7 +91,7 @@ pub const System = struct {
         switch (command) {
             .watch => |list| self.watch(.initMany(list)),
             .volume => |v| audio.setVolume(a, v.direction, v.name, v.percent),
-            .volume_step => |delta| audio.stepVolume(a, delta),
+            .volume_step => |delta| audio.stepVolume(a, self.io, delta),
             .mute => |m| audio.pactl(a, "mute", m.direction, m.name, "toggle"),
             .default_device => |d| audio.pactl(a, "default", d.direction, d.name, null),
             .brightness => |percent| backlight.set(a, self.io, percent),

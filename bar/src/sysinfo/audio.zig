@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const aerogel = @import("aerogel");
 const c = std.c;
 const linux = std.os.linux;
 const Listener = @import("sysinfo.zig").Listener;
@@ -130,9 +131,10 @@ pub fn setVolume(allocator: Allocator, direction: Direction, name: ?[]const u8, 
 
 /// Up or down a little. wpctl stops at 100%, which `pactl set-sink-volume +5%` does not, but it
 /// only comes with WirePlumber.
-pub fn stepVolume(allocator: Allocator, delta: i32) void {
+pub fn stepVolume(allocator: Allocator, io: std.Io, delta: i32) void {
     if (delta == 0) return;
-    if (!spawn.exists("wpctl")) return pactl(allocator, "volume", .output, null, if (delta > 0) "+5%" else "-5%");
+    const path = if (std.c.getenv("PATH")) |p| std.mem.span(p) else null;
+    if (aerogel.utils.findProgram(allocator, io, path, "wpctl")) |found| allocator.free(found) else |_| return pactl(allocator, "volume", .output, null, if (delta > 0) "+5%" else "-5%");
     const step = if (delta > 0) "5%+" else "5%-";
     spawn.spawnDetached(allocator, &.{ "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", step }) catch {};
 }

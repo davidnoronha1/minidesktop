@@ -325,11 +325,10 @@ pub fn main(init: std.process.Init) u8 {
 
     const app_id = env.get("MD_BAR_APP_ID") orelse proxy_cfg.default_app_id;
 
-    const proxy_path = proxy_cfg.findProxy(allocator, io, env) catch {
+    const proxy_path = proxy_cfg.findProxy(init.arena.allocator(), io, env) catch {
         writeErr("md-layer-proxy not found (set MD_BAR_PROXY or install to ~/.local/bin)");
         return 1;
     };
-    defer allocator.free(proxy_path);
 
     // Written to a stable path under aerogel's data folder and kept on exit
     // because the shared daemon outlives md-bar.

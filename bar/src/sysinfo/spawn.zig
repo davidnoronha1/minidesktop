@@ -36,17 +36,6 @@ pub fn spawnDetached(allocator: std.mem.Allocator, argv: []const []const u8) !vo
     while (c.waitpid(pid, &status, 0) < 0 and c.errno(-1) == .INTR) {}
 }
 
-/// Whether `name` is a program in $PATH.
-pub fn exists(name: []const u8) bool {
-    var dirs = std.mem.tokenizeScalar(u8, std.mem.span(c.getenv("PATH") orelse return false), ':');
-    while (dirs.next()) |dir| {
-        var buf: [512]u8 = undefined;
-        const path = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ dir, name }, 0) catch continue;
-        if (c.access(path, c.X_OK) == 0) return true;
-    }
-    return false;
-}
-
 /// Run a command and capture stdout (up to max_bytes). Returns owned slice.
 pub fn runCapture(
     allocator: std.mem.Allocator,
