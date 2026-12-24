@@ -1,10 +1,9 @@
-// md-pdf: pdf.js in an installed web app. There is no server: files are read with File.slice()
-// and saved in place through the File System Access API.
+// md-pdf: pdf.js in the shared Aerogel daemon.
 
-import { handleLaunch } from "../../pwa/launch";
+import { launchFiles } from "../../viewers/files";
 import { render } from "preact";
 import { App } from "./App";
-import { openHandle, pickFile, showStart } from "./open";
+import { openLaunchFile, pickFile, showStart } from "./open";
 import { app, connect, toolsOpen } from "./pdfjs";
 import { save, saveAs } from "./save";
 import { dirty, name } from "./state";
@@ -15,11 +14,10 @@ root.id = "mdpdf-ui";
 document.body.prepend(root);
 render(<App container={root} />, root);
 
-navigator.serviceWorker
-  ?.register("/sw.js")
-  .catch((err) => console.error("md-pdf: service worker failed", err));
-
-handleLaunch(([handle]) => openHandle(handle), showStart);
+const [file] = launchFiles();
+const connected = connect(save);
+if (file) void connected.then(() => openLaunchFile(file));
+else void showStart();
 
 // Captured, before pdf.js's own shortcuts.
 window.addEventListener(
@@ -62,10 +60,3 @@ window.addEventListener("beforeunload", (e) => {
     },
   },
 };
-
-connect(save).then(() => {
-  // Later, as a file from the launch queue may still be on its way.
-  setTimeout(() => {
-    if (!app.pdfDocument && !name.value) showStart();
-  }, 1500);
-});

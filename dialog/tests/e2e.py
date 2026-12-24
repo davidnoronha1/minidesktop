@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drives every md-dialog mode end to end through an aerogel daemon and headless Chromium, which
-pwa/headless_daemon.py sets up away from the desktop. Usage: e2e.py [md-dialog binary].
+the shared test harness sets up away from the desktop. Usage: e2e.py [md-dialog binary].
 MD_DIALOG_SHOTS=DIR saves a screenshot of each dialog.
 """
 
@@ -15,7 +15,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT.parent / "pwa"))
+sys.path.insert(0, str(ROOT.parent / "tests"))
 from headless_daemon import Page, check, env, run, targets, tmp, wait_until  # noqa: E402
 
 BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "zig-out/bin/md-dialog").resolve()

@@ -1,4 +1,4 @@
-"""A minimal DevTools protocol client (RFC 6455 over a plain socket) for the web apps' browser
+"""A minimal DevTools protocol client (RFC 6455 over a plain socket) for the desktop apps' browser
 tests. Only the standard library is used."""
 
 import base64

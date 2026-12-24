@@ -1,30 +1,12 @@
 #!/usr/bin/env python3
 """End-to-end tests for md-pdf in headless Chromium (`make test`). Pure Python stdlib.
 
-Real: `make install` into a temporary HOME and XDG tree (aerogel's install-pwa); the installed
-profile; the service worker (the app is served from its cache after the test server stops); pdf.js;
-File System Access handles (files and folders are dropped with Input.dispatchDragEvent, which gives
-the page real handles on disk); every write to disk; the launcher script's argument handling.
-
-Faked, and only this:
-  * createWritable(): headless Chromium never answers its permission prompt, so the saved bytes go
-    to the test server, which writes the file.
-  * Write permission. Headless Chromium cannot answer the permission prompt, so
-    FileSystemFileHandle.queryPermission/requestPermission are replaced in the page (before any
-    page script runs) by a stub that answers 'granted' (or 'denied' in the denial test). Writes still
-    go through createWritable() to the real file.
-  * The file and folder pickers abort in headless Chromium, so files and folders are opened by
-    dropping them, and the "Browse folder (read-only)" input gets its files from the test
-    (DOM.setFileInputFiles, which fires the same change event as a real choice).
-  * The offline handoff test supplies launchQueue with a real handle from temporary browser storage.
-  * The launcher's Chromium is a stub script that records its arguments (no window is opened).
-
-Run: AEROGEL=<aerogel binary> CHROMIUM=<chromium> python3 scripts/md_pdf_e2e.py
-
-The tests never use the real app port: they take a free port of their own (5189 is left alone).
+The browser loads the viewer from a local test server. PDF and folder drops use
+real browser handles. The tests supply permission answers and implement writes
+through the test server because Chromium's permission prompts are unavailable in
+headless mode. Daemon launch grants are covered separately in viewers/test_launch.py.
 """
 
-import base64
 import hashlib
 import json
 import os
@@ -40,14 +22,13 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "pwa"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 from cdp import Cdp, free_port  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
-AEROGEL = os.environ.get("AEROGEL", str(ROOT.parent / "aerogel" / "zig-out" / "bin" / "aerogel"))
 CHROMIUM = os.environ.get("CHROMIUM", "/usr/bin/chromium")
-PORT = 0  # set in main() to a free port of the test's own; never the app's real port
+PORT = 0
 BIG_MB = int(os.environ.get("MD_PDF_BIG_MB", "200"))
 
 PERM_STUB = """
@@ -243,8 +224,7 @@ class Browser:
 
 
 class Server:
-    """Serves dist/ on localhost:PORT, as the installed app's origin (the test stops it later to prove
-    the installed app runs from its service worker cache)."""
+    """Serves the viewer and receives writes from the test shim."""
 
     def __init__(self):
         class Quiet(SimpleHTTPRequestHandler):
@@ -384,84 +364,6 @@ def set_input_files(ws, selector, paths):
 # ---------------------------------------------------------------------------
 
 
-def test_install(home, env):
-    prefix = home / ".local"
-    args = ["make", "-C", str(ROOT), "install", f"AEROGEL={AEROGEL}", f"CHROMIUM={CHROMIUM}",
-            f"PREFIX={prefix}", f"XDG_DATA_HOME={home / '.local/share'}", f"PORT={PORT}"]
-    res = subprocess.run(args, env=env, capture_output=True, text=True, timeout=900)
-    check("make install succeeds in a temporary HOME", res.returncode == 0, res.stderr[-400:] if res.returncode else "")
-    check("web app profile is aerogel's folder (aerogel/webapps)", (home / ".local/share/aerogel/webapps").is_dir())
-    check("no minidesktop data folder is created", not (home / ".local/share/minidesktop").exists())
-    check("launcher written to PREFIX/bin", (prefix / "bin/md-pdf").exists())
-    check("make install leaves no run state in the repository", not (ROOT / ".run").exists())
-    if res.returncode:
-        return
-
-    profile = prefix / "share/aerogel/webapps"
-    app_id = (profile / "aerogel-web-apps.tsv").read_text().strip().split("\t")[-1]
-    duplicate = f"chrome-{app_id}-Default.desktop"
-    apps = prefix / "share/applications"
-    stale = apps / duplicate
-    stale.write_text("[Desktop Entry]\nName=md-pdf\n")
-    unrelated = apps / "other-viewer.desktop"
-    unrelated.write_text("[Desktop Entry]\nName=Other Viewer\n")
-    config = home / ".config"
-    config.mkdir(exist_ok=True)
-    associations = config / "mimeapps.list"
-    associations.write_text(
-        f"[Default Applications]\napplication/pdf={duplicate};other-viewer.desktop;\n"
-        f"[Added Associations]\napplication/pdf={duplicate};md-pdf.desktop;other-viewer.desktop;\n"
-        f"x-scheme-handler/chromium={duplicate};\n"
-    )
-    res = subprocess.run(args, env=env, capture_output=True, text=True, timeout=900)
-    check("reinstall removes Chromium's duplicate shortcut but keeps other launchers",
-          res.returncode == 0 and not stale.exists() and unrelated.exists(), res.stderr[-400:] if res.returncode else "")
-    check("reinstall keeps the existing PDF association on the project launcher",
-          associations.read_text() == "[Default Applications]\napplication/pdf=md-pdf.desktop;other-viewer.desktop;\n"
-          "[Added Associations]\napplication/pdf=md-pdf.desktop;other-viewer.desktop;\n")
-
-
-def test_launcher(tmp, env):
-    """Launcher argument handling with a stub Chromium that records argv instead of opening a window."""
-    stub = tmp / "stub-chromium.sh"
-    record = tmp / "argv.txt"
-    integration = tmp / "xdg-data.txt"
-    viewer = tmp / "viewer-argv.txt"
-    stub.write_text(f"#!/bin/sh\n"
-                    f"case \"$*\" in *--app=*) echo \"$*\" >> '{viewer}'; exit 0;; esac\n"
-                    f"printf '%s\\n' \"$@\" > '{record}'\n"
-                    f"printf '%s\\n' \"$XDG_DATA_HOME\" > '{integration}'\n")
-    stub.chmod(0o755)
-    target_dir = tmp / "launch dir"
-    target_dir.mkdir()
-    target = target_dir / "sp ace's \"q\".pdf"
-    write_pdf(target)
-    link = tmp / "link to it.pdf"
-    link.symlink_to(target)
-    launcher = tmp / "home/.local/bin/md-pdf"
-    r = subprocess.run([str(launcher), str(link), str(target)], env=dict(env, MD_PDF_CHROMIUM=str(stub)),
-                       capture_output=True, text=True)
-    args = record.read_text().splitlines() if record.exists() else []
-    real = os.path.realpath(target)
-    check("launcher accepts a symlink and a path with spaces and quotes", r.returncode == 0, r.stderr.strip())
-    check("launcher delivers a resolved path to the installed receiver", args[-1:] == [real] and
-          any(arg.startswith("--app-id=") for arg in args), repr(args[-1:]))
-    check("launcher starts a waiting viewer per PDF",
-          viewer.read_text().count(f"--app=http://localhost:{PORT}/md-pdf?receive") == 2)
-    subprocess.run([str(launcher)], env=dict(env, MD_PDF_CHROMIUM=str(stub)), check=True)
-    check("empty launch opens a plain viewer without a pending handoff",
-          f"--app=http://localhost:{PORT}/md-pdf" in viewer.read_text().splitlines()[-1].split())
-    check("launcher disables Chromium's first-launch install controls", "--disable-features=WebAppInstallDialog" in args)
-    check("launcher activates the manifest's title-bar overlay",
-          "--enable-features=DesktopPWAsWindowControlsOverlayWithNoToggle" in args)
-    check("Chromium launches with private desktop integration",
-          integration.exists() and Path(integration.read_text().strip()) ==
-          tmp / "home/.local/share/aerogel/webapps/desktop-integration")
-    r2 = subprocess.run([str(launcher), str(tmp / "missing.pdf")], env=dict(env, MD_PDF_CHROMIUM=str(stub)),
-                        capture_output=True, text=True)
-    check("launcher refuses a missing file", r2.returncode != 0 and "no such file" in r2.stderr)
-
-
 def test_start_page(ws):
     shown = wait_for(lambda: start_page_visible(ws), 15)
     check("no file given: start page shows", shown)
@@ -471,12 +373,12 @@ def test_start_page(ws):
         "&& document.body.innerText.includes('drop a PDF or a folder')"))
 
 
-def test_early_drop(home, env, tmp):
+def test_early_drop(env, tmp):
     """A drop right after the app boots, before the open screen exists. It used to land on pdf.js's
     own drop handler, which opened the file without a handle: no name, and Save went to Save As."""
     sample = tmp / "early" / "early drop.pdf"
     write_pdf(sample)
-    b = Browser(home / ".local/share/aerogel/webapps", env)
+    b = Browser(tmp / "browser", env)
     try:
         ws = b.page()
         wait_for(lambda: ws.evaluate("!!(window.__mdPdf && window.__mdPdf.state.app)") is True, 60)
@@ -824,79 +726,13 @@ def test_big_pdf(ws, tmp, browser):
     check("the big save finishes within 300 s", dur < 300, f"{dur:.1f}s")
 
 
-def test_handoff(ws, browser, tmp):
-    """Use the installed cache, two real windows and a launchQueue shim.
-    The transferred handle is writable OPFS storage, without the picker or write stubs."""
-    base = f"http://localhost:{PORT}/"
-
-    def new_page(url, init=None):
-        target = ws.call("Target.createTarget", {"url": "about:blank"})["targetId"]
-        page = Cdp(f"ws://127.0.0.1:{browser.devtools_port}/devtools/page/{target}")
-        page.call("Page.enable")
-        if init:
-            page.call("Page.addScriptToEvaluateOnNewDocument", {"source": init})
-        # Replace about:blank so Chromium can close the single-entry handler window.
-        page.evaluate(f"location.replace({json.dumps(url)}); true")
-        return page, target
-
-    viewer, viewer_id = new_page(base + "md-pdf?receive")
-    receiver, receiver_id = new_page(base, """
-        Object.defineProperty(window, 'launchQueue', {value: {
-            setConsumer(cb) { window.deliver = cb; }
-        }});
-    """)
-    try:
-        if not check("viewer and file handler start offline", wait_for(lambda:
-                viewer.evaluate("!!window.__mdPdf?.state.app && !!navigator.serviceWorker.controller") and
-                receiver.evaluate("!!window.deliver"), 10)):
-            return
-        sample = tmp / "transfer.pdf"
-        write_pdf(sample)
-        payload = base64.b64encode(sample.read_bytes()).decode()
-        receiver.evaluate("""(async () => {
-            const dir = await navigator.storage.getDirectory();
-            const file = await dir.getFileHandle('transfer.pdf', {create: true});
-            const stream = await file.createWritable();
-            await stream.write(Uint8Array.from(atob('%s'), c => c.charCodeAt(0)));
-            await stream.close();
-            window.deliver({files: [file]});
-            return true;
-        })()""" % payload)
-        check("frameless viewer opens the transferred handle", wait_for(lambda:
-              doc_name(viewer) == "transfer.pdf", 12))
-        check("acknowledged receiver closes", wait_for(lambda:
-              all(t["targetId"] != receiver_id for t in ws.call("Target.getTargets")["targetInfos"]), 5))
-        viewer.call("Page.bringToFront")
-        wait_for(lambda: viewer.evaluate("document.querySelector('.page canvas')?.width > 0"), 5)
-        if check("transferred PDF accepts ink", add_ink(viewer)):
-            press_ctrl_s(viewer)
-            check("the handed-off handle saves ink after the receiver closes", wait_for(lambda:
-                  viewer.evaluate("""(async () => {
-                    const dir = await navigator.storage.getDirectory();
-                    const handle = await dir.getFileHandle('transfer.pdf');
-                    return (await (await handle.getFile()).text()).includes('/Ink');
-                  })()"""), 10))
-    finally:
-        viewer.close()
-        receiver.close()
-        for target in ws.call("Target.getTargets")["targetInfos"]:
-            if target["targetId"] in [viewer_id, receiver_id]:
-                ws.call("Target.closeTarget", {"targetId": target["targetId"]})
-
-
-def test_offline(ws, server):
-    server.stop()
-    check("installed app runs offline (server stopped, served from the service worker cache)", reload(ws))
-
-
 def main():
     global PORT
     PORT = free_port()
     print(f"md-pdf tests use localhost:{PORT} (a free port of their own)", flush=True)
-    for label, path in (("Chromium", CHROMIUM), ("aerogel", AEROGEL)):
-        if not Path(path).exists():
-            print(f"md-pdf tests: {label} not found at {path}; set {label.upper() if label == 'aerogel' else 'CHROMIUM'}=...", file=sys.stderr)
-            return 1
+    if not Path(CHROMIUM).exists():
+        print(f"md-pdf tests: Chromium not found at {CHROMIUM}; set CHROMIUM=...", file=sys.stderr)
+        return 1
     if not (DIST / "index.html").exists():
         print("md-pdf tests: dist/ is missing; run make build first", file=sys.stderr)
         return 1
@@ -908,14 +744,12 @@ def main():
     env.update(HOME=str(home), XDG_DATA_HOME=str(home / ".local/share"), XDG_CONFIG_HOME=str(home / ".config"))
     server = browser = None
     try:
-        test_install(home, env)
-        test_launcher(tmp, env)
         server = Server()
         # Its own browser on the same profile, so it runs before the main one starts.
-        test_early_drop(home, env, tmp)
-        browser = Browser(home / ".local/share/aerogel/webapps", env)
+        test_early_drop(env, tmp)
+        browser = Browser(tmp / "browser", env)
         ws = browser.page()
-        check("installed app boots (window.__mdPdf has an app)",
+        check("viewer boots (window.__mdPdf has an app)",
               wait_for(lambda: ws.evaluate("!!(window.__mdPdf && window.__mdPdf.state.app)") is True, 60))
         test_start_page(ws)
         sample = tmp / "sample.pdf"
@@ -931,8 +765,6 @@ def main():
         test_folder(ws, tmp)
         test_browse_folder(ws, tmp)
         test_big_pdf(ws, tmp, browser)
-        test_offline(ws, server)
-        test_handoff(ws, browser, tmp)
     finally:
         if browser:
             browser.close()

@@ -3,6 +3,7 @@
 // @ts-expect-error served from the vendored pdf.js, not bundled
 import { AnnotationEditorType, PDFDataRangeTransport } from "/build/pdf.mjs";
 import { signal } from "@aerogel/ui/signals";
+import { fileName, fileUrl, type LaunchFile } from "../../viewers/files";
 import { dirty } from "./state";
 
 const RANGE_CHUNK_SIZE = 256 * 1024;
@@ -72,15 +73,16 @@ class FileTransport extends PDFDataRangeTransport {
   }
 }
 
-export async function load(file: File) {
+export async function load(file: File | LaunchFile) {
   toolsOpen.value = false;
+  const local = file instanceof File;
   await app.open({
-    range: new FileTransport(file),
+    ...(local ? { range: new FileTransport(file) } : { url: fileUrl(file) }),
     length: file.size,
     rangeChunkSize: RANGE_CHUNK_SIZE,
     disableAutoFetch: true,
     disableStream: true,
-    originalUrl: "md-pdf://" + encodeURIComponent(file.name),
+    originalUrl: "md-pdf://" + encodeURIComponent(local ? file.name : fileName(file)),
   });
   enableSaveButtons();
 }

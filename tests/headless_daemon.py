@@ -1,4 +1,4 @@
-"""Runs a tool's windows in an aerogel daemon and headless Chromium of their own, for browser tests.
+"""Runs a tool's windows in an isolated Aerogel daemon and headless Chromium for browser tests.
 
 Nothing reaches the desktop: the daemon, its profile and its socket live in a temporary directory,
 and DISPLAY and WAYLAND_DISPLAY are unset. Start the tool with `env`, then call `run`.

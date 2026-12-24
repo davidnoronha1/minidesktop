@@ -32,12 +32,13 @@ native tools that are already good (Thunar, foot, niri) instead of trying to rep
 minidesktop/
   VISION.md
   aerogel/   submodule: the native host, and aerogel/ui (@aerogel/ui), the Preact components and design tokens every page uses
-  pwa/       build, install and test helpers shared by the installed web apps
+  tests/     shared desktop tests and headless browser helpers
+  viewers/   shared launcher and install rules for md-pdf and md-wallpaper
   archive/   md-archive: streaming archive library + FUSE mounts + Thunar integration (no aerogel)
   dialog/    md-dialog: tiny zenity-compatible dialogs (aerogel daemon windows)
   launch/    md-launch: applications, math and web searches from one input (aerogel daemon window)
   bar/       md-bar: waybar replacement (niri, Linux only)
-  pdf/       md-pdf: PDF viewer/annotator (pdf.js as an installed, offline Chromium web app; front end only)
+  pdf/       md-pdf: PDF viewer/annotator (pdf.js served by the shared Aerogel daemon)
 ```
 
 Every tool directory builds, installs and uninstalls on its own (`make`, `make install`,
@@ -52,7 +53,7 @@ plugin uses the default one. For the others that is a documented, explicit step.
 | `md-archive` | xarchiver | 7-Zip's library (statically linked, all its formats) with async streaming reads; FUSE mount opened in Thunar, writable for zip, 7z and tar; `.tap` for thunar-archive-plugin | in progress |
 | `md-dialog` | zenity | zenity-compatible CLI subset; web dialogs in windows of the shared aerogel daemon | in progress |
 | `md-launch` | fuzzel | one input whose modes are small TypeScript files; a window of the shared aerogel daemon, on the overlay layer through `md-layer-proxy` | in progress |
-| `md-pdf` | evince/atril/xournal | front end only: pdf.js annotation editor as an installed Chromium web app (File System Access API, offline service worker); no server or native code at run time; save writes back to the file; installed headlessly by aerogel's `install-pwa` | in progress |
+| `md-pdf` | evince/atril/xournal | pdf.js annotation editor in the shared Aerogel daemon with scoped file grants and in-place save | in progress |
 | `md-wallpaper` | azote/waypaper/nitrogen, plus an image viewer | front end only, in aerogel's shared host: a folder picker (read-only), a viewer, and previews of the image as a wallpaper (fill/fit/stretch/center/tile/solid colour); doesn't set the wallpaper | in progress |
 | `md-bar` | waybar | Chromium app window turned into a layer-shell panel by `aerogel/wlproxy/` (md-layer-proxy); copies the current waybar config and style; event-driven host for niri, audio, backlight and the tray | in progress |
 
@@ -61,10 +62,9 @@ lacks), markdown/document viewer.
 
 ## Aerogel's role
 
-aerogel (the `aerogel/` submodule) is the runtime for browser-based tools: it launches Chromium, injects the
-bridge and exposes native functions. Today it runs one host process per app. The next step for
-aerogel is a **shared host mode**: one long-lived process that serves many tools' windows and
-loads their native modules lazily. Tool launchers then become thin clients of that host.
+The Aerogel daemon shares one Chromium profile across the browser-based tools. It serves app
+pages, injects the bridge, and loads native modules as needed. Tool launchers connect to this
+shared host to open their windows.
 
 ## Non-goals
 

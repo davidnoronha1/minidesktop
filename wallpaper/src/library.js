@@ -1,7 +1,6 @@
 // Image sources, all read-only:
 //  - a folder the user picked with the File System Access API (remembered between runs);
-//  - files handed over one at a time: the file picker, a drop, or the installed app's
-//    launchQueue. These are file handles; the page never gets a real path;
+//  - images from the file picker, a drop, or an Aerogel launch grant;
 //  - a folder read through <input type="file" webkitdirectory> or a dropped folder entry
 //    (webkitGetAsEntry). These work where the folder picker refuses a folder (Chromium blocks
 //    ~/Downloads and the home folder there). They are not remembered.

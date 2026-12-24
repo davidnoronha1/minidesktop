@@ -1,6 +1,7 @@
-// Opening images and folders: from the pickers, recent folders, a drop, or the installed app.
+// Open images and folders from launch grants, pickers, recent folders or drops.
 
 import { ensurePermission } from "@aerogel/ui/storage";
+import { fileName, fileUrl, type LaunchFile } from "../../viewers/files";
 import { IMAGE_EXTENSIONS, isImageName } from "/imageinfo.js";
 import { droppedFolderItems, folderItem, inputFolderItems, recentFolders, rememberFolder } from "./library.js";
 import { message, openSource, type Recent, recents, type ViewName } from "./state";
@@ -18,14 +19,35 @@ async function openFolder(handle: FileSystemDirectoryHandle) {
   await refreshRecents();
 }
 
-export function openFiles(handles: FileSystemHandle[], view: ViewName = "viewer") {
-  const files = handles.filter((h) => h.kind === "file" && isImageName(h.name)) as FileSystemFileHandle[];
-  if (files.length === 0) {
+function openImages(images: ReturnType<typeof folderItem>[], view: ViewName = "viewer") {
+  if (images.length === 0) {
     message.value = "No images there. md-wallpaper opens PNG, JPEG, GIF, WebP, BMP, AVIF, SVG and TIFF files.";
     return;
   }
-  const name = files.length === 1 ? files[0].name : `${files.length} images`;
-  openSource({ name, images: files.map((h) => folderItem(h.name, () => h.getFile())), isFolder: false }, view);
+  const name = images.length === 1 ? images[0].name : `${images.length} images`;
+  openSource({ name, images, isFolder: false }, view);
+}
+
+export function openFiles(handles: FileSystemHandle[], view?: ViewName) {
+  const images = handles.flatMap((handle) => handle.kind === "file" && isImageName(handle.name)
+    ? [folderItem(handle.name, () => (handle as FileSystemFileHandle).getFile())]
+    : []);
+  openImages(images, view);
+}
+
+export function openLaunchFiles(files: LaunchFile[]) {
+  const images = [];
+  for (const file of files) {
+    const name = fileName(file);
+    if (!isImageName(name)) continue;
+    images.push(folderItem(name, async () => {
+      const response = await fetch(fileUrl(file));
+      if (!response.ok) throw new Error(`File unavailable (HTTP ${response.status})`);
+      const blob = await response.blob();
+      return new File([blob], name, { type: blob.type });
+    }, file.size));
+  }
+  openImages(images);
 }
 
 export async function pickFolder() {

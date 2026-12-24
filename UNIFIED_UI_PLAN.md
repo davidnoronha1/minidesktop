@@ -18,7 +18,7 @@
 - **Rewriting domain-specific heavy widgets** into generic library components (`Treemap.tsx`, `@xyflow/react` graph canvas, `pdf.js` viewer, TIFF/zoom-pan canvas).
 - **Forcing non-web tools into this package** (`md-archive`, `md-layer-proxy`, and `md-dialog`'s GTK3 backend).
 - **Turning `aerogel` runtime itself into a Preact-only runtime.** `aerogel/demos/*` stay minimal/framework-agnostic to demonstrate the runtime.
-- **Runtime-sharing a single JS bundle across installed apps** (each PWA/tool stays offline-capable and independently versioned).
+- **Runtime-sharing a single JS bundle across installed apps.** Each tool builds its own assets.
 
 ---
 
@@ -113,7 +113,7 @@ Do these quick checks first so we don't paint ourselves into a corner:
    - Pass criteria: drag/drop nodes, connect/delete edges, pan/zoom, `MiniMap`, `Controls`, and node property inputs work with zero console warnings.
    - Fallback if it fails: `gsnode` remains on React 19 and consumes `tokens.css` (plus Zag-based or CSS-only primitives) until `@xyflow/react` works cleanly.
 4. **Pick the build tool (`vite` vs `bun build`).**
-   - `diskspace` and `gsnode` already use **Vite 7 + `bun`**. Using Vite across `minidesktop` web UIs keeps config uniform (`@preact/preset-vite` + CSS bundling + single-file/deterministic output for Zig `@embedFile` and PWA service worker caching).
+   - `diskspace` and `gsnode` already use **Vite 7 + `bun`**. Vite gives the minidesktop UIs a shared Preact configuration, CSS bundling and deterministic output for Zig embedding.
 5. **Confirm the canonical theme palette.**
    - Reconcile **Zinc** (`#09090b` / `#121215` / `#18181b` / `#27272a`) vs **Tokyo Night** (`#14151c` / `#1e1f2a` / `#7aa2f7`) for dark mode, plus keep light mode in `tokens.css`.
    - Keep `bar`'s two `md-layer-proxy` key colors (`--clear: #010302`, `--surface: #1d1e2f`) as explicit overrides in `bar`.
@@ -130,11 +130,11 @@ Switching from zero-build to Vite actually **simplifies** the Zig side:
   - Zig embeds only 3 files (`index.html`, `app.js`, `app.css`) instead of 5–8.
   - Keep `bar/src/ui/fonts/` served as static embedded assets (or let Vite copy them).
   - Keep `dialog`'s GTK3 backend completely untouched.
-- **`pdf/` (PWA + vendored `pdf.js`):**
-  - Build `pdf`'s Preact overlay (`md-pdf.tsx` + shared UI) into `dist/md-pdf.js` + `dist/md-pdf.css` before `scripts/build_dist.sh` copies `vendor/pdfjs/` and generates the offline service worker cache manifest.
+- **`pdf/` (vendored `pdf.js`):**
+  - Vite builds the Preact overlay. The build script assembles it with vendored PDF.js and the app configuration for Aerogel to serve.
   - Keep `build_dist.sh`'s CSP check intact (`style-src 'self' 'unsafe-inline'` is already allowed; ensure Vite outputs external `.js` with no inline script blocks or `eval`).
-- **`wallpaper/` (PWA):**
-  - Vite builds `src/` (TSX + shared UI) into `dist/`, preserving `tiff-worker.js`, `manifest.json`, `icon.svg`, and generated `sw.js` precache manifest.
+- **`wallpaper/`:**
+  - Vite builds the Preact UI. The Makefile copies the TIFF worker, static assets and app configuration into `dist/` for Aerogel to serve.
 - **`diskspace/` & `gsnode/` (Vite apps):**
   - Import components and `tokens.css` directly from the shared UI package.
   - Dedupe `preact` / `react` in `vite.config.ts`.
@@ -147,7 +147,7 @@ Switching from zero-build to Vite actually **simplifies** the Zig side:
 |---|---|---|
 | `tokens.css` | Palette blocks in `ui/ui.css`, `diskspace/src/index.css` & `App.css`, `gsnode/src/index.css` & `App.css`, `bar` (except proxy key colors) | Dark + light via `prefers-color-scheme` and optional `data-theme` attribute |
 | `Button`, `IconButton` | `.ui-btn*`, `.toolbar__new-scan`, `.toolbar__btn`, `dialog` buttons | Variants: `default`, `primary`, `ghost`, `danger`, `icon` |
-| `TitleBar`, `Toolbar` | `ui/index.js` `TitleBar`, `diskspace` `.toolbar`, `gsnode` `.toolbar` | Preserve `app-region: drag` and `window-controls-overlay` handling from current `ui.css` |
+| `TitleBar`, `Toolbar` | `ui/index.js` `TitleBar`, `diskspace` `.toolbar`, `gsnode` `.toolbar` | Keep the appropriate window controls for each host |
 | `Dialog` / `Modal` | `ui/index.js` `Modal`, `gsnode` `.converter-dialog`, `dialog` `.confirm-bar` | Headless-backed: focus trap, `Escape`, backdrop click, return focus |
 | `Select`, `Popover`, `Listbox` | `ui/index.js` `Select`, `diskspace` `ColorSchemeSelector.tsx` | Full keyboard navigation, `aria-selected`, portal positioning |
 | `CommandPalette` | `diskspace` `SearchBar.tsx` | Reusable `Ctrl/Cmd+K` or `Ctrl/Cmd+F` filtered popup |
@@ -181,12 +181,12 @@ Switching from zero-build to Vite actually **simplifies** the Zig side:
 - Replace hardcoded Zinc values in `App.css` with `tokens.css` variables.
 - **Exit check:** `bun run build` and `bun run lint` pass; scanning, treemap drill-down, search (`Ctrl+F`), color picker keyboard nav, and sidebar work unchanged.
 
-### Phase 3 — Migrate `minidesktop/wallpaper` & `minidesktop/pdf` (PWAs)
-- Add Vite build configs producing `dist/` compatible with existing `sw.js` offline caching and `aerogel install-pwa`.
+### Phase 3 — Migrate `minidesktop/wallpaper` & `minidesktop/pdf`
+- Add Vite build configs producing `dist/` for the shared Aerogel daemon.
 - Convert `.js` + `htm` components to `.tsx` importing the shared UI package.
 - Replace `StartView.js` (`wallpaper`) and `OpenScreen` (`pdf`) with `StartCard`.
-- Verify `pdf`'s strict CSP and service-worker precache manifest via existing `make test` (`scripts/md_pdf_e2e.py`) and `wallpaper`'s `make test` / `make e2e`.
-- **Exit check:** both apps install and run offline cleanly with all existing E2E tests passing.
+- Verify the PDF content security policy and both viewers' file access and launch behavior in the browser tests.
+- **Exit check:** both apps install and open in the shared daemon with E2E tests passing.
 
 ### Phase 4 — Migrate `minidesktop/dialog` & `minidesktop/bar` (Zig-embedded)
 - Add Vite build producing deterministic single `app.js` + `app.css` assets.

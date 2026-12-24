@@ -1,8 +1,8 @@
 # md-wallpaper
 
-Images fill the window with Library and Tools on the left and Close on the right. **Tools** shows navigation, zoom, fullscreen, crop and wallpaper layout controls. Keyboard shortcuts work in both modes.
+Images fill the viewer with Library and Tools in its toolbar. **Tools** shows navigation, zoom, fullscreen, crop and wallpaper layout controls. Keyboard shortcuts work in both modes.
 
-A [minidesktop](../VISION.md) image viewer that also shows how a picture looks as a wallpaper in each layout: fill, fit, stretch, center, tile and solid colour. It is a front-end-only installed web app (a service worker and a manifest; `make run` opens it in an aerogel `app` window). It never changes your wallpaper, and the only file it writes is a crop you choose to save.
+A [minidesktop](../VISION.md) image viewer that also shows how a picture looks as a wallpaper in each layout: fill, fit, stretch, center, tile and solid colour. It opens in the shared Aerogel daemon. It never changes your wallpaper, and the only file it writes is a crop you choose to save.
 
 ## Usage
 
@@ -11,11 +11,8 @@ md-wallpaper                    # open the viewer, then "Open folder…"
 md-wallpaper ~/Pictures/sky.jpg # open one or more images read-only (also "Open with" from the file manager)
 ```
 
-The launcher opens `--app=http://localhost:5190/md-wallpaper` from the installed offline cache.
-On niri with `prefer-no-csd`, this gives the viewer its own window controls. When opening
-images from the desktop, the installed PWA hands the complete batch of file handles to
-the waiting viewer and closes on acknowledgement. It opens the images itself if the
-handoff fails. Use `MD_WALLPAPER_PWA=1 md-wallpaper` to use the installed window directly.
+The launcher requests read-only access to the named images. It opens the whole batch in one
+window, in argument order. Folder access comes from the browser picker.
 
 With no image named, a start page offers **Select file…** (one image, straight into the viewer), **Open folder…**, recent folders, and a drop zone: drag a file or a folder from your file manager onto the page. Dropping works on every view, so you can drop while browsing; a dropped folder replaces the library and dropped images open in the viewer.
 
@@ -39,31 +36,26 @@ With no image named, a start page offers **Select file…** (one image, straight
 
 ## Build, install and test
 
+From the repository root, run `bun install` once. To work from this directory:
+
 ```sh
-make run FILE=img  # open the app from dist/ in an aerogel app window (FILE opens that image);
-                   #   builds the aerogel daemon from ../aerogel; nothing is installed
-make          # dist/: the web bundle, with sw.js (the precache list and a hash-named cache)
-make test     # JS unit tests in headless Chromium: placement, drawing, header parsing
-make e2e      # headless Chromium end to end: picker shims, thumbnails, viewer, layouts,
-              #   the launchQueue path, the folder fallback, a dropped folder; writes screenshots into docs/
-make install  # installs the web app into the shared aerogel profile (headless), then
-              #   ~/.local/bin/md-wallpaper, the desktop entry and the icon
+make build            # assemble dist/
+make run FILE=img     # open from the checkout in the shared daemon
+make test             # browser unit tests and real daemon file-grant tests
+make e2e              # browser picker, viewer and layout tests, with screenshots in docs/
+make install          # assets, launcher, desktop entry and shared Aerogel binaries
 make uninstall
 ```
 
-Tests run headlessly in a temporary profile. Installation uses the shared web app profile. The folder picker can't be driven headlessly, so the e2e test replaces it with a shim that fills an Origin Private File System folder; the folder fallback is tested with a real `webkitdirectory` input.
-
-Build dependencies: Chromium (tests, install), Python 3 (tests and test images only), and Zig 0.17 for the aerogel submodule (`make run` and `make install` build it from `../aerogel`, or set `AEROGEL=`). The app itself has no compiled code and no server at run time.
+Installation defaults to `~/.local`. Use `PREFIX` for another destination or `ZIG` to select the
+compiler.
 
 ## Layout
 
-- `Makefile`: builds `dist/` (including the service worker's asset list), `run`, `install`, `test`, `e2e`.
-- [`../pwa`](../pwa), shared with md-pdf: the `run`/`install` targets (`webapp.mk`), the launcher template
-  (`launcher.in`), the service worker template (`sw.js`; `make dist` fills in the cache name and asset list)
-  and the test harness's DevTools client (`cdp.py`).
-- `md-wallpaper.desktop`: the desktop entry.
-- `web/manifest.json`: install metadata, `file_handlers` for images, `launch_handler`.
-- `src/main.tsx`, `src/App.tsx`: the entry with the `launchQueue` consumer, and the page.
+- [Shared viewer launcher and install targets](../viewers)
+- `md-wallpaper.desktop`. Desktop entry and image MIME types.
+- `aerogel.cfg.json`. Daemon app ID and HTTP policy.
+- `src/main.tsx`, `src/App.tsx`. Launch files and the viewer UI.
 - `src/state.ts`: what is shown (signals): the source, its images, the current one and the view. `src/open.ts`: everything that opens an image or a folder. `src/output.ts`: the screen size and background the layouts are drawn for.
 - `src/library.js`: folder handles, remembered folders (IndexedDB), file-input and dropped folders.
 - `web/tiff.js`, `web/tiff-worker.js`: TIFF decoding.

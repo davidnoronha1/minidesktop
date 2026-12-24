@@ -3,9 +3,8 @@
 :root { --ui-titlebar-h: 38px; }
 #mdpdf-ui { position: fixed; inset: 0 0 auto; z-index: 1; }
 body > #outerContainer { position: relative; top: var(--ui-titlebar-h); height: calc(100% - var(--ui-titlebar-h)); isolation: isolate; }
-@media (display-mode: window-controls-overlay) {
-  :root { --ui-titlebar-h: max(38px, env(titlebar-area-height, 0px)); }
-}
+/* The daemon opens a browser window with its own close control. */
+#mdpdf-ui button[aria-label="Close window"] { display: none; }
 
 /* Keep the PDF canvas and annotation contents in their document fonts and colors. */
 :root {

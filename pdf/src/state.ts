@@ -1,12 +1,14 @@
 // The open document, and what the page shows around pdf.js's viewer.
 
 import { computed, effect, signal } from "@aerogel/ui/signals";
+import type { LaunchFile } from "../../viewers/files";
 
 export const name = signal("");
 export const dirty = signal(false);
 /** `baseline` is the file as it was opened or last saved. `handle` is null if it can't be saved in place. */
 export const doc = {
   handle: null as FileSystemFileHandle | null,
+  grant: null as LaunchFile | null,
   baseline: null as File | null,
   saving: false,
 };

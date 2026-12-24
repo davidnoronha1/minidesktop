@@ -7,10 +7,10 @@ folder with the generated test images and return its handles. Drag and drop is
 driven with synthetic drop events whose DataTransfer items return those same
 OPFS handles from getAsFileSystemHandle(). Everything else is the real app.
 
-Checks: start page, service worker cache, folder grid and thumbnails, subfolders toggle,
+Checks: start page, folder grid and thumbnails, subfolders toggle,
 undecodable file, remembered folder offered on the start page after reload, viewer zoom/pan
 keys and navigation, wallpaper layouts, resolution and background
-controls, the launchQueue path (files handed over by the installed app, as handles), the
+controls, the
 folder fallback (a real webkitdirectory input), a dropped folder entry (webkitGetAsEntry),
 Select file, and dropping a folder or a file on the start page and while browsing.
 
@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from browser import Cdp, Chromium, Site  # noqa: E402
+from browser import Chromium, Site  # noqa: E402
 from make_tiff import write_tiff  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -302,13 +302,6 @@ def run_start_page(site, top):
         chrome.add_init_script(picker_shim(top, []))
         chrome.navigate(site.url)
         chrome.wait_for("document.getElementById('view-start').hidden === false", what="start page")
-        # The service worker precaches the bundle; wait for it, then the cache must hold the app.
-        chrome.wait_for("navigator.serviceWorker.ready.then(() => true)", what="service worker ready")
-        cached = chrome.wait_for(
-            "caches.keys().then(async (ks) => { for (const k of ks) { if (k.startsWith('md-wallpaper-') && await (await caches.open(k)).match('/md-wallpaper.js')) return k; } return false; })",
-            what="precached app",
-        )
-        check(str(cached).startswith("md-wallpaper-"), f"the service worker caches the app: {cached}")
         check(chrome.evaluate("document.getElementById('start-recent') === null") is True, "no recent folders on a fresh start")
         chrome.screenshot(DOCS / "start.png")
 
@@ -337,75 +330,6 @@ def run_start_page(site, top):
         check(True, "dropping a folder on the start page opens it as the library")
         errors = chrome.evaluate("window.__errors")
         check(not errors, f"no page errors on the start page: {errors}")
-    finally:
-        chrome.close()
-
-
-LAUNCH_SHIM = """
-window.__errors = []; window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
-window.__consumer = null;
-Object.defineProperty(window, 'launchQueue', { configurable: true, value: { setConsumer(cb) { window.__consumer = cb; } } });
-"""
-
-
-def run_launch(site, top):
-    """The installed app receives files through launchQueue, as handles (never paths)."""
-    chrome = Chromium(width=1920, height=1080)
-    try:
-        chrome.add_init_script(LAUNCH_SHIM + picker_shim(top, []))
-        chrome.navigate(site.url)
-        chrome.wait_for("document.getElementById('view-start').hidden === false && window.__consumer !== null", what="launch consumer registered")
-        check(True, "the page registers a launchQueue consumer")
-        # A launch without files leaves the start page where it is.
-        chrome.evaluate("window.__consumer({ files: [] })")
-        check(chrome.evaluate("document.getElementById('view-start').hidden") is False, "a launch without files keeps the start page")
-        chrome.evaluate(
-            "(async () => { const dir = await window.__fillWallpapers();"
-            " await window.__consumer({ files: [await dir.getFileHandle('landscape-1920x1080.png')] }); })()"
-        )
-        chrome.wait_for("document.getElementById('view-viewer').hidden === false && document.getElementById('viewer-img').naturalWidth === 1920", what="launch file opens")
-        check(True, "a file handed over by launchQueue opens straight into the viewer")
-        press(chrome, "w", "KeyW", 87)
-        chrome.wait_for("document.getElementById('view-wallpaper').hidden === false", what="wallpaper from launch file")
-        press(chrome, "Escape", "Escape", 27)
-        chrome.wait_for("document.getElementById('view-viewer').hidden === false", what="back to viewer")
-        press(chrome, "Escape", "Escape", 27)
-        chrome.wait_for("document.querySelectorAll('[data-testid=thumb]').length === 1", what="launch files in the grid")
-        check(True, "the launched file is also listed in the grid")
-        chrome.evaluate("navigator.serviceWorker.ready.then(() => true)")
-        receiver_id = chrome.call("Target.createTarget", {"url": "about:blank"})["targetId"]
-        receiver = Cdp(f"ws://127.0.0.1:{chrome.port}/devtools/page/{receiver_id}")
-        try:
-            receiver.call("Page.enable")
-            receiver.call("Page.addScriptToEvaluateOnNewDocument", {"source": LAUNCH_SHIM})
-            receiver.call("Page.navigate", {"url": site.url})
-            chrome.navigate(site.url + "md-wallpaper?receive")
-            chrome.wait_for("location.pathname === '/md-wallpaper' && !location.search && !!window.__consumer",
-                            what="waiting viewer")
-            receiver.evaluate("""
-              (async () => {
-                const dir = await navigator.storage.getDirectory();
-                const files = [];
-                for (const name of ['first.svg', 'second.svg']) {
-                  const file = await dir.getFileHandle(name, {create: true});
-                  const stream = await file.createWritable();
-                  await stream.write('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"/>');
-                  await stream.close();
-                  files.push(file);
-                }
-                window.__consumer({files});
-              })()
-            """)
-            chrome.wait_for("document.getElementById('header-sub')?.textContent === '1 / 2' && document.getElementById('viewer-img').naturalWidth === 60",
-                            what="both transferred images")
-            press(chrome, "ArrowRight", "ArrowRight", 39)
-            chrome.wait_for("document.getElementById('header-title').textContent === 'second.svg'",
-                            what="next transferred image")
-            check(True, "a batch of image handles opens together in the plain viewer")
-        finally:
-            receiver.close()
-        errors = chrome.evaluate("window.__errors")
-        check(not errors, f"no page errors on the launch path: {errors}")
     finally:
         chrome.close()
 
@@ -539,7 +463,6 @@ def main() -> int:
     try:
         run_library(site, top, sub)
         run_start_page(site, top)
-        run_launch(site, top)
         run_fallbacks(site, top, sub)
         with tempfile.TemporaryDirectory() as tiffs:
             run_tiff(Path(tiffs))

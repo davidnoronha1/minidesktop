@@ -1,7 +1,5 @@
 #!/bin/sh
-# Assemble the static web app in dist/: vendored pdf.js + Vite-built md-pdf overlay + generated sw.js.
-# dist/ is the whole app: `aerogel install-pwa` serves it once to fill the service worker cache,
-# and after that the installed app runs from that cache.
+# Assemble the files the daemon serves: vendored pdf.js and the Vite UI.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -32,13 +30,11 @@ replace_text() {
 
 [ -d "$VENDOR" ] || die "missing vendored pdf.js at $VENDOR"
 
-# The CSP that pdf.js ships, and the one md-pdf needs (inline styles for pdf.js, its own
-# connections, and the manifest). The build refuses to run if pdf.js's CSP has changed.
+# The CSP that pdf.js ships, and the one md-pdf needs for inline styles and local requests. The build refuses to run if pdf.js's CSP has changed.
 OLD_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src * blob: data:; base-uri 'none'; form-action 'none';"
-NEW_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' blob: data:; manifest-src 'self'; frame-src https: http:; base-uri 'none'; form-action 'none';"
+NEW_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' blob: data:; frame-src https: http:; base-uri 'none'; form-action 'none';"
 VIEWER_MARKER='<script src="viewer.mjs" type="module"></script>'
-HEAD_INJECT='    <link rel="manifest" href="/manifest.json" />
-    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+HEAD_INJECT='    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <meta name="theme-color" content="#1e1e2e" />
     <link rel="stylesheet" href="/md-pdf.css" />
     <script src="/md-pdf.js" type="module"></script>
@@ -77,9 +73,7 @@ mv "$TMP/pdf.mjs" "$DIST/build/pdf.mjs"
 
 (cd "$ROOT" && bun run build)
 
-for name in manifest.json icon.svg; do
-  cp -p "$WEB/$name" "$DIST/$name"
-done
+cp -p "$WEB/icon.svg" "$ROOT/aerogel.cfg.json" "$DIST/"
 for name in md-pdf.js md-pdf.css; do
   cp -p "$DIST_UI/$name" "$DIST/$name"
 done
@@ -93,26 +87,4 @@ replace_text "$TMP/index.2" "<title>PDF.js viewer</title>" "<title>md-pdf</title
 replace_text "$TMP/index.3" "$VIEWER_MARKER" "$HEAD_INJECT    $VIEWER_MARKER" first > "$DIST/index.html" \
   || die "marker not found in viewer.html: $VIEWER_MARKER"
 
-# Every file the app needs, served from the root. The cache name is a hash of the contents
-# (path, then bytes, in path-part order), so a rebuild with changed files installs a new cache.
-(
-  cd "$DIST"
-  find . -type f | sed 's|^\./||' | tr '/' '\001' | LC_ALL=C sort | tr '\001' '/' > "$TMP/files.txt"
-)
-CACHE="md-pdf-$(
-  cd "$DIST"
-  while IFS= read -r f; do
-    printf '%s' "$f"
-    cat "$f"
-  done < "$TMP/files.txt" | sha256sum | cut -c1-16
-)"
-{ echo "/"; sed 's|^|/|' "$TMP/files.txt"; } > "$TMP/assets.txt"
-grep -q '["\\]' "$TMP/assets.txt" && die "asset names must not contain quotes or backslashes"
-COUNT=$(wc -l < "$TMP/assets.txt" | tr -d ' ')
-
-# sw.js: the manifest inlined as JSON.
-MANIFEST_JSON=$(awk 'NR > 1 { printf ", " } { printf "\"%s\"", $0 }' "$TMP/assets.txt")
-MANIFEST_JSON="{\"cache\": \"$CACHE\", \"assets\": [$MANIFEST_JSON]}"
-replace_text "$ROOT/../pwa/sw.js" "__MANIFEST__" "$MANIFEST_JSON" > "$DIST/sw.js" || die "__MANIFEST__ missing from sw.js"
-
-echo "Assembled $DIST: $COUNT cached assets, cache $CACHE"
+echo "Assembled $DIST"

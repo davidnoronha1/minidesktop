@@ -17,10 +17,10 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT.parent / "pwa"))
+sys.path.insert(0, str(ROOT.parent / "tests"))
 from cdp import Cdp, free_port  # noqa: E402
 
-DIST = ROOT / "dist"  # the built app (make dist): the same files the installed app serves
+DIST = ROOT / "dist"  # The files Aerogel serves in production.
 CHROMIUM = shutil.which("chromium") or "/usr/bin/chromium"
 
 

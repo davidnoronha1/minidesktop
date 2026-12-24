@@ -28,7 +28,7 @@ function OpenButtons() {
   return (
     <>
       <Flex gap="2" wrap="wrap">
-        <Button id="mdpdf-choose-btn" onClick={pickFile}>
+        <Button id="mdpdf-choose-btn" onClick={() => pickFile()}>
           Open file…
         </Button>
         <Button id="mdpdf-folder-btn" variant="soft" onClick={pickFolder}>

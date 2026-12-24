@@ -1,7 +1,7 @@
-// Opening and closing files and folders. Files are File System Access handles (from the launch
-// queue, a picker, a drop or the recent list), except in a folder that was browsed read-only.
+// Open files from launch grants, the browser pickers, drops or the recent list.
 
 import { ensurePermission } from "@aerogel/ui/storage";
+import { fileName, type LaunchFile } from "../../viewers/files";
 import { app, load, ready } from "./pdfjs";
 import { addRecent, getRecent } from "./recent";
 import { ask, dirty, doc, errorText, type ListedFile, name, showToast, start } from "./state";
@@ -10,8 +10,12 @@ export const PDF_TYPES = [{ description: "PDF documents", accept: { "application
 const isPdf = (file: { name: string }) => /\.pdf$/i.test(file.name);
 
 export async function showStart(error = "") {
-  const recent = (await getRecent()).map(({ name, handle }) => ({ name, open: () => openHandle(handle) }));
-  start.value = { error, recent, folder: null };
+  const screen = { error, recent: [], folder: null };
+  start.value = screen;
+  const recent = (await getRecent().catch(() => [])).map(({ name, handle }) => ({
+    name, open: () => openHandle(handle),
+  }));
+  if (start.peek() === screen) start.value = { ...screen, recent };
 }
 
 async function mayDiscard() {
@@ -24,19 +28,24 @@ async function mayDiscard() {
   return answer !== "";
 }
 
-async function openFile(handle: FileSystemFileHandle | null, file: File, discard = false) {
+async function openFile(handle: FileSystemFileHandle | null, file: File | LaunchFile, discard = false) {
   if (!discard && !(await mayDiscard())) return;
   await ready();
-  Object.assign(doc, { handle, baseline: file });
-  name.value = file.name;
+  const local = file instanceof File;
+  Object.assign(doc, { handle, baseline: local ? file : null, grant: local ? null : file });
+  name.value = local ? file.name : fileName(file);
   dirty.value = false;
   try {
     await load(file);
   } catch (err) {
-    return showStart(`Could not open ${file.name}: ${errorText(err)}`);
+    return showStart(`Could not open ${name.value}: ${errorText(err)}`);
   }
   start.value = null;
   if (handle) addRecent(handle).catch(() => {});
+}
+
+export function openLaunchFile(file: LaunchFile) {
+  return openFile(null, file);
 }
 
 export async function openHandle(handle: FileSystemFileHandle, { discard = false } = {}) {
@@ -54,10 +63,14 @@ export async function openHandle(handle: FileSystemFileHandle, { discard = false
   }
 }
 
-export async function pickFile() {
+export async function pickFile(options?: { discard: boolean; expectedName: string }) {
   try {
     const [handle] = await (window as any).showOpenFilePicker({ types: PDF_TYPES, multiple: false });
-    await openHandle(handle);
+    if (options && handle.name !== options.expectedName) {
+      showToast(`Choose ${options.expectedName} to reload it`, true);
+      return;
+    }
+    await openHandle(handle, options);
   } catch (err: any) {
     if (err.name !== "AbortError") await showStart(errorText(err));
   }
@@ -122,7 +135,7 @@ export async function closeFile() {
   if (!(await mayDiscard())) return;
   dirty.value = false;
   await app.close();
-  Object.assign(doc, { handle: null, baseline: null });
+  Object.assign(doc, { handle: null, baseline: null, grant: null });
   name.value = "";
   await showStart();
 }
