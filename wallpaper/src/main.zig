@@ -1,0 +1,400 @@
+//! md-wallpaper: gives draw.zig the pixels of every screen, on the layer behind all windows.
+//!
+//! Talks to the compositor directly, with md-layer-proxy's Wayland code, and hands it the memory
+//! draw.zig writes to. A picture that stays still is drawn once; its memory is freed as soon as
+//! the compositor has read it, and the program sleeps until a screen changes.
+
+const std = @import("std");
+const linux = std.os.linux;
+const wayland = @import("wayland");
+const wire = wayland.wire;
+const socket = wayland.socket;
+const Canvas = @import("Canvas.zig");
+const Drawing = @import("draw.zig").Drawing;
+
+const alloc = std.heap.smp_allocator;
+
+const Buffer = struct {
+    id: u32,
+    pixels: []align(std.heap.page_size_min) u32,
+    width: u32,
+    height: u32,
+    /// The compositor may still read it.
+    busy: bool = false,
+};
+
+const Screen = struct {
+    /// Its wl_registry name, and its wl_output.
+    global: u32,
+    output: u32,
+    surface: u32 = 0,
+    viewport: u32 = 0,
+    layer_surface: u32 = 0,
+
+    /// In real pixels, before `rotated`.
+    mode: [2]u32 = .{ 0, 0 },
+    rotated: bool = false,
+    /// In the compositor's scaled units. 0 until it has placed the surface.
+    size: [2]u32 = .{ 0, 0 },
+
+    /// Two, for drawing one frame while the last is on screen. A still wallpaper needs only one.
+    buffers: [2]?Buffer = .{ null, null },
+    drawing: Drawing = .{},
+    needs_draw: bool = false,
+    /// When to draw again, if the drawing moves.
+    due: ?f64 = null,
+    /// The wl_callback for the last picture having been shown. Nothing new is drawn before that,
+    /// so a screen that is off costs nothing.
+    frame: u32 = 0,
+};
+
+const Globals = struct {
+    wl_compositor: u32 = 0,
+    wl_shm: u32 = 0,
+    wp_viewporter: u32 = 0,
+    zwlr_layer_shell_v1: u32 = 0,
+
+    /// What this program uses of each.
+    const versions = .{ .wl_compositor = 4, .wl_shm = 1, .wp_viewporter = 1, .zwlr_layer_shell_v1 = 1 };
+};
+
+/// For --stats: what the last second cost.
+const Stats = struct {
+    since: f64,
+    cpu: f64,
+    drawing: f64 = 0,
+    pictures: f64 = 0,
+
+    fn start() Stats {
+        return .{ .since = now(), .cpu = seconds(.PROCESS_CPUTIME_ID) };
+    }
+
+    fn add(stats: *Stats, drawing: f64) void {
+        stats.drawing += drawing;
+        stats.pictures += 1;
+        const elapsed = now() - stats.since;
+        if (elapsed < 1) return;
+        const cpu = seconds(.PROCESS_CPUTIME_ID) - stats.cpu;
+        std.debug.print("{d:.0} pictures/s, {d:.2} ms each, {d:.1}% of a CPU core\n", .{
+            stats.pictures / elapsed, stats.drawing / stats.pictures * 1000, cpu / elapsed * 100,
+        });
+        stats.* = start();
+    }
+};
+
+const App = struct {
+    fd: linux.fd_t,
+    out: socket.ByteQueue = .{},
+    out_fds: socket.FdQueue = .{},
+    next_id: u32 = wire.wl_display_id + 1,
+    free_ids: std.ArrayList(u32) = .empty,
+
+    registry: u32 = 0,
+    /// Done once every global has been announced.
+    announced: u32 = 0,
+    ready: bool = false,
+    globals: Globals = .{},
+    screens: std.ArrayList(Screen) = .empty,
+    started: f64,
+    stats: ?Stats,
+
+    fn newId(app: *App) u32 {
+        if (app.free_ids.pop()) |id| return id;
+        defer app.next_id += 1;
+        return app.next_id;
+    }
+
+    fn send(app: *App, object: u32, opcode: u16, args: []const u32) !void {
+        try wire.writeMessage(&app.out.buf, alloc, object, opcode, args);
+    }
+
+    fn bind(app: *App, name: u32, interface: []const u8, version: u32) !u32 {
+        const id = app.newId();
+        const out = &app.out.buf;
+        const start = try wire.beginMessage(out, alloc, app.registry, wire.wl_registry.req_bind);
+        try wire.writeU32(out, alloc, name);
+        try wire.writeString(out, alloc, interface);
+        try wire.writeU32(out, alloc, version);
+        try wire.writeU32(out, alloc, id);
+        wire.endMessage(out, start);
+        return id;
+    }
+
+    fn handle(app: *App, message: wire.Message) !void {
+        const object = message.header.object_id;
+        const opcode = message.header.opcode;
+        var args: wire.Reader = try .init(message.bytes);
+
+        if (object == wire.wl_display_id) switch (opcode) {
+            wire.wl_display.ev_error => {
+                const id, const code = .{ try args.readU32(), try args.readU32() };
+                std.log.err("the compositor refused object {d}: {s} (code {d})", .{ id, try args.readString() orelse "", code });
+                return error.Protocol;
+            },
+            wire.wl_display.ev_delete_id => try app.free_ids.append(alloc, try args.readU32()),
+            else => {},
+        } else if (object == app.registry) switch (opcode) {
+            wire.wl_registry.ev_global => {
+                const name = try args.readU32();
+                const interface = try args.readString() orelse return error.MalformedMessage;
+                try app.addGlobal(name, interface, try args.readU32());
+            },
+            wire.wl_registry.ev_global_remove => {
+                const name = try args.readU32();
+                for (app.screens.items, 0..) |screen, i| {
+                    if (screen.global == name) return app.removeScreen(i);
+                }
+            },
+            else => {},
+        } else if (object == app.announced) {
+            inline for (@typeInfo(Globals).@"struct".field_names) |name| {
+                if (@field(app.globals, name) == 0) {
+                    std.log.err("the compositor has no {s}", .{name});
+                    return error.Unsupported;
+                }
+            }
+            app.announced = 0;
+            app.ready = true;
+            for (app.screens.items) |*screen| try app.addSurface(screen);
+        } else for (app.screens.items, 0..) |*screen, i| {
+            if (object == screen.output) return outputEvent(screen, opcode, &args);
+            if (object == screen.layer_surface) switch (opcode) {
+                wire.zwlr_layer_surface_v1.ev_configure => {
+                    try app.send(object, wire.zwlr_layer_surface_v1.req_ack_configure, &.{try args.readU32()});
+                    screen.size = .{ try args.readU32(), try args.readU32() };
+                    screen.needs_draw = true;
+                    return;
+                },
+                wire.zwlr_layer_surface_v1.ev_closed => return app.removeScreen(i),
+                else => return,
+            };
+            if (object == screen.frame) {
+                screen.frame = 0;
+                return;
+            }
+            for (&screen.buffers) |*slot| if (slot.*) |*buffer| {
+                if (object != buffer.id) continue;
+                buffer.busy = false;
+                if (screen.due == null) try app.freeBuffer(slot);
+                return;
+            };
+        }
+    }
+
+    fn addGlobal(app: *App, name: u32, interface: []const u8, version: u32) !void {
+        if (std.mem.eql(u8, interface, "wl_output")) {
+            if (version < 3) return error.OldCompositor;
+            try app.screens.append(alloc, .{ .global = name, .output = try app.bind(name, interface, 3) });
+            if (app.ready) try app.addSurface(&app.screens.items[app.screens.items.len - 1]);
+            return;
+        }
+        inline for (@typeInfo(Globals).@"struct".field_names) |wanted| {
+            if (std.mem.eql(u8, interface, wanted)) {
+                const needed = @field(Globals.versions, wanted);
+                if (version < needed) return error.OldCompositor;
+                @field(app.globals, wanted) = try app.bind(name, interface, needed);
+            }
+        }
+    }
+
+    fn outputEvent(screen: *Screen, opcode: u16, args: *wire.Reader) !void {
+        switch (opcode) {
+            wire.wl_output.ev_geometry => {
+                for (0..5) |_| _ = try args.readU32();
+                for (0..2) |_| _ = try args.readString();
+                // Odd transforms turn the screen by 90 or 270 degrees.
+                screen.rotated = try args.readU32() % 2 == 1;
+            },
+            wire.wl_output.ev_mode => {
+                if (try args.readU32() & wire.wl_output.mode_current == 0) return;
+                screen.mode = .{ try args.readU32(), try args.readU32() };
+            },
+            wire.wl_output.ev_done => screen.needs_draw = true,
+            else => {},
+        }
+    }
+
+    /// A surface over the whole screen, behind everything, that takes no input.
+    fn addSurface(app: *App, screen: *Screen) !void {
+        const layer = wire.zwlr_layer_surface_v1;
+        screen.surface = app.newId();
+        try app.send(app.globals.wl_compositor, wire.wl_compositor.req_create_surface, &.{screen.surface});
+        screen.viewport = app.newId();
+        try app.send(app.globals.wp_viewporter, wire.wp_viewporter.req_get_viewport, &.{ screen.viewport, screen.surface });
+
+        screen.layer_surface = app.newId();
+        const out = &app.out.buf;
+        const start = try wire.beginMessage(out, alloc, app.globals.zwlr_layer_shell_v1, wire.zwlr_layer_shell_v1.req_get_layer_surface);
+        for ([_]u32{ screen.layer_surface, screen.surface, screen.output, @backingInt(wayland.Layer.background) }) |arg| {
+            try wire.writeU32(out, alloc, arg);
+        }
+        try wire.writeString(out, alloc, "wallpaper");
+        wire.endMessage(out, start);
+        try app.send(screen.layer_surface, layer.req_set_anchor, &.{layer.anchor_top | layer.anchor_bottom | layer.anchor_left | layer.anchor_right});
+        // Reach under panels that reserve space.
+        try app.send(screen.layer_surface, layer.req_set_exclusive_zone, &.{@bitCast(@as(i32, -1))});
+
+        const region = app.newId();
+        try app.send(app.globals.wl_compositor, wire.wl_compositor.req_create_region, &.{region});
+        try app.send(screen.surface, wire.wl_surface.req_set_input_region, &.{region});
+        try app.send(region, wire.wl_region.req_destroy, &.{});
+        // Without a buffer: asks for the size.
+        try app.send(screen.surface, wire.wl_surface.req_commit, &.{});
+    }
+
+    fn removeScreen(app: *App, index: usize) !void {
+        var screen = app.screens.swapRemove(index);
+        if (screen.surface != 0) {
+            try app.send(screen.viewport, wire.wp_viewport.req_destroy, &.{});
+            try app.send(screen.layer_surface, wire.zwlr_layer_surface_v1.req_destroy, &.{});
+            try app.send(screen.surface, wire.wl_surface.req_destroy, &.{});
+        }
+        for (&screen.buffers) |*slot| try app.freeBuffer(slot);
+        screen.drawing.deinit();
+        try app.send(screen.output, wire.wl_output.req_release, &.{});
+    }
+
+    fn drawScreen(app: *App, screen: *Screen) !void {
+        if (screen.due) |due| {
+            if (screen.frame == 0 and now() >= due) screen.needs_draw = true;
+        }
+        if (!screen.needs_draw or screen.size[0] == 0 or screen.size[1] == 0 or screen.mode[0] == 0) return;
+        const width, const height = if (screen.rotated) .{ screen.mode[1], screen.mode[0] } else screen.mode;
+
+        // Both are busy only until the compositor releases one, which gets here again.
+        const slot = for (&screen.buffers) |*slot| {
+            if (slot.* == null or !slot.*.?.busy) break slot;
+        } else return;
+        if (slot.*) |buffer| {
+            if (buffer.width != width or buffer.height != height) try app.freeBuffer(slot);
+        }
+        if (slot.* == null) slot.* = try app.newBuffer(width, height);
+        const buffer = &slot.*.?;
+
+        const start = now();
+        const next = try screen.drawing.draw(.{ .pixels = buffer.pixels, .width = width, .height = height, .seconds = start - app.started });
+        if (app.stats) |*stats| stats.add(now() - start);
+        screen.needs_draw = false;
+        screen.due = switch (next) {
+            .still => null,
+            .after => |wait| start + wait,
+        };
+        screen.frame = 0;
+        buffer.busy = true;
+
+        const surface = wire.wl_surface;
+        try app.send(screen.viewport, wire.wp_viewport.req_set_destination, &screen.size);
+        try app.send(screen.surface, surface.req_attach, &.{ buffer.id, 0, 0 });
+        try app.send(screen.surface, surface.req_damage_buffer, &.{ 0, 0, width, height });
+        if (screen.due != null) {
+            screen.frame = app.newId();
+            try app.send(screen.surface, surface.req_frame, &.{screen.frame});
+        }
+        try app.send(screen.surface, surface.req_commit, &.{});
+    }
+
+    fn newBuffer(app: *App, width: u32, height: u32) !Buffer {
+        const size = std.math.cast(u31, @as(u64, width) * height * 4) orelse return error.ScreenTooLarge;
+        const fd = try std.posix.memfd_create("md-wallpaper", linux.MFD.CLOEXEC);
+        {
+            errdefer _ = linux.close(fd);
+            if (linux.errno(linux.ftruncate(fd, size)) != .SUCCESS) return error.OutOfMemory;
+            // Closed once sent.
+            try app.out_fds.buf.append(alloc, fd);
+        }
+        // POPULATE: one call instead of a page fault every 1024 pixels.
+        const map = try std.posix.mmap(null, size, .{ .READ = true, .WRITE = true }, .{ .TYPE = .SHARED, .POPULATE = true }, fd, 0);
+
+        const pool = app.newId();
+        const id = app.newId();
+        // The descriptor travels beside the message.
+        try app.send(app.globals.wl_shm, wire.wl_shm.req_create_pool, &.{ pool, size });
+        try app.send(pool, wire.wl_shm_pool.req_create_buffer, &.{ id, 0, width, height, width * 4, wire.wl_shm.format_xrgb8888 });
+        try app.send(pool, wire.wl_shm_pool.req_destroy, &.{});
+        return .{ .id = id, .pixels = @ptrCast(map), .width = width, .height = height };
+    }
+
+    fn freeBuffer(app: *App, slot: *?Buffer) !void {
+        const buffer = slot.* orelse return;
+        try app.send(buffer.id, wire.wl_buffer.req_destroy, &.{});
+        std.posix.munmap(@ptrCast(buffer.pixels));
+        slot.* = null;
+    }
+
+    /// Milliseconds until a picture is due. -1 when only the compositor has something to say.
+    fn timeout(app: *const App) i32 {
+        var wait: ?f64 = null;
+        for (app.screens.items) |screen| {
+            // One that is due and still not drawn waits for the compositor to release a buffer.
+            if (screen.frame != 0 or screen.needs_draw) continue;
+            const left = @max(0, (screen.due orelse continue) - now());
+            wait = @min(wait orelse left, left);
+        }
+        return @intFromFloat(@min(@ceil((wait orelse return -1) * 1000), std.math.maxInt(i32)));
+    }
+
+    fn run(app: *App) !noreturn {
+        app.registry = app.newId();
+        try app.send(wire.wl_display_id, wire.wl_display.req_get_registry, &.{app.registry});
+        app.announced = app.newId();
+        try app.send(wire.wl_display_id, wire.wl_display.req_sync, &.{app.announced});
+
+        var in: [64 * 1024]u8 = undefined;
+        var len: usize = 0;
+        while (true) {
+            // An error here also means a closed connection; reading first shows the reason.
+            const send_error = socket.flush(app.fd, &app.out, &app.out_fds);
+            var poll = [_]linux.pollfd{.{ .fd = app.fd, .events = linux.POLL.IN, .revents = 0 }};
+            if (app.out.len() > 0) poll[0].events |= linux.POLL.OUT;
+            if (send_error == null) _ = linux.poll(&poll, 1, app.timeout());
+
+            // Nothing used here sends descriptors.
+            switch (socket.recvWithFds(app.fd, in[len..], &.{})) {
+                .data => |data| len += data.nbytes,
+                .would_block => if (send_error != null) return error.Disconnected,
+                .eof, .truncated, .err => return error.Disconnected,
+            }
+            var messages: wire.Messages = .{ .buf = in[0..len] };
+            while (try messages.next()) |message| try app.handle(message);
+            std.mem.copyForwards(u8, &in, in[messages.pos..len]);
+            len -= messages.pos;
+
+            for (app.screens.items) |*screen| try app.drawScreen(screen);
+        }
+    }
+};
+
+fn now() f64 {
+    return seconds(.MONOTONIC);
+}
+
+fn seconds(clock: linux.clockid_t) f64 {
+    var time: linux.timespec = undefined;
+    _ = linux.clock_gettime(clock, &time);
+    return @as(f64, @floatFromInt(time.sec)) + @as(f64, @floatFromInt(time.nsec)) / std.time.ns_per_s;
+}
+
+pub fn main(init: std.process.Init.Minimal) u8 {
+    var stats: ?Stats = null;
+    for (init.args.vector[1..]) |arg| {
+        if (!std.mem.eql(u8, std.mem.span(arg), "--stats")) {
+            std.debug.print("Usage: md-wallpaper [--stats]\n\n  --stats  Print what drawing costs, every second\n", .{});
+            return 2;
+        }
+        stats = .start();
+    }
+
+    const runtime_dir = init.environ.getPosix("XDG_RUNTIME_DIR") orelse "";
+    const display = init.environ.getPosix("WAYLAND_DISPLAY") orelse "wayland-0";
+    var path_buf: [socket.max_un_path]u8 = undefined;
+    const path = socket.displayPath(&path_buf, runtime_dir, display) catch display;
+    const fd = socket.connect(path) catch |err| {
+        std.log.err("no Wayland compositor at {s}: {t}", .{ path, err });
+        return 1;
+    };
+    var app: App = .{ .fd = fd, .started = now(), .stats = stats };
+    app.run() catch |err| {
+        std.log.err("stopped: {t}", .{err});
+        return 1;
+    };
+}

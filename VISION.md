@@ -34,7 +34,8 @@ minidesktop/
   ui/        shared desktop theme and each minidesktop app's styles, components, and icons
   aerogel/   submodule: the native host, and aerogel/ui (@aerogel/ui), the Preact components and design tokens every page uses
   tests/     shared desktop tests and headless browser helpers
-  viewers/   shared launcher and install rules for md-pdf and md-wallpaper
+  viewers/   shared launcher and install rules for md-pdf and md-image-viewer
+  wallpaper/ md-wallpaper: a cellular automaton as the wallpaper, drawn in Zig (no aerogel daemon)
   archive/   md-archive: streaming archive library + FUSE mounts + Thunar integration (no aerogel)
   dialog/    md-dialog: tiny zenity-compatible dialogs (aerogel daemon windows)
   launch/    md-launch: applications, math and web searches from one input (aerogel daemon window)
@@ -57,7 +58,8 @@ See [Editing the UI](ui/README.md) for where to change the desktop theme or rest
 | `md-dialog` | zenity | zenity-compatible CLI subset; web dialogs in windows of the shared aerogel daemon | in progress |
 | `md-launch` | fuzzel | one input whose modes are small TypeScript files; a window of the shared aerogel daemon, on the overlay layer through `md-layer-proxy` | in progress |
 | `md-pdf` | evince/atril/xournal | pdf.js annotation editor in the shared Aerogel daemon with scoped file grants and in-place save | in progress |
-| `md-wallpaper` | azote/waypaper/nitrogen, plus an image viewer | front end only, in aerogel's shared host: a folder picker (read-only), a viewer, and previews of the image as a wallpaper (fill/fit/stretch/center/tile/solid colour); doesn't set the wallpaper | in progress |
+| `md-image-viewer` | image viewers, azote/waypaper/nitrogen previews | front end only, in aerogel's shared host: a folder picker (read-only), a viewer, and previews of the image as a wallpaper (fill/fit/stretch/center/tile/solid colour); doesn't set the wallpaper | in progress |
+| `md-wallpaper` | swaybg | native Zig client that draws every screen's pixels itself; shares its Wayland code with `md-layer-proxy` | in progress |
 | `md-bar` | waybar | Chromium app window turned into a layer-shell panel by `aerogel/wlproxy/` (md-layer-proxy); copies the current waybar config and style; event-driven host for niri, audio, backlight and the tray | in progress |
 
 Candidates after that: image viewer, media player (with native remux for codecs the browser

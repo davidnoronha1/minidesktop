@@ -1,0 +1,51 @@
+const std = @import("std");
+const Automaton = @import("../src/Automaton.zig");
+const Drawing = @import("../src/draw.zig").Drawing;
+
+const alloc = std.testing.allocator;
+const life: Automaton.Rule = .{ .born = &.{3}, .survives = &.{ 2, 3 } };
+
+test "draw fills any size, through size changes, and stays inside it" {
+    const untouched = 0xdeadbeef;
+    var drawing: Drawing = .{};
+    defer drawing.deinit();
+    for ([_][2]u32{ .{ 1, 1 }, .{ 7, 3 }, .{ 16, 2 }, .{ 333, 211 }, .{ 1080, 1920 } }) |size| {
+        const width, const height = size;
+        // One guard row.
+        const pixels = try alloc.alloc(u32, width * (height + 1));
+        defer alloc.free(pixels);
+        @memset(pixels, untouched);
+        _ = try drawing.draw(.{ .pixels = pixels[0 .. width * height], .width = width, .height = height, .seconds = 0 });
+        for (pixels[0 .. width * height]) |pixel| try std.testing.expect(pixel <= 0xffffff);
+        for (pixels[width * height ..]) |pixel| try std.testing.expectEqual(untouched, pixel);
+    }
+}
+
+test "every generation matches a plain one-cell-at-a-time version" {
+    var prng: std.Random.DefaultPrng = .init(1);
+    // Narrower than a vector, one off either side of its multiples, and wide.
+    for ([_][2]usize{ .{ 3, 3 }, .{ 15, 9 }, .{ 32, 7 }, .{ 65, 20 }, .{ 100, 33 } }) |size| {
+        const columns, const rows = size;
+        var a: Automaton = try .init(alloc, columns, rows);
+        defer a.deinit(alloc);
+        a.scatter(prng.random(), 0, 0, columns, rows);
+        const expected = try alloc.alloc(bool, columns * rows);
+        defer alloc.free(expected);
+        for (0..20) |_| {
+            for (expected, 0..) |*lives, i| {
+                const x = i % columns;
+                const y = i / columns;
+                var count: usize = 0;
+                for ([_]usize{ rows - 1, 0, 1 }) |dy| for ([_]usize{ columns - 1, 0, 1 }) |dx| {
+                    if (dx == 0 and dy == 0) continue;
+                    count += @intFromBool(a.row((y + dy) % rows)[(x + dx) % columns] == Automaton.alive);
+                };
+                lives.* = count == 3 or (count == 2 and a.row(y)[x] == Automaton.alive);
+            }
+            a.step(life, 1);
+            for (expected, 0..) |lives, i| {
+                try std.testing.expectEqual(lives, a.row(i / columns)[i % columns] == Automaton.alive);
+            }
+        }
+    }
+}
