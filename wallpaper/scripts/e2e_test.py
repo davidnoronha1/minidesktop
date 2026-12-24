@@ -9,7 +9,7 @@ OPFS handles from getAsFileSystemHandle(). Everything else is the real app.
 
 Checks: start page, service worker cache, folder grid and thumbnails, subfolders toggle,
 undecodable file, remembered folder offered on the start page after reload, viewer zoom/pan
-keys and navigation, wallpaper layouts, the assumed $HOME path, resolution and setter
+keys and navigation, wallpaper layouts, resolution and background
 controls, the launchQueue path (files handed over by the installed app, as handles), the
 folder fallback (a real webkitdirectory input), a dropped folder entry (webkitGetAsEntry),
 Select file, and dropping a folder or a file on the start page and while browsing.
@@ -43,6 +43,22 @@ def check(cond, what):
 def press(chrome, key, code, vk):
     chrome.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": key, "code": code, "text": key if len(key) == 1 else "", "windowsVirtualKeyCode": vk})
     chrome.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk})
+
+
+def pick(chrome, trigger, option):
+    """Picks an entry of a Radix select with the keyboard, and waits until its list is gone."""
+    chrome.evaluate(f"document.getElementById('{trigger}').focus()")
+    press(chrome, "Enter", "Enter", 13)
+    found = f"[...document.querySelectorAll('[role=option]')].find(o => o.textContent.startsWith('{option}'))"
+    chrome.wait_for(f"{found} && (({found}).focus(), document.activeElement === {found})", what=f"option {option}")
+    press(chrome, "Enter", "Enter", 13)
+    chrome.wait_for("!document.querySelector('[role=listbox]')", what="closed list")
+    chrome.evaluate("document.activeElement.blur()")
+
+
+def canvas_hash(chrome, selector="#hero-canvas"):
+    """A canvas's contents, to tell whether it was drawn differently."""
+    return chrome.evaluate(f"document.querySelector('{selector}').toDataURL()")
 
 
 def files_in(folder: Path):
@@ -152,7 +168,7 @@ def run_library(site, top, sub):
         chrome.evaluate("const z = document.getElementById('zoom-input'); z.value = '200'; z.dispatchEvent(new Event('change'))")
         check(chrome.evaluate("document.getElementById('viewer-img').style.width") == "3840px", "the zoom field sets 200%")
         press(chrome, "c", "KeyC", 67)
-        check(chrome.evaluate("!document.getElementById('viewer-frame').hidden && !document.getElementById('btn-save-crop').hidden"), "c shows the crop frame and the save button")
+        check(chrome.evaluate("!document.getElementById('viewer-frame').hidden && !!document.getElementById('btn-save-crop')"), "c shows the crop frame and the save button")
         aspect = chrome.evaluate("(() => { const r = document.getElementById('viewer-frame').getBoundingClientRect(); return r.width / r.height - screen.width / screen.height; })()")
         check(abs(aspect) < 0.01, "the crop frame has the screen's aspect ratio")
         chrome.evaluate("const z2 = document.getElementById('zoom-input'); z2.value = '400'; z2.dispatchEvent(new Event('change'))")
@@ -160,10 +176,10 @@ def run_library(site, top, sub):
         check(kept.startswith("keeps "), f"the viewer says what the crop keeps: {kept}")
         chrome.evaluate("window.showSaveFilePicker = async (o) => (await (await navigator.storage.getDirectory()).getDirectoryHandle('crops', { create: true })).getFileHandle(o.suggestedName, { create: true })")
         chrome.evaluate("document.getElementById('btn-save-crop').click()")
-        chrome.wait_for("document.getElementById('view-wallpaper').hidden === false && document.getElementById('cmd-shell').textContent.includes('-crop-')", what="cropped wallpaper")
+        chrome.wait_for("document.getElementById('view-wallpaper').hidden === false && document.getElementById('header-sub').textContent.includes('-crop-')", what="cropped wallpaper")
         size = chrome.evaluate("`${Math.round(screen.width * (window.devicePixelRatio || 1))}×${Math.round(screen.height * (window.devicePixelRatio || 1))}`")
         chrome.wait_for(f"document.getElementById('meta-bar').textContent.includes('Image {size}')", what="crop has the screen size")
-        check(True, "Use as wallpaper saves a screen-sized crop and shows its layouts")
+        check(True, "Save crop saves a screen-sized crop and shows its layouts")
 
         # Back to the folder (now a remembered one) for the rest.
         chrome.navigate(site.url)
@@ -181,32 +197,47 @@ def run_library(site, top, sub):
         # Wallpaper layouts for the landscape image.
         press(chrome, "w", "KeyW", 87)
         chrome.wait_for("document.getElementById('view-wallpaper').hidden === false", what="wallpaper view")
-        cmd = chrome.evaluate("document.getElementById('cmd-shell').textContent")
-        check(cmd.startswith("swaybg -i \"$HOME/Pictures/Wallpapers/landscape-1920x1080.png\"") or "$HOME/Pictures/Wallpapers/landscape-1920x1080.png" in cmd, f"command uses the assumed path: {cmd}")
-        check(chrome.evaluate("document.getElementById('res-select').value") == "screen", "resolution defaults to this screen")
-        label = chrome.evaluate("document.getElementById('res-select').selectedOptions[0].textContent")
-        check(label.startswith("This screen · "), f"resolution label: {label}")
-        check(chrome.evaluate("document.getElementById('backend-select').value") == "swaybg", "setter defaults to swaybg")
-        check(chrome.evaluate("document.querySelectorAll('[data-mode]').length") == 6, "six layout cards")
-        screen_size = chrome.evaluate("`${Math.round(screen.width * (window.devicePixelRatio || 1))}×${Math.round(screen.height * (window.devicePixelRatio || 1))}`")
-        check(label == f"This screen · {screen_size}", f"'this screen' is the page's screen size x devicePixelRatio: {label} vs {screen_size}")
-        check(f"Output {screen_size}" in chrome.evaluate("document.getElementById('meta-bar').textContent"), "output pill shows the screen size")
-        conf = chrome.evaluate("document.getElementById('cmd-config').textContent")
-        check(conf.startswith('spawn-at-startup "sh" "-c"'), f"niri autostart wraps the $HOME path in sh: {conf[:40]}")
+        chrome.wait_for("document.getElementById('meta-bar').textContent.includes('Image 1920×1080')", what="decoded image")
+        label = chrome.evaluate("document.getElementById('res-select').textContent")
+        check(label == f"This screen · {size}", f"resolution defaults to the page's screen size x devicePixelRatio: {label}")
+        check(f"Output {size}" in chrome.evaluate("document.getElementById('meta-bar').textContent"), "the facts name the output size")
+        modes = chrome.evaluate("[...document.querySelectorAll('[data-mode]')].map(b => b.dataset.mode)")
+        check(modes == ["fill", "fit", "stretch", "center", "tile", "solid_color"], f"six layout cards: {modes}")
 
+        pick(chrome, "res-select", "1080×1920")
+        chrome.wait_for("document.getElementById('meta-bar').textContent.includes('Output 1080×1920')", what="portrait output")
+        check(chrome.evaluate("(() => { const c = document.getElementById('hero-canvas'); return Math.abs(c.width / c.height - 1080 / 1920) < 0.01; })()"), "the preview has the shape of the chosen screen")
+        drawn = {canvas_hash(chrome, f"[data-mode={m}] canvas") for m in modes}
+        check(len(drawn) == 6, f"every layout is drawn differently on a portrait screen ({len(drawn)} of 6)")
+        selected = "document.querySelector('[data-mode][aria-pressed=true]').dataset.mode"
+        shown = canvas_hash(chrome)
         chrome.evaluate("document.querySelector('[data-mode=tile]').click()")
-        check("-m tile" in chrome.evaluate("document.getElementById('cmd-shell').textContent"), "clicking Tile updates the command")
-        press(chrome, "3", "Digit3", 51)
-        check("-m stretch" in chrome.evaluate("document.getElementById('cmd-shell').textContent"), "key 3 selects Stretch")
+        chrome.wait_for(f"{selected} === 'tile' && document.getElementById('hero-mode-label').textContent.startsWith('Tile')", what="tile")
+        check(canvas_hash(chrome) != shown, "clicking Tile redraws the large preview")
+        press(chrome, "2", "Digit2", 50)
+        chrome.wait_for(f"{selected} === 'fit'", what="fit")
+        check(True, "key 2 selects Fit")
         chrome.screenshot(DOCS / "wallpaper.png")
+        corner = "[...document.getElementById('hero-canvas').getContext('2d').getImageData(2, 2, 1, 1).data].slice(0, 3).join()"
+        check(chrome.evaluate(corner) == "30,30,46", "the borders of Fit have the background colour")
+        chrome.evaluate("const cp = document.getElementById('color-picker'); cp.value = '#ff8000'; cp.dispatchEvent(new Event('input', { bubbles: true }))")
+        chrome.wait_for(f"{corner} === '255,128,0'", what="new background colour")
+        check(True, "the background colour changes with the picker")
 
-        chrome.evaluate("document.getElementById('res-select').value = 'custom'; document.getElementById('res-select').dispatchEvent(new Event('change'))")
-        chrome.evaluate("document.getElementById('res-w').value = '2560'; document.getElementById('res-w').dispatchEvent(new Event('change'))")
-        chrome.evaluate("document.getElementById('res-h').value = '1440'; document.getElementById('res-h').dispatchEvent(new Event('change'))")
-        check("Output 2560×1440" in chrome.evaluate("document.getElementById('meta-bar').textContent"), "custom resolution changes the output")
-
-        chrome.evaluate("document.getElementById('backend-select').value = 'feh'; document.getElementById('backend-select').dispatchEvent(new Event('change'))")
-        check("feh" in chrome.evaluate("document.getElementById('cmd-shell').textContent"), "setter dropdown switches the command")
+        pick(chrome, "res-select", "Custom")
+        chrome.wait_for("document.getElementById('res-w')", what="custom size fields")
+        for field, value in (("res-w", 2560), ("res-h", 1440)):
+            chrome.evaluate(f"(() => {{ const f = document.getElementById('{field}'); f.value = '{value}'; f.dispatchEvent(new Event('change')); }})()")
+        chrome.wait_for("document.getElementById('meta-bar').textContent.includes('Output 2560×1440')", what="custom output")
+        check(True, "a custom resolution changes the output")
+        check(chrome.evaluate("localStorage.getItem('mdw.res') + localStorage.getItem('mdw.custom') + localStorage.getItem('mdw.color')") == "custom2560x1440#ff8000", "resolution and colour are remembered")
+        press(chrome, "ArrowLeft", "ArrowLeft", 37)
+        previous = chrome.wait_for("document.getElementById('header-sub').textContent !== 'landscape-1920x1080.png' && document.getElementById('header-sub').textContent", what="previous image")
+        check(chrome.evaluate("document.getElementById('view-wallpaper').hidden") is False, f"ArrowLeft shows the layouts of the previous image: {previous}")
+        press(chrome, "ArrowRight", "ArrowRight", 39)
+        chrome.wait_for("document.getElementById('meta-bar').textContent.includes('Image 1920×1080')", what="first image again")
+        text = chrome.evaluate("document.getElementById('view-wallpaper').textContent.toLowerCase()")
+        check(not any(w in text for w in ("swaybg", "autostart", "command", "$home")), "no commands or setters are mentioned")
 
         press(chrome, "Escape", "Escape", 27)
         chrome.wait_for("document.getElementById('view-viewer').hidden === false", what="Esc to viewer")
@@ -226,9 +257,6 @@ def run_library(site, top, sub):
         check(chrome.evaluate("document.getElementById('header-title').textContent") == drop_file, "a file dropped while browsing opens in the viewer")
         press(chrome, "w", "KeyW", 87)
         chrome.wait_for("document.getElementById('view-wallpaper').hidden === false", what="wallpaper for dropped file")
-        cmd = chrome.evaluate("document.getElementById('cmd-shell').textContent")
-        check('"$HOME/Pictures/landscape-1920x1080.png"' in cmd, f"a dropped file has no folder, so it uses the assumed ~/Pictures path: {cmd}")
-        check("Assumed path" in chrome.evaluate("document.getElementById('cmd-note').textContent"), "the note says the path is assumed")
         press(chrome, "Escape", "Escape", 27)
         chrome.wait_for("document.getElementById('view-viewer').hidden === false", what="back to viewer after drop")
         press(chrome, "Escape", "Escape", 27)
@@ -274,7 +302,7 @@ def run_start_page(site, top):
             what="precached app",
         )
         check(str(cached).startswith("md-wallpaper-"), f"the service worker caches the app: {cached}")
-        check(chrome.evaluate("document.getElementById('start-recent-wrap') === null") is True, "no recent folders on a fresh start")
+        check(chrome.evaluate("document.getElementById('start-recent') === null") is True, "no recent folders on a fresh start")
         chrome.screenshot(DOCS / "start.png")
 
         chrome.evaluate("document.getElementById('start-file').click()")
@@ -332,10 +360,6 @@ def run_launch(site, top):
         check(True, "a file handed over by launchQueue opens straight into the viewer")
         press(chrome, "w", "KeyW", 87)
         chrome.wait_for("document.getElementById('view-wallpaper').hidden === false", what="wallpaper from launch file")
-        cmd = chrome.evaluate("document.getElementById('cmd-shell').textContent")
-        check('"$HOME/Pictures/landscape-1920x1080.png"' in cmd, f"a launched file has no path, so it uses the assumed path: {cmd}")
-        note = chrome.evaluate("document.getElementById('cmd-note').textContent")
-        check("Assumed path" in note, "the note says the path is assumed")
         press(chrome, "Escape", "Escape", 27)
         chrome.wait_for("document.getElementById('view-viewer').hidden === false", what="back to viewer")
         press(chrome, "Escape", "Escape", 27)

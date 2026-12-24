@@ -1,18 +1,10 @@
 #!/usr/bin/env python3
-"""JS unit tests for md-wallpaper, run in headless Chromium.
-
-Checks the placement math, the header parser, and that every copied command and
-config snippet means what it says: they are re-parsed by /bin/sh (with a fake
-setter that prints its argv), a KDL reader (niri) and sway's own parsing rules.
-No setter is run and no real config is touched.
+"""JS unit tests for md-wallpaper, run in headless Chromium: where each layout puts an image, what is
+drawn, the header parser and the small formatting helpers.
 """
 
 import json
-import re
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,100 +17,6 @@ def check(cond, what):
     print(("ok   " if cond else "FAIL ") + what)
     if not cond:
         FAILS.append(what)
-
-
-def sh(cmd: str, home: str, stub_names=("swaybg", "gsettings", "hyprpaper", "swww", "feh", "xwallpaper")) -> list[str]:
-    """Runs `cmd` with /bin/sh and a stub for each setter that prints its argv one per line."""
-    stubs = "".join(f'{n}() {{ printf "%s\\n" "$@"; }}\n' for n in stub_names)
-    out = subprocess.run(
-        ["/bin/sh", "-c", stubs + cmd],
-        capture_output=True,
-        text=True,
-        check=True,
-        env={"HOME": home, "PATH": "/usr/bin:/bin"},
-    )
-    return out.stdout.split("\n")[:-1]
-
-
-def kdl_strings(line: str) -> list[str]:
-    assert line.startswith("spawn-at-startup "), line
-    out, i, rest = [], 0, line[len("spawn-at-startup "):]
-    while i < len(rest):
-        if rest[i] == " ":
-            i += 1
-            continue
-        assert rest[i] == '"', rest[i:]
-        i += 1
-        buf = ""
-        while rest[i] != '"':
-            if rest[i] == "\\":
-                buf += {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "b": "\b", "f": "\f"}[rest[i + 1]]
-                i += 2
-            else:
-                buf += rest[i]
-                i += 1
-        out.append(buf)
-        i += 1
-    return out
-
-
-def sway_unescape(s: str) -> str:
-    out, i = "", 0
-    while i < len(s):
-        if s[i] == "\\" and i + 1 < len(s) and s[i + 1] in "\\'\"?":
-            out += s[i + 1]
-            i += 2
-        else:
-            out += s[i]
-            i += 1
-    return out
-
-
-def sway_var_replace(s: str) -> str:
-    """sway do_var_replacement() with no variables defined: only `$$` -> `$`."""
-    out, i = "", 0
-    while i < len(s):
-        if s[i] == "$" and i + 1 < len(s) and s[i + 1] == "$" and not (i > 0 and s[i - 1] == "\\"):
-            out += "$"
-            i += 2
-            continue
-        out += s[i]
-        i += 1
-    return out
-
-
-def sway_strip_quotes(s: str) -> str:
-    out, in_str, in_chr, escaped = "", False, False, False
-    for ch in s:
-        if ch == "'" and not in_str and not escaped:
-            in_chr = not in_chr
-            continue
-        if ch == '"' and not in_chr and not escaped:
-            in_str = not in_str
-            continue
-        if ch == "\\":
-            escaped = not escaped
-            out += ch
-            continue
-        escaped = False
-        out += ch
-    return out
-
-
-def sway_output_bg_argv_path(line: str, home: str) -> str:
-    m = re.match(r'output (\S+) bg ("(?:[^"\\]|\\.)*") (\w+) (#[0-9a-f]{6})$', line)
-    assert m, line
-    token = sway_unescape(sway_strip_quotes(sway_var_replace(m.group(2))))
-    words = sh(f"printf '%s\\n' {token}", home)
-    assert len(words) == 1, words
-    return words[0]
-
-
-def sway_exec_argv(line: str, home: str) -> list[str]:
-    for prefix in ("exec_always ", "exec "):
-        if line.startswith(prefix):
-            return sh(sway_unescape(sway_var_replace(line[len(prefix):])), home)
-    raise AssertionError(line)
 
 
 def png_header(w, h):
@@ -153,44 +51,43 @@ def jpeg_with_exif(w, h):
 def main() -> int:
     site = Site()
     chrome = Chromium()
-    fake_home = tempfile.mkdtemp(prefix="mdw-home-")
     try:
         chrome.navigate(site.url)
         chrome.wait_for("document.readyState === 'complete'", what="page load")
         js = """(async () => {
-          const b = await import('/backends.js');
-          const m = await import('/swaybg-math.js');
+          const l = await import('/layouts.js');
           const h = await import('/imageinfo.js');
-          const cmd = (backend, over) => b.formatCommand(backend, {
-            imagePath: '$HOME/Pictures/it\\'s $HOME `café`.png', mode: 'fill', color: '#1e1e2e', ...over });
-          const snip = (env, backend, over) => b.formatSnippet(env, backend, {
-            imagePath: '$HOME/Pictures/Wallpapers/a b.png', mode: 'fill', color: '#1e1e2e', ...over });
-          const abs = { imagePath: "/srv/it's $HOME `café`.png", mode: 'fill', color: '#1e1e2e' };
+          // A 40x20 image, red with a green left half, drawn for a 100x100 screen at half size.
+          const picture = new OffscreenCanvas(40, 20);
+          const ctx = picture.getContext('2d');
+          ctx.fillStyle = '#ff0000'; ctx.fillRect(0, 0, 40, 20);
+          ctx.fillStyle = '#00ff00'; ctx.fillRect(0, 0, 20, 20);
+          const image = { bitmap: await createImageBitmap(picture), width: 40, height: 20 };
+          const at = (mode, ...points) => {
+            const canvas = new OffscreenCanvas(50, 50);
+            l.drawLayout(canvas, mode, image, { w: 100, h: 100 }, '#0000ff');
+            const out = canvas.getContext('2d');
+            return points.map(([x, y]) => 'rgb'[[...out.getImageData(x, y, 1, 1).data].indexOf(255)]).join('');
+          };
           return {
-            assumed: [
-              b.assumedImagePath('Wallpapers', 'a/b.png'),
-              b.assumedImagePath('Pictures', 'x.png'),
-              b.assumedImagePath('', 'x.png'),
-            ],
-            swaybgCmd: cmd('swaybg', {}),
-            swaybgAbsCmd: b.formatCommand('swaybg', abs),
-            gsettingsCmd: b.formatCommand('gsettings', { imagePath: '$HOME/Pictures/it\\'s $HOME %x.png', mode: 'fill', color: '#1e1e2e' }),
-            gsettingsAbsCmd: b.formatCommand('gsettings', { imagePath: "/srv/it's #1 %.png", mode: 'fill', color: '#1e1e2e' }),
-            plasmaCmd: b.formatCommand('plasma', { imagePath: '$HOME/Pictures/a b.png', mode: 'fill', color: '#1e1e2e' }),
-            niriSnip: snip('niri', 'swaybg', {}).text,
-            niriAbsSnip: b.formatSnippet('niri', 'swaybg', { imagePath: "/srv/a b.png", mode: 'fill', color: '#1e1e2e' }).text,
-            hyprSnip: snip('hyprland', 'swaybg', {}).text,
-            labwcSnip: snip('labwc', 'swaybg', {}).text,
-            swayOutputSnip: b.formatSnippet('sway-output', 'swaybg', { imagePath: '$HOME/Pictures/a b.png', mode: 'fit', color: '#1e1e2e' }).text,
-            swayExecSnip: snip('sway', 'swaybg', {}).text,
-            swaybgStretchTile: b.formatCommand('swaybg', { imagePath: '/p/x.png', mode: 'tile', color: '#000000' }),
-            fehCmd: b.formatCommand('feh', { imagePath: '/p/x.png', mode: 'center', color: '#101010' }),
-            xwallCmd: b.formatCommand('xwallpaper', { imagePath: '/p/x.png', mode: 'fill', color: '#101010' }),
-            dims: [
-              b.placement('swaybg', 'fill', 1920, 1080, 1920, 1080).ops[0],
-              b.placement('swaybg', 'fit', 1920, 1080, 2560, 1080).ops[0],
-              b.placement('swaybg', 'center', 333, 211, 1920, 1080).ops[0],
-            ],
+            modes: l.MODES.map((m) => m.id),
+            place: {
+              fill: l.placement('fill', 1920, 1080, 2560, 1080),
+              fillSame: l.placement('fill', 1920, 1080, 1920, 1080),
+              fit: l.placement('fit', 1920, 1080, 2560, 1080),
+              stretch: l.placement('stretch', 333, 211, 1920, 1080),
+              center: l.placement('center', 333, 211, 1920, 1080),
+              tile: l.placement('tile', 160, 160, 1920, 1080),
+            },
+            // Points are in canvas pixels, half a screen pixel each.
+            drawn: {
+              fill: at('fill', [2, 2], [47, 47]),
+              fit: at('fit', [2, 2], [2, 25], [47, 25], [47, 47]),
+              stretch: at('stretch', [2, 2], [47, 47]),
+              center: at('center', [2, 25], [17, 25], [32, 25], [47, 25]),
+              tile: at('tile', [5, 5], [15, 5], [25, 5], [35, 5], [45, 48]),
+              solid_color: at('solid_color', [2, 2], [25, 25]),
+            },
             headers: [
               h.parseHeader(new Uint8Array(PNG)), h.parseHeader(new Uint8Array(GIF)), h.parseHeader(new Uint8Array(BMP)),
               h.parseHeader(new Uint8Array(WEBPX)), h.parseHeader(new Uint8Array(WEBPL)), h.parseHeader(new Uint8Array(JPG)),
@@ -198,7 +95,6 @@ def main() -> int:
             ],
             ext: [h.extensionOf('A.PNG'), h.isImageName('notes.txt'), h.isImageName('x.webp')],
             fmt: [h.formatBytes(512), h.formatBytes(1536), h.formatBytes(5 * 1024 * 1024)],
-            norm: [m.normalizeHexColor('ABCDEF'), m.normalizeHexColor('nope')],
           };
         })()"""
         # Fixtures are injected as JSON so the page sees the same bytes Python built.
@@ -213,53 +109,21 @@ def main() -> int:
         pre = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in fixtures.items())
         r = chrome.evaluate(pre + js)
 
-        check(r["assumed"] == ["$HOME/Pictures/Wallpapers/a/b.png", "$HOME/Pictures/x.png", "$HOME/Pictures/x.png"],
-              f"assumed path rules: {r['assumed']}")
-
-        # Every command is run through /bin/sh with a stub setter; $HOME must expand.
-        argv = sh(r["swaybgCmd"], fake_home)
-        check(argv == ["-i", f"{fake_home}/Pictures/it's $HOME `café`.png", "-m", "fill", "-c", "#1e1e2e"],
-              f"swaybg command expands $HOME and keeps the name literal: {argv}")
-        argv = sh(r["swaybgAbsCmd"], fake_home)
-        check(argv == ["-i", "/srv/it's $HOME `café`.png", "-m", "fill", "-c", "#1e1e2e"], f"absolute path quoting: {argv}")
-        # The plasma tool name has hyphens, which no sh accepts as a function, so stub it by name.
-        argv = sh(r["plasmaCmd"].replace("plasma-apply-wallpaperimage ", "printf '%s\\n' "), fake_home)
-        check(argv == ["--fill-mode", "preserveAspectCrop", f"{fake_home}/Pictures/a b.png"],
-              f"plasma command expands $HOME with spaces: {argv}")
-        argv = sh(r["gsettingsCmd"], fake_home)
-        uri = f"'file://{fake_home}/Pictures/it%27s%20%24HOME%20%25x.png'"
-        check(argv[:3] == ["set", "org.gnome.desktop.background", "picture-uri"] and argv[3] == uri,
-              f"gsettings picture-uri expands $HOME and encodes the name: {argv[:4]}")
-        check(not any("$HOME" in a for a in argv), "gsettings output has no literal $HOME left")
-
-        # niri has no shell: the $HOME path must go through sh -c.
-        words = kdl_strings(r["niriSnip"])
-        check(words[:2] == ["sh", "-c"], f"niri snippet wraps $HOME paths in sh -c: {words[:2]}")
-        inner = sh(words[2], fake_home)
-        check(inner == ["-i", f"{fake_home}/Pictures/Wallpapers/a b.png", "-m", "fill", "-c", "#1e1e2e"], f"niri sh -c argv: {inner}")
-        words = kdl_strings(r["niriAbsSnip"])
-        check(words[0] == "swaybg" and "/srv/a b.png" in words, f"niri absolute path stays a plain argv: {words}")
-
-        # Shell-run snippets: strip the trailing " &" and run them.
-        # hyprlang doubles '#' (its comment marker), so undo that before running.
-        hypr = r["hyprSnip"].replace("exec-once = ", "").replace("##", "#").rstrip(" &")
-        for key, text in (("hyprSnip", hypr), ("labwcSnip", r["labwcSnip"].rstrip(" &"))):
-            argv = sh(text, fake_home)
-            check(argv[1] == f"{fake_home}/Pictures/Wallpapers/a b.png", f"{key} expands $HOME: {argv}")
-        argv = sway_exec_argv(r["swayExecSnip"], fake_home)
-        check(argv[1] == f"{fake_home}/Pictures/Wallpapers/a b.png", f"sway exec snippet expands $HOME: {argv}")
-        path = sway_output_bg_argv_path(r["swayOutputSnip"], fake_home)
-        check(path == f"{fake_home}/Pictures/a b.png", f"sway output bg expands $HOME: {path}")
-
-        check(r["swaybgStretchTile"] == "swaybg -i '/p/x.png' -m tile -c '#000000'", f"swaybg tile command: {r['swaybgStretchTile']}")
-        check("--bg-center" in r["fehCmd"], f"feh centre command: {r['fehCmd']}")
-        check("--output all" in r["xwallCmd"], f"xwallpaper defaults to all outputs: {r['xwallCmd']}")
-
-        d = r["dims"]
-        check(d[0]["dx"] == 0 and d[0]["dy"] == 0 and d[0]["dw"] == 1920 and d[0]["dh"] == 1080,
-              f"fill of 1080p into 1080p is an exact fit: {d[0]}")
-        check(d[1]["dw"] == 1920 and d[1]["dh"] == 1080 and round(d[1]["dx"]) == 320, f"fit letterboxes 16:9 into 2560x1080: {d[1]}")
-        check(d[2]["dw"] == 333 and d[2]["dh"] == 211, f"center keeps image size: {d[2]}")
+        check(r["modes"] == ["fill", "fit", "stretch", "center", "tile", "solid_color"], f"modes: {r['modes']}")
+        for name, want in {
+            "fill": (0, -180, 2560, 1440),
+            "fillSame": (0, 0, 1920, 1080),
+            "fit": (320, 0, 1920, 1080),
+            "stretch": (0, 0, 1920, 1080),
+            "center": (793.5, 434.5, 333, 211),
+            "tile": (0, 0, 160, 160),
+        }.items():
+            p = r["place"][name]
+            got = tuple(p[k] for k in "xywh")
+            check(all(abs(g - w) < 1e-6 for g, w in zip(got, want)), f"{name} is placed at {got}")
+        want = {"fill": "gr", "fit": "bgrb", "stretch": "gr", "center": "bgrb", "tile": "grgrg", "solid_color": "bb"}
+        for name, colours in r["drawn"].items():
+            check(colours == want[name], f"{name} is drawn as {colours}")
 
         h = r["headers"]
         check(h[0] == {"width": 1920, "height": 1080}, f"PNG header: {h[0]}")
@@ -271,11 +135,9 @@ def main() -> int:
         check(h[6] is None, "unknown bytes give null")
         check(r["ext"] == ["png", False, True], f"extension helpers: {r['ext']}")
         check(r["fmt"] == ["512 B", "1.5 KB", "5.0 MB"], f"byte formatting: {r['fmt']}")
-        check(r["norm"] == ["#abcdef", "#1e1e2e"], f"hex normalisation: {r['norm']}")
     finally:
         chrome.close()
         site.close()
-        shutil.rmtree(fake_home, ignore_errors=True)
 
     print()
     if FAILS:

@@ -7,7 +7,7 @@ ENV_PREFIX := MD_WALLPAPER
 # The installed app's identity is its origin, so this port must stay fixed.
 PORT ?= 5190
 
-WEB_FILES := screen.js imageinfo.js tiff.js tiff-worker.js swaybg-math.js backends.js manifest.json icon.svg
+WEB_FILES := screen.js imageinfo.js tiff.js tiff-worker.js layouts.js manifest.json icon.svg
 
 .PHONY: all build dist testdata test e2e clean
 
@@ -15,7 +15,7 @@ all: build
 
 build: dist
 
-# dist/ is the whole app. Vite builds the Preact/TSX UI and shared @aerogel/ui tokens; static pure-JS
+# dist/ is the whole app. Vite builds the Preact/TSX UI and shared @aerogel/ui; static pure-JS
 # helpers/worker are copied alongside so workers and unit_test.py resolve them directly.
 dist:
 	bun run build
@@ -33,7 +33,7 @@ testdata:
 
 include $(CURDIR)/../pwa/webapp.mk
 
-# JS unit tests (placement math, shell/KDL quoting, header parsing) in headless Chromium.
+# JS unit tests (placement, header parsing) in headless Chromium.
 test: build
 	$(PYTHON) scripts/unit_test.py
 

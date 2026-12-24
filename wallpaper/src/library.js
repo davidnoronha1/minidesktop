@@ -6,36 +6,32 @@
 //    (webkitGetAsEntry). These work where the folder picker refuses a folder (Chromium blocks
 //    ~/Downloads and the home folder there). They are not remembered.
 //
-// An item is { name, relPath, folderName, path, format, size, dims, getFile() }. `path` is the
-// absolute path a wallpaper command should use. The page never sees a real path, so every item
-// gets an assumed $HOME/Pictures/... path (see assumedImagePath).
+// An item is { name, relPath, format, size, dims, getFile() }.
 
-import { assumedImagePath } from "/backends.js";
+import { openDB } from "idb";
 import { extensionOf, isImageName } from "/imageinfo.js";
-import { ensurePermission, idbStore } from "@aerogel/ui/storage";
 
-const dbRun = idbStore("md-wallpaper", "recent-folders", { keyPath: "id", autoIncrement: true });
+const STORE = "recent-folders";
 const MAX_RECENT = 8;
+const db = openDB("md-wallpaper", 1, {
+  upgrade: (db) => void db.createObjectStore(STORE, { keyPath: "id", autoIncrement: true }),
+});
 
 /** Recent folder records, newest first: [{ id, name, handle, opened }]. */
 export async function recentFolders() {
-  const rows = await dbRun("readonly", (s) => s.getAll());
+  const rows = await (await db).getAll(STORE);
   return rows.sort((a, b) => b.opened - a.opened);
 }
 
-/** Remembers a picked folder handle, de-duplicated by identity, newest kept. */
+/** Remembers a picked folder handle as the newest, once. */
 export async function rememberFolder(handle) {
-  const existing = await recentFolders();
-  for (const row of existing) {
-    if (await row.handle.isSameEntry(handle)) {
-      await dbRun("readwrite", (s) => s.delete(row.id));
-    }
+  const store = await db;
+  let kept = 1;
+  for (const row of await recentFolders()) {
+    if (kept >= MAX_RECENT || (await row.handle.isSameEntry(handle))) await store.delete(STORE, row.id);
+    else kept++;
   }
-  await dbRun("readwrite", (s) => s.add({ name: handle.name, handle, opened: Date.now() }));
-  const all = await recentFolders();
-  for (const row of all.slice(MAX_RECENT)) {
-    await dbRun("readwrite", (s) => s.delete(row.id));
-  }
+  await store.add(STORE, { name: handle.name, handle, opened: Date.now() });
 }
 
 async function* walk(dir, prefix, recursive) {
@@ -54,17 +50,15 @@ async function* walk(dir, prefix, recursive) {
 export async function listFolder(handle, { recursive = false } = {}) {
   const items = [];
   for await (const { entry, rel } of walk(handle, "", recursive)) {
-    items.push(folderItem(handle.name, rel, () => entry.getFile()));
+    items.push(folderItem(rel, () => entry.getFile()));
   }
   return sortItems(items);
 }
 
-export function folderItem(folderName, relPath, getFile, size = 0) {
+export function folderItem(relPath, getFile, size = 0) {
   return {
     name: relPath.split("/").pop(),
     relPath,
-    folderName,
-    path: assumedImagePath(folderName, relPath),
     format: extensionOf(relPath),
     size,
     dims: null,
@@ -81,10 +75,9 @@ const isHidden = (name) => name.startsWith(".");
 export function inputFolderItems(files) {
   const items = [];
   for (const file of files) {
-    const parts = (file.webkitRelativePath || file.name).split("/");
-    const rel = parts.slice(1);
+    const rel = file.webkitRelativePath.split("/").slice(1);
     if (rel.length === 0 || rel.some(isHidden) || !isImageName(file.name)) continue;
-    items.push(folderItem(parts[0], rel.join("/"), () => Promise.resolve(file), file.size));
+    items.push(folderItem(rel.join("/"), () => Promise.resolve(file), file.size));
   }
   return sortItems(items);
 }
@@ -114,7 +107,7 @@ export async function droppedFolderItems(dirEntry) {
       if (isHidden(entry.name)) continue;
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isFile) {
-        if (isImageName(entry.name)) items.push(folderItem(dirEntry.name, rel, () => fileOf(entry)));
+        if (isImageName(entry.name)) items.push(folderItem(rel, () => fileOf(entry)));
       } else if (entry.isDirectory) {
         await walk(entry, rel);
       }

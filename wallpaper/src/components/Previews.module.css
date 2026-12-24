@@ -1,0 +1,18 @@
+.screen {
+  border-radius: var(--radius-2);
+  outline: 1px solid var(--gray-a6);
+}
+
+.hero {
+  max-width: min(100%, 820px);
+  max-height: min(40vh, 420px);
+}
+
+.small {
+  max-width: 100%;
+  max-height: 90px;
+}
+
+.mode[aria-pressed="true"] {
+  outline: 2px solid var(--accent-9);
+}

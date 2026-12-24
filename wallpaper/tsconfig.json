@@ -10,10 +10,9 @@
     "allowJs": true,
     "checkJs": false,
     "paths": {
-      "/backends.js": ["./web/backends.js"],
       "/imageinfo.js": ["./web/imageinfo.js"],
+      "/layouts.js": ["./web/layouts.js"],
       "/screen.js": ["./web/screen.js"],
-      "/swaybg-math.js": ["./web/swaybg-math.js"],
       "/tiff.js": ["./web/tiff.js"],
       "react": ["../node_modules/preact/compat"],
       "react/jsx-runtime": ["../node_modules/preact/jsx-runtime"],

@@ -4,7 +4,8 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [preact()],
   resolve: {
-    dedupe: ["preact", "preact/hooks", "preact/compat", "preact/jsx-runtime", "react", "react-dom"],
+    // @aerogel/ui has its own node_modules: without this there are two of each, and two theme contexts.
+    dedupe: ["preact", "preact/hooks", "preact/compat", "preact/jsx-runtime", "react", "react-dom", "@radix-ui/themes", "@preact/signals", "lucide-preact"],
   },
   build: {
     outDir: "dist",
@@ -14,8 +15,7 @@ export default defineConfig({
       external: [
         "/imageinfo.js",
         "/screen.js",
-        "/swaybg-math.js",
-        "/backends.js",
+        "/layouts.js",
         "/tiff.js",
       ],
       output: {

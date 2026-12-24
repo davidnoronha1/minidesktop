@@ -149,18 +149,19 @@ export function useZoomPan(stageRef: any, natural: any) {
     },
     percent: Math.round(current.zoom * 100),
     cropping: Boolean(aspect),
-    cropRect:
+    cropRegion:
       aspect && natural.w
         ? {
-            sx: (natural.w - current.box.w / current.zoom) / 2 - current.pan.x / current.zoom,
-            sy: (natural.h - current.box.h / current.zoom) / 2 - current.pan.y / current.zoom,
-            sw: current.box.w / current.zoom,
-            sh: current.box.h / current.zoom,
+            x: (natural.w - current.box.w / current.zoom) / 2 - current.pan.x / current.zoom,
+            y: (natural.h - current.box.h / current.zoom) / 2 - current.pan.y / current.zoom,
+            w: current.box.w / current.zoom,
+            h: current.box.h / current.zoom,
           }
         : null,
     fit: () => setView(FIT),
     actual: () => change((c) => zoomed(c, 1)),
-    zoomBy: (factor: number) => change((c) => zoomed(c, c.zoom * factor)),
+    zoomIn: () => change((c) => zoomed(c, c.zoom * 1.25)),
+    zoomOut: () => change((c) => zoomed(c, c.zoom / 1.25)),
     setPercent: (percent: number) => percent > 0 && change((c) => zoomed(c, percent / 100)),
     setCrop(next: number | null) {
       setAspect(next);
@@ -168,3 +169,5 @@ export function useZoomPan(stageRef: any, natural: any) {
     },
   };
 }
+
+export type ZoomPan = ReturnType<typeof useZoomPan>;

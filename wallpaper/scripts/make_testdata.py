@@ -9,7 +9,7 @@ Creates:
 - oversized 2400x1500 PNG (tests center cropping on all edges)
 - subtle geometric pattern 160x160 PNG (great for tile preview)
 - filename with spaces, single quote, $, backticks, unicode
-- unsupported WebP format (previewable by Chromium, unsupported by swaybg gdk-pixbuf!)
+- unsupported WebP format
 - hidden file (.hidden.png) that must be skipped
 - subfolder/nested.png (only shown when Subfolders toggle is enabled)
 """

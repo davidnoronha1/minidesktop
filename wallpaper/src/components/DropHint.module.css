@@ -1,0 +1,9 @@
+.hint {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: var(--accent-a4);
+  border: 3px dashed var(--accent-9);
+  font-size: var(--font-size-5);
+  pointer-events: none;
+}

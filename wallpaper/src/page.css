@@ -1,0 +1,5 @@
+html, body { height: 100%; margin: 0; overflow: hidden; }
+/* The theme's root element is the page's column: title bar, then the view. Menus have the class too. */
+#app > .radix-themes { display: flex; flex-direction: column; height: 100vh; }
+/* Radix's layout classes set display. */
+[hidden] { display: none !important; }

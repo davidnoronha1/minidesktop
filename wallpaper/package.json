@@ -8,6 +8,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@aerogel/ui": "workspace:*"
+    "@aerogel/ui": "workspace:*",
+    "@radix-ui/themes": "^3.3.0",
+    "idb": "^8.0.4",
+    "lucide-preact": "^1.96.0",
+    "p-limit": "^7.3.3"
   }
 }

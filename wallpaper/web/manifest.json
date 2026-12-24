@@ -1,7 +1,7 @@
 {
   "name": "md-wallpaper",
   "short_name": "Wallpaper",
-  "description": "Image viewer and wallpaper layout previewer",
+  "description": "View images and see how they look as a wallpaper",
   "id": "/",
   "start_url": "/",
   "scope": "/",
