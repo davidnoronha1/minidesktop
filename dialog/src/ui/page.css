@@ -1,0 +1,3 @@
+html, body { height: 100%; overflow: hidden; user-select: none; }
+/* The theme's root element is the page's column: title bar, then dialog. Lists have the class too. */
+#app > .radix-themes { display: flex; flex-direction: column; height: 100vh; }

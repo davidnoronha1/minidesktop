@@ -1,11 +1,19 @@
 import preact from "@preact/preset-vite";
 import { defineConfig } from "vite";
 
+// Radix's variants for wider screens are most of its stylesheet. The bar has no use for them, and
+// without them its page takes less memory.
+const withoutBreakpoints = {
+  postcssPlugin: "without-breakpoints",
+  AtRule: { media: (rule: any) => void (/min-width/.test(rule.params) && rule.remove()) },
+};
+
 export default defineConfig({
   plugins: [preact()],
-  publicDir: "src/ui/fonts",
+  css: { postcss: { plugins: [withoutBreakpoints] } },
   resolve: {
-    dedupe: ["preact", "preact/hooks", "preact/compat", "preact/jsx-runtime", "react", "react-dom"],
+    // @aerogel/ui has its own node_modules: without this there are two of each, and two theme contexts.
+    dedupe: ["preact", "preact/hooks", "preact/compat", "preact/jsx-runtime", "react", "react-dom", "@radix-ui/themes", "@preact/signals", "lucide-preact"],
   },
   build: {
     outDir: "dist",

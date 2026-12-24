@@ -1,25 +1,26 @@
-// md-bar's page: the same widgets as the user's waybar, in a plain style.
-// State arrives from GET /_md/state and as key patches over the aerogel bridge.
+// md-bar's page. State arrives from GET /_md/state and as key patches over the aerogel bridge.
 
-import "./page.css";
-
+import { AppTheme } from "@aerogel/ui/theme";
+import { Button, Flex, Grid, Text } from "@radix-ui/themes";
+import {
+  Bluetooth as BluetoothIcon,
+  BluetoothOff,
+  Cpu,
+  Gpu,
+  Layers,
+  LucideProvider,
+  MemoryStick,
+  Power,
+  Sun,
+} from "lucide-preact";
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import {
-  batteryIcon,
-  batteryLevel,
-  command,
-  connect,
-  deviceIcon,
-  lowestBattery,
-  sendAction,
-  state,
-  volumeIcon,
-  wholeBattery,
-} from "./common";
-import { Popout } from "./panel";
+import { batteryColor, command, connect, lowestBattery, sendAction, state, wholeBattery } from "./common";
+import { BatteryIcon, DeviceIcon, VolumeIcon } from "./icons";
+import { Popout } from "./panels/Popout";
 import { readout, watchPanels } from "./popout";
 import styles from "./bar.module.css";
+import "./page.css";
 
 function onMiddle(fn: () => void) {
   return (e: MouseEvent) => {
@@ -55,15 +56,26 @@ function Clock() {
   }, [now]);
   const date = now.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" }).replace(",", "");
   return (
-    <span
+    <Text
+      size="2"
       title={calendar(now.getFullYear(), now.getMonth() + shift)}
       onWheel={onWheel((dir) => setShift((n) => n + dir))}
       onMouseLeave={() => setShift(0)}
     >
-      {date}  {now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
-    </span>
+      {date}&ensp;{now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
+    </Text>
   );
 }
+
+/** Everything clickable on the bar. */
+const Item = ({ active, ...props }: any) =>
+  active ? (
+    <Button size="1" {...props} />
+  ) : (
+    <Button size="1" variant="ghost" color="gray" highContrast style={{ margin: 0 }} {...props} />
+  );
+
+const Percent = ({ children }: any) => <span class={styles.percent}>{children}%</span>;
 
 function Icon({ item }: any) {
   if (item.icon) return <img src={item.icon} alt="" />;
@@ -73,9 +85,9 @@ function Icon({ item }: any) {
 function Workspaces() {
   return (
     state.workspaces.value?.map((ws: any) => (
-      <button key={ws.id} class={ws.active ? styles.active : undefined} onClick={() => sendAction("workspace", { id: ws.id })}>
+      <Item key={ws.id} active={ws.active} onClick={() => sendAction("workspace", { id: ws.id })}>
         {ws.idx}
-      </button>
+      </Item>
     )) ?? null
   );
 }
@@ -83,16 +95,16 @@ function Workspaces() {
 function Taskbar() {
   return (
     state.windows.value?.map(({ id, ...w }: any) => (
-      <button
+      <Item
         key={id}
-        class={w.focused ? styles.active : undefined}
+        active={w.focused}
         title={`${w.title}\nLeft: focus · Middle: close · Right: maximize`}
         onClick={() => sendAction("window-activate", { id })}
         onMouseDown={onMiddle(() => sendAction("window-close", { id }))}
         onContextMenu={() => sendAction("window-maximize", { id })}
       >
         <Icon item={w} />
-      </button>
+      </Item>
     )) ?? null
   );
 }
@@ -103,31 +115,31 @@ function Tray() {
     const send = (action: string, more?: Record<string, unknown>) => sendAction(action, { id: item.id, ...more });
     const panel = item.hasMenu ? readout(`tray:${item.id}`) : null;
     return (
-      <button
+      <Item
         key={item.id}
         title={panel ? undefined : item.tooltip || item.title}
-        {...(panel || {})}
-        onClick={(e) => {
+        {...panel}
+        onClick={(e: MouseEvent) => {
           panel?.onClick(e);
           send("tray-activate");
         }}
         onMouseDown={onMiddle(() => send("tray-secondary"))}
-        onContextMenu={(e) => panel?.onClick(e)}
+        onContextMenu={(e: MouseEvent) => panel?.onClick(e)}
         onWheel={onWheel((delta) => send("tray-scroll", { delta }))}
       >
         <Icon item={item} />
-      </button>
+      </Item>
     );
   });
 }
 
-function Stat({ panel, icon, value }: { panel: string; icon: string; value: number | null }) {
+function Usage({ panel, icon, value }: { panel: string; icon: any; value: number | null }) {
   if (value === null) return null;
-  const level = value >= 90 ? styles.critical : value >= 75 ? styles.warning : "";
   return (
-    <button class={`${styles.stat} ${level}`} {...readout(panel)}>
-      {icon} <b>{value}%</b>
-    </button>
+    <Item color={value >= 90 ? "red" : value >= 75 ? "amber" : "gray"} highContrast={value < 75} {...readout(panel)}>
+      {icon}
+      <Percent>{value}</Percent>
+    </Item>
   );
 }
 
@@ -136,45 +148,48 @@ function System() {
   if (!usage) return null;
   return (
     <>
-      <Stat panel="cpu" icon={"\ue026"} value={usage.cpu} />
-      <Stat panel="memory" icon={"\ue021"} value={usage.mem} />
-      <Stat panel="vram" icon={"\ue09f"} value={usage.vram} />
+      <Usage panel="cpu" icon={<Cpu />} value={usage.cpu} />
+      <Usage panel="memory" icon={<MemoryStick />} value={usage.mem} />
+      <Usage panel="vram" icon={<Gpu />} value={usage.vram} />
     </>
+  );
+}
+
+function BluetoothDevice({ device }: any) {
+  const battery = lowestBattery(device);
+  return (
+    <Text color={battery === null ? undefined : batteryColor(battery)} style={{ display: "contents" }}>
+      <DeviceIcon icon={device.icon} />
+      {battery !== null && `${battery}%`}
+    </Text>
   );
 }
 
 function Bluetooth() {
   const bt = state.bluetooth.value;
   if (!bt) return null;
-  const connected = bt.devices.filter((d: any) => d.connected);
   return (
-    <button {...readout("bluetooth")}>
-      {!bt.powered ? "\ue00b off" : "\ue00b"}
+    <Item {...readout("bluetooth")}>
+      {bt.powered ? <BluetoothIcon /> : <BluetoothOff />}
       {bt.powered &&
-        connected.map((d: any) => {
-          const low = lowestBattery(d);
-          return (
-            <span key={d.mac} class={low === null ? styles.device : `${styles.device} ${styles[batteryLevel(low)] ?? ""}`}>
-              {deviceIcon(d.icon)}
-              {low === null ? "" : ` ${low}%`}
-            </span>
-          );
-        })}
-    </button>
+        bt.devices.filter((d: any) => d.connected).map((d: any) => <BluetoothDevice key={d.mac} device={d} />)}
+    </Item>
   );
 }
 
 function Audio() {
-  const output = state.audio.value?.outputs.find((d: any) => d.default) ?? state.audio.value?.outputs[0];
+  const outputs = state.audio.value?.outputs;
+  const output = outputs?.find((d: any) => d.default) ?? outputs?.[0];
   if (!output) return null;
   return (
-    <button
+    <Item
       {...readout("audio")}
       onContextMenu={() => command("mute")}
       onWheel={onWheel((delta) => command("volume_step", delta))}
     >
-      {volumeIcon(output)} {output.muted ? "muted" : `${output.volume}%`}
-    </button>
+      <VolumeIcon device={output} />
+      {output.muted ? "muted" : <Percent>{output.volume}</Percent>}
+    </Item>
   );
 }
 
@@ -182,20 +197,22 @@ function Backlight() {
   const backlight = state.backlight.value;
   if (!backlight) return null;
   return (
-    <button {...readout("brightness")} onWheel={onWheel((delta) => command("brightness_step", delta))}>
-      {"\ue1c3"} {backlight.percent}%
-    </button>
+    <Item {...readout("brightness")} onWheel={onWheel((delta) => command("brightness_step", delta))}>
+      <Sun />
+      <Percent>{backlight.percent}</Percent>
+    </Item>
   );
 }
 
 function Battery() {
   const battery = wholeBattery(state.power.value);
   if (!battery) return null;
-  const { percent, charging } = battery;
+  const color = batteryColor(battery.percent);
   return (
-    <button class={styles[batteryLevel(percent)]} {...readout("battery")}>
-      {batteryIcon(percent, charging)} {percent}%
-    </button>
+    <Item color={color ?? "gray"} highContrast={!color} {...readout("battery")}>
+      <BatteryIcon {...battery} />
+      <Percent>{battery.percent}</Percent>
+    </Item>
   );
 }
 
@@ -208,31 +225,40 @@ function App() {
 
   return (
     <>
-      <nav class={styles.group}>
-        <button title="Open app launcher" onClick={() => sendAction("launcher")}>
-          Apps
-        </button>
-        <button title="Overview: see and drag all windows" onClick={() => sendAction("overview")}>
-          {"\ue005"}
-        </button>
-        <Workspaces />
-        <Taskbar />
-      </nav>
-      <Clock />
-      <nav class={styles.group}>
-        <Tray />
-        <System />
-        <Bluetooth />
-        <Audio />
-        <Backlight />
-        <Battery />
-        <button title="Lock / Log out / Suspend / Reboot / Shut down" onClick={() => sendAction("power")}>
-          {"\ue00d"}
-        </button>
-      </nav>
+      <Grid className={styles.bar} columns="1fr auto 1fr" align="center" px="1">
+        <Flex align="center" gap="1">
+          <Item title="Open app launcher" onClick={() => sendAction("launcher")}>
+            Apps
+          </Item>
+          <Item title="Overview: see and drag all windows" onClick={() => sendAction("overview")}>
+            <Layers />
+          </Item>
+          <Workspaces />
+          <Taskbar />
+        </Flex>
+        <Clock />
+        <Flex align="center" justify="end">
+          <Tray />
+          <System />
+          <Bluetooth />
+          <Audio />
+          <Backlight />
+          <Battery />
+          <Item title="Lock / Log out / Suspend / Reboot / Shut down" onClick={() => sendAction("power")}>
+            <Power />
+          </Item>
+        </Flex>
+      </Grid>
       <Popout />
     </>
   );
 }
 
-render(<App />, document.getElementById("app")!);
+render(
+  <AppTheme appearance="dark" hasBackground={false}>
+    <LucideProvider size={15}>
+      <App />
+    </LucideProvider>
+  </AppTheme>,
+  document.getElementById("app")!,
+);

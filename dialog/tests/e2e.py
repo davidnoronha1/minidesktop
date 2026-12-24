@@ -134,8 +134,12 @@ class Dialog:
             width, height = {"file": (680, 520), "forms": (440, 320)}.get(mode, (400, 205))
             self.cdp.call("Emulation.setDeviceMetricsOverride",
                           {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
-            data = self.cdp.call("Page.captureScreenshot", {"format": "png"})["data"]
-            (Path(SHOTS) / f"{name}.png").write_bytes(base64.b64decode(data))
+            for scheme in ("light", "dark"):
+                self.cdp.call("Emulation.setEmulatedMedia",
+                              {"features": [{"name": "prefers-color-scheme", "value": scheme}]})
+                time.sleep(0.2)
+                data = self.cdp.call("Page.captureScreenshot", {"format": "png"})["data"]
+                (Path(SHOTS) / f"{name}-{scheme}.png").write_bytes(base64.b64decode(data))
 
     def result(self, name, code, out=""):
         try:
@@ -189,7 +193,7 @@ def message_dialogs():
     d.result("question no", 1)
 
     d = Dialog("--info", "--text", "x").page()
-    d.click("✕")
+    d.js("void setTimeout(() => document.querySelector('[title=\"Close window\"]').click())")
     d.result("title bar close", 1)
 
     d = Dialog("--info", "--text", "x", "--frontend", "gtk").page()
@@ -232,7 +236,17 @@ def input_dialogs():
                "--add-combo", "Format", "--combo-values", "zip|7z|tar.gz", "--separator", "::").page()
     d.type("#f_0", "photos")
     d.type("#f_1", "s3cret")
-    d.js("document.querySelector('#f_2').value = '7z'")
+    d.js("document.querySelector('#f_2').focus()")
+    d.key("Enter", 13)
+    d.wait("document.querySelector('[role=option]')", "the list of formats")
+    d.key("Escape", 27)
+    d.wait("!document.querySelector('[role=option]') && document.activeElement.id === 'f_2'", "Escape to close only the list")
+    d.key("Enter", 13)
+    d.wait("document.activeElement.role === 'option'", "the list again")
+    d.key("ArrowDown", 40)
+    d.wait("document.activeElement.textContent === '7z'", "7z")
+    d.key("Enter", 13)
+    d.wait("document.querySelector('#f_2').textContent === '7z'", "the chosen format")
     d.shot("forms")
     d.click("OK")
     d.result("forms", 0, "photos::s3cret::7z\n")
@@ -243,7 +257,7 @@ def progress_dialogs():
         d.proc.stdin.write(text.encode())
         d.proc.stdin.flush()
 
-    width = "document.querySelector('[role=progressbar] > div').style.width"
+    percent = "document.querySelector('[role=progressbar]').getAttribute('aria-valuenow')"
     label = "document.querySelector('[data-testid=progress-text]').textContent"
 
     def ok_disabled(d):
@@ -252,18 +266,18 @@ def progress_dialogs():
     d = Dialog("--progress", "--title", "Extracting", "--text", "Starting...", "--auto-close", stdin=subprocess.PIPE).page()
     check("progress initial text", d.js(label) == "Starting...", d.js(label))
     feed(d, "# Extracting photos.zip\r\n42\n")
-    d.wait(f"{width} === '42%'", "42%")
+    d.wait(f"{percent} === '42'", "42%")
     check("progress text update", d.js(label) == "Extracting photos.zip", d.js(label))
     d.shot("progress")
     feed(d, "100\n")
     d.result("progress --auto-close at 100", 0)
 
     d = Dialog("--progress", "--percentage", "10", stdin=subprocess.PIPE).page()
-    check("progress --percentage", d.js(width) == "10%", d.js(width))
+    check("progress --percentage", d.js(percent) == "10", d.js(percent))
     check("OK disabled while running", ok_disabled(d))
     d.proc.stdin.close()
     d.proc.stdin = None
-    d.wait(f"{width} === '100%'", "the end of input")
+    d.wait(f"{percent} === '100'", "the end of input")
     check("OK enabled at end of input", not ok_disabled(d))
     d.click("OK")
     d.result("progress then OK", 0)

@@ -60,10 +60,6 @@ export function connect() {
   window.addEventListener("dragstart", (e) => e.preventDefault());
 }
 
-export function batteryIcon(percent: number, charging = false) {
-  return charging ? "\ue23a" : ["\ue242", "\ue244", "\ue246", "\ue248", "\ue24a"][Math.min(4, Math.floor(percent / 20))];
-}
-
 export function wholeBattery(batteries: any[] | null | undefined) {
   const known = batteries?.filter((b) => b.percent !== null) ?? [];
   if (!known.length) return null;
@@ -81,21 +77,10 @@ export function keyboardLevels(max: number): Array<[string, number]> {
   return names.map((name, i) => [name, max > 3 ? Math.round((max * i) / 3) : i]);
 }
 
-export const batteryLevel = (percent: number) => (percent <= 10 ? "critical" : percent <= 25 ? "warning" : "");
+/** The Radix colour for a battery's charge. */
+export const batteryColor = (percent: number) => (percent <= 10 ? "red" : percent <= 25 ? "amber" : undefined);
 
 export function lowestBattery(device: any): number | null {
   const buds = [device.parts?.left, device.parts?.right].filter(Boolean).map((part) => part.battery);
   return buds.length ? Math.min(...buds) : device.battery;
-}
-
-export function volumeIcon(device: any) {
-  if (device.muted) return "\ue202";
-  return device.headphone ? "\ue04d" : ["\ue204", "\ue050", "\ue203"][Math.min(2, Math.floor(device.volume / 33))];
-}
-
-export function deviceIcon(icon: string) {
-  if (icon.startsWith("audio")) return "\ue04d";
-  if (icon === "input-gaming") return "\ue19d";
-  if (icon === "computer") return "\ue1d8";
-  return "\ue00b";
 }

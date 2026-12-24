@@ -15,14 +15,11 @@ const bar_html = @embedFile("bar_html");
 
 const js_mime = "text/javascript; charset=utf-8";
 const css_mime = "text/css; charset=utf-8";
-const font_mime = "font/woff2";
 const Asset = struct { path: []const u8, mime: []const u8, body: []const u8 };
 
 const assets = [_]Asset{
     .{ .path = "/app.js", .mime = js_mime, .body = @embedFile("bar_js") },
     .{ .path = "/app.css", .mime = css_mime, .body = @embedFile("bar_css") },
-    .{ .path = "/gohu-14.woff2", .mime = font_mime, .body = @embedFile("ui/fonts/gohu-14.woff2") },
-    .{ .path = "/siji.woff2", .mime = font_mime, .body = @embedFile("ui/fonts/siji.woff2") },
 };
 
 /// The page's actions on a tray item.
@@ -363,7 +360,7 @@ pub fn main(init: std.process.Init) u8 {
             .browser = "chrome",
             .permissions = .{
                 .strictOrigin = true,
-                .csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*;",
+                .csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*;",
                 .sandbox = .{
                     .enabled = false,
                 },

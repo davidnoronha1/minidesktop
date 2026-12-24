@@ -274,7 +274,7 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
             .permissions = .{
                 .strictOrigin = true,
                 .functions = if (file_chooser) &fs_functions else &.{},
-                .csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*;",
+                .csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ws://localhost:*;",
                 // The file chooser browses the user's own files.
                 .sandbox = .{ .enabled = false },
             },

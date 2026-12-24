@@ -1,0 +1,10 @@
+.graph { display: block; width: 100%; height: 48px; border-bottom: 1px solid var(--gray-6); }
+.graph * { vector-effect: non-scaling-stroke; }
+.grid { stroke: var(--gray-5); }
+.area { fill: var(--accent-9); opacity: 0.16; }
+.line { fill: none; stroke: var(--accent-9); stroke-width: 2px; stroke-linejoin: round; }
+.cursor { stroke: var(--gray-11); }
+/* Room for the five rows before they arrive. */
+.top { min-height: 96px; }
+/* The tint behind each row is its size relative to the largest. */
+.row { border-radius: var(--radius-1); background: linear-gradient(to right, var(--accent-4) var(--share), transparent var(--share)); }

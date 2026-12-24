@@ -1,3 +1,0 @@
-@font-face { font-family: "Gohu"; src: url("/gohu-14.woff2") format("woff2"); }
-/* Siji's glyphs are at U+E000 and up. 10/14 keeps them on their own pixel grid in 14px text. */
-@font-face { font-family: "Siji"; src: url("/siji.woff2") format("woff2"); size-adjust: 71.4286%; unicode-range: U+E000-E4FF; }

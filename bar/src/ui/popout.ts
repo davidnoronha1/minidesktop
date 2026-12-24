@@ -1,47 +1,25 @@
 // The popout panel under the right end of the bar, one at a time.
 
 import { effect, signal } from "@aerogel/ui/signals";
-import { command, sendAction, state } from "./common";
+import { command, sendAction } from "./common";
 
 const BAR = 34;
 const GAP = 6;
-const widths: Record<string, number> = {
-  bluetooth: 360,
-  audio: 360,
-  brightness: 300,
-  battery: 340,
-  cpu: 340,
-  memory: 340,
-  vram: 340,
-};
-const watches: Record<string, string[]> = {
-  bluetooth: ["bluetooth"],
-  brightness: ["keyboard"],
-  battery: ["power", "bluetooth"],
-  cpu: ["activity"],
-  memory: ["activity"],
-  vram: ["activity"],
+// Each panel's width, and what md-bar should watch closely while it is open.
+const panels: Record<string, { width: number; watch: string[] }> = {
+  bluetooth: { width: 360, watch: ["bluetooth"] },
+  audio: { width: 360, watch: [] },
+  brightness: { width: 360, watch: ["keyboard"] },
+  battery: { width: 340, watch: ["power", "bluetooth"] },
+  cpu: { width: 340, watch: ["activity"] },
+  memory: { width: 340, watch: ["activity"] },
+  vram: { width: 340, watch: ["activity"] },
 };
 const MAX_HEIGHT = 520;
-export const widthOf = (name: string) => (name.startsWith("tray:") ? 300 : widths[name]);
+export const widthOf = (name: string) => (name.startsWith("tray:") ? 300 : panels[name].width);
 const OPEN_MS = 30;
 const CLOSE_MS = 400;
 const LEAVE_MS = 110;
-
-export const unfolded = signal(new Set<string>());
-export const submenuKey = (entry: any) => `${entry.depth} ${entry.label}`;
-
-export function visibleEntries(menu: any[]) {
-  let hidden = Infinity;
-  return menu.filter((entry) => {
-    if (entry.depth > hidden) return false;
-    hidden = entry.submenu && !unfolded.value.has(submenuKey(entry)) ? entry.depth : Infinity;
-    return true;
-  });
-}
-
-export const trayItem = (name: string) =>
-  name.startsWith("tray:") ? state.tray.value?.find((item: any) => `tray:${item.id}` === name) : null;
 
 export const shown = signal<{ name: string; x: number; slide: boolean } | null>(null);
 export const placed = signal<{ x: number; w: number } | null>(null);
@@ -142,7 +120,6 @@ export function watchPanels() {
     const next = name.startsWith("tray:") ? name.slice(5) : "";
     if (next === menu) return;
     menu = next;
-    unfolded.value = new Set();
     if (next) sendAction("tray-menu", { id: next });
     else sendAction("tray-menu-close");
   });
@@ -152,7 +129,7 @@ export function watchPanels() {
   let watched: string | null = null;
   effect(() => {
     const names = [shown.value?.name, armed.value];
-    const topics = [...new Set(names.flatMap((name) => (name ? watches[name] ?? [] : [])))].sort();
+    const topics = [...new Set(names.flatMap((name) => panels[name ?? ""]?.watch ?? []))].sort();
     if (topics.join() === watched) return;
     watched = topics.join();
     sent = sent.then(() => command("watch", topics));

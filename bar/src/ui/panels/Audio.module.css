@@ -1,0 +1,9 @@
+/* The volume curve: the knob is drawn, the slider on top of it is invisible. */
+.curve { position: relative; height: 60px; margin: 7px; }
+.curve svg { width: 100%; height: 100%; overflow: visible; }
+.curve svg * { fill: none; stroke: var(--gray-6); vector-effect: non-scaling-stroke; }
+.rest, .done { stroke-width: 4px; stroke-linecap: round; stroke-linejoin: round; }
+.curve svg .done { stroke: var(--accent-9); }
+.unity { stroke-dasharray: 3 4; }
+.curve i { position: absolute; width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: var(--gray-12); }
+.curve .slider { position: absolute; inset: 0; height: auto; opacity: 0; }

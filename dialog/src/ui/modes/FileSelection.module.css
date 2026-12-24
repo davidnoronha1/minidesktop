@@ -1,0 +1,4 @@
+.list { flex: 1 1 auto; min-height: 120px; overflow-y: auto; border: 1px solid var(--gray-6); border-radius: var(--radius-3); }
+.row { cursor: pointer; }
+.row:hover { background: var(--gray-a3); }
+.row[aria-selected="true"] { background: var(--accent-a5); }

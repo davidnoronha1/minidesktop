@@ -2,20 +2,17 @@
 
 A waybar replacement for minidesktop: a Zig 0.17.1 host using `aerogel` and
 `md-layer-proxy` to display a full-width, 34px-tall top layer-shell panel
-rendered with Preact/htm and signals.
+rendered with Preact, signals and Radix Themes.
 
 ## Changing it
 
-`md-bar --ui src/ui` serves the page files (`*.html`, `*.js`, `*.css`) from that folder instead
-of the built-in copies and reloads the bar when one is saved: no build or restart. After changing
+`md-bar --ui dist` serves the page from that folder instead of the built-in copy and reloads the bar
+when it changes, so `bunx vite build` is enough to see a change to `src/ui`: `bar.tsx` is the bar
+itself, `panels/` has a file for each popout panel. After changing
 Zig code, run `make reload`, which installs, restarts the daemon (closing other
 aerogel windows) and starts the bar again through niri.
 
-To start it with niri: `spawn-at-startup "md-bar" "--ui" "/path/to/minidesktop/bar/src/ui"`.
-
-## Fonts
-
-Text is Gohu and icons are Siji, both embedded (`src/ui/fonts/`), so no system fonts are needed.
+To start it with niri: `spawn-at-startup "md-bar" "--ui" "/path/to/minidesktop/bar/dist"`.
 
 ## Popout panels
 
