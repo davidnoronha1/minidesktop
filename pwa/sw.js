@@ -28,9 +28,12 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
+  // Both viewer URLs and the installed app use the same cached entry page.
+  const path = event.request.mode === "navigate" && url.pathname === "/" + PREFIX.slice(0, -1)
+    ? "/" : url.pathname;
   event.respondWith(
     caches.open(MANIFEST.cache).then((cache) =>
-      cache.match(url.pathname).then((hit) => hit || fetch(event.request))
+      cache.match(path).then((hit) => hit || fetch(event.request))
     )
   );
 });

@@ -1,0 +1,128 @@
+/* Inter is embedded by @aerogel/ui. Also expose the palette outside Radix for pdf.js. */
+:root {
+  color-scheme: dark;
+  --md-font: "Inter Variable", system-ui, sans-serif;
+  --md-canvas: #12121b;
+  --md-background: #181824;
+  --md-panel: #1e1e2e;
+  --md-control: #303044;
+  --md-line: #414158;
+  --md-text: #efeff7;
+  --md-muted: #b5b5cb;
+  --md-accent: #a4b5ff;
+  --md-selected: #38446e;
+}
+
+.radix-themes[data-is-root-theme], .radix-themes.dark {
+  --default-font-family: var(--md-font);
+  --color-background: var(--md-background);
+  --color-panel-solid: var(--md-panel);
+  --gray-2: var(--md-panel);
+  --gray-4: var(--md-control);
+  --gray-6: var(--md-line);
+  --gray-11: var(--md-muted);
+  --gray-12: var(--md-text);
+  --accent-11: var(--md-accent);
+  font-family: var(--md-font);
+  color: var(--md-text);
+}
+
+.radix-themes header {
+  font-variant-numeric: tabular-nums;
+  border-bottom-color: var(--md-line);
+}
+
+.radix-themes header > :last-child:has(#viewer-tools) {
+  flex-wrap: nowrap;
+}
+
+/* Let the document fill the window. Only the group intercepts pointer events.
+   Its padding and the gap between buttons are window drag handles. */
+.radix-themes header:has(#viewer-tools[aria-expanded="false"]) {
+  position: fixed;
+  z-index: 1;
+  top: 6px;
+  left: calc(env(titlebar-area-x, 0px) + 8px);
+  padding: 4px;
+  min-height: 0;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--md-line) 75%, transparent);
+  border-radius: var(--radius-4);
+  background: color-mix(in srgb, var(--md-panel) 90%, transparent);
+  box-shadow: 0 2px 8px #0002;
+  backdrop-filter: blur(12px);
+
+  > :not(:first-child, :last-child),
+  > :last-child > :not(:where(#viewer-tools)) {
+    display: none;
+  }
+
+  button { background: transparent; color: var(--md-text); }
+  button:hover { background: var(--md-line); }
+}
+
+/* Chromium paints the window buttons flush against the top corner. Extend
+   their panel around the exposed edges and mirror it on the reader side.
+   The reserved width changes as Chromium shows or hides its origin label. */
+@media (display-mode: window-controls-overlay) {
+  :is(#app, #mdpdf-ui):has(#viewer-tools[aria-expanded="false"]) {
+    --controls-height: max(28px, env(titlebar-area-height, 28px));
+    --controls-edge: 1px solid var(--md-line);
+
+    & header,
+    &::after {
+      position: fixed;
+      box-sizing: border-box;
+      top: 0;
+      height: calc(var(--controls-height) + 4px);
+      background: var(--md-panel);
+      box-shadow: 0 2px 8px #0002;
+      border: 0;
+      border-bottom: var(--controls-edge);
+    }
+
+    & header {
+      left: env(titlebar-area-x, 0px);
+      padding: 0 8px 4px;
+      gap: 12px;
+      border-right: var(--controls-edge);
+      border-radius: 0 0 10px 0;
+      backdrop-filter: none;
+    }
+
+    &::after {
+      content: "";
+      pointer-events: none;
+      right: 0;
+      width: calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%) + 6px);
+      border-left: var(--controls-edge);
+      border-radius: 0 0 0 10px;
+    }
+  }
+}
+
+/* Plain app windows have no Chromium controls on a server-decorated desktop. */
+@media (display-mode: standalone) {
+  .radix-themes header:has(#viewer-tools[aria-expanded="false"]) {
+    backdrop-filter: none;
+
+    > :last-child > button[aria-label="Close window"] {
+      display: inline-flex;
+      position: fixed;
+      top: 6px;
+      right: 8px;
+      width: 34px;
+      height: 34px;
+      border: 1px solid var(--md-line);
+      border-radius: var(--radius-4);
+      background: color-mix(in srgb, var(--md-panel) 90%, transparent);
+      box-shadow: 0 2px 8px #0002;
+      color: var(--md-text);
+    }
+
+    > :last-child > button[aria-label="Close window"]:hover {
+      background: var(--red-9);
+      color: white;
+    }
+  }
+}
