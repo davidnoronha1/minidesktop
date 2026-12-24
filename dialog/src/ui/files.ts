@@ -1,9 +1,6 @@
 // The filesystem, through aerogel's built-in fs_* functions.
 
-async function call(name: string, request: Record<string, unknown> = {}) {
-  const reply = await (window as any).aerogel.callFn(name, new TextEncoder().encode(JSON.stringify(request)));
-  return JSON.parse(new TextDecoder().decode(reply));
-}
+const call = (name: string, request = {}): Promise<any> => (window as any).aerogel.call(name, request);
 
 export interface Entry {
   name: string;

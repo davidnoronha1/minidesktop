@@ -37,9 +37,7 @@ export const cancel = () => finish("/_md/cancel", {});
 export async function connect() {
   const { aerogel } = window as any;
   window.addEventListener("pagehide", clearPasswords);
-  aerogel.onMessage("md-dialog", (data: ArrayBuffer) => {
-    progress.value = JSON.parse(new TextDecoder().decode(data));
-  });
+  aerogel.onMessage("progress", (value: any) => (progress.value = value));
   await aerogel.ready;
   const reply = await rpc("/_md/spec");
   document.title = reply.spec.title;

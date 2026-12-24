@@ -135,9 +135,7 @@ pub const Host = struct {
 
     fn pushProgress(self: *Host) void {
         const bridge = (self.app orelse return).bridge orelse return;
-        const json = std.json.Stringify.valueAlloc(self.allocator, self.progress, .{}) catch return;
-        defer self.allocator.free(json);
-        bridge.enqueueMessage("md-dialog", json);
+        bridge.outbox.sendEvent("progress", self.progress);
     }
 
     /// Some `--progress` input, which can end in the middle of a line.
