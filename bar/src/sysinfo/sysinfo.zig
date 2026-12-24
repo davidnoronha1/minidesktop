@@ -18,6 +18,7 @@ pub const devices = @import("devices.zig");
 pub const keyboard = @import("keyboard.zig");
 const Sources = @import("sources.zig").Sources;
 pub const power = @import("power.zig");
+pub const processor = @import("processor.zig");
 pub const tailscale = @import("tailscale.zig");
 pub const usage = @import("usage.zig");
 pub const os = @import("os.zig");
@@ -34,6 +35,8 @@ pub const Event = union(enum) {
     usage: usage.Now,
     /// Their last two minutes, and the largest applications. Only sent while watched.
     activity: usage.Activity,
+    /// Each core's load, clocks and temperature. Only sent while watched.
+    processor: processor.State,
 };
 
 pub const Topic = std.meta.Tag(Event);

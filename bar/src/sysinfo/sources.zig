@@ -73,6 +73,7 @@ pub const Sources = struct {
 
     fn watchOnWorker(self: *Sources, topics: sysinfo.Topics) void {
         self.tailscale.watch(topics.contains(.tailscale));
+        self.usage.processor.watch(topics.contains(.processor));
         self.usage.watch(topics.contains(.activity), self.worker.now());
     }
 

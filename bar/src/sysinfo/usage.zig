@@ -10,6 +10,7 @@ const sysfs = @import("sysfs.zig");
 const groups_mod = @import("groups.zig");
 const nvidia = @import("vendor/nvidia.zig");
 const os = @import("os.zig");
+const processor = @import("processor.zig");
 
 pub const interval_ms = 2000;
 pub const history_len = 60;
@@ -51,10 +52,15 @@ pub const Activity = struct {
 
 pub const CpuTimes = struct { busy: u64, total: u64 };
 
-/// The first line of /proc/stat. iowait counts as idle; guest time is already in user.
+/// The first line of /proc/stat, for all processors together.
 pub fn parseCpu(stat: []const u8) ?CpuTimes {
-    var it = std.mem.tokenizeScalar(u8, stat[0 .. std.mem.indexOfScalar(u8, stat, '\n') orelse stat.len], ' ');
-    if (!std.mem.eql(u8, it.next() orelse return null, "cpu")) return null;
+    if (!std.mem.startsWith(u8, stat, "cpu ")) return null;
+    return parseTimes(stat["cpu ".len .. std.mem.indexOfScalar(u8, stat, '\n') orelse stat.len]);
+}
+
+/// The figures after the name. iowait counts as idle; guest time is already in user.
+pub fn parseTimes(figures: []const u8) ?CpuTimes {
+    var it = std.mem.tokenizeScalar(u8, figures, ' ');
     var total: u64 = 0;
     var idle: u64 = 0;
     var i: usize = 0;
@@ -144,7 +150,7 @@ const stale_ms = 30_000;
 /// Shortest span CPU use is measured over.
 const min_span_ms = 250;
 
-fn share(part: u64, whole: u64) u8 {
+pub fn share(part: u64, whole: u64) u8 {
     if (whole == 0) return 0;
     return @intCast(@min(100, (part * 100 + whole / 2) / whole));
 }
@@ -161,6 +167,7 @@ pub const Monitor = struct {
     scan_at: ?i64 = null,
 
     gpu: nvidia.Gpu,
+    processor: processor.Monitor,
     tick: u64 = 0,
 
     history: [history_len]Sample = undefined,
@@ -184,12 +191,14 @@ pub const Monitor = struct {
             .cores = @intCast(std.Thread.getCpuCount() catch 1),
             .sample_at = os.milliseconds(io),
             .gpu = .init(allocator, io),
+            .processor = .{ .allocator = allocator, .io = io, .listener = listener },
             .top_arena = .init(allocator),
         };
     }
 
     pub fn deinit(self: *Monitor) void {
         self.gpu.deinit();
+        self.processor.deinit();
         self.top_arena.deinit();
         self.seen.deinit(self.allocator);
     }
@@ -233,7 +242,8 @@ pub const Monitor = struct {
     }
 
     fn sample(self: *Monitor) void {
-        var buf: [4096]u8 = undefined;
+        // Room for the lines of some 200 processors.
+        var buf: [16 * 1024]u8 = undefined;
         var totals: Totals = .{};
         var out: Sample = .{ .cpu = 0, .mem = 0, .vram = 0, .gpu = 0 };
 
@@ -242,6 +252,7 @@ pub const Monitor = struct {
                 if (self.last_cpu) |last| out.cpu = share(now.busy -| last.busy, now.total -| last.total);
                 self.last_cpu = now;
             }
+            self.processor.record(text) catch {};
         } else |_| {}
         if (std.Io.Dir.cwd().readFile(self.io, "/proc/meminfo", &buf)) |text| {
             totals.mem_total = parseKb(text, "MemTotal:") orelse 0;

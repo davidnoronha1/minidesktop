@@ -5,14 +5,15 @@ import { effect, signal } from "@aerogel/ui/signals";
 import { call } from "./common";
 
 const GAP = 6;
-// Each panel's width, and what md-bar should watch closely while it is open.
-const panels: Record<string, { width: number; watch: string[] }> = {
+// Each panel's width, and what md-bar should watch closely while it is open. A panel with
+// `more` grows when its readout is clicked, and then watches those too.
+const panels: Record<string, { width: number; watch: string[]; more?: string[] }> = {
   bluetooth: { width: 360, watch: ["bluetooth"] },
   tailscale: { width: 340, watch: ["tailscale"] },
   audio: { width: 360, watch: [] },
   brightness: { width: 360, watch: ["keyboard"] },
   battery: { width: 340, watch: ["power", "bluetooth"] },
-  cpu: { width: 340, watch: ["activity"] },
+  cpu: { width: 340, watch: ["activity"], more: ["processor"] },
   memory: { width: 340, watch: ["activity"] },
   vram: { width: 340, watch: ["activity"] },
 };
@@ -22,7 +23,7 @@ const OPEN_MS = 30;
 const CLOSE_MS = 400;
 const LEAVE_MS = 110;
 
-export const shown = signal<{ name: string; x: number; slide: boolean } | null>(null);
+export const shown = signal<{ name: string; x: number; slide: boolean; expanded?: boolean } | null>(null);
 export const placed = signal<{ x: number; w: number } | null>(null);
 export const contentHeight = signal(0);
 const armed = signal("");
@@ -33,7 +34,7 @@ let openTimer = 0;
 let closeTimer = 0;
 let dragging = false;
 
-export function show(next: { name: string; x: number } | null) {
+export function show(next: { name: string; x: number; expanded?: boolean } | null) {
   clearTimeout(openTimer);
   clearTimeout(closeTimer);
   dragging = false;
@@ -82,7 +83,11 @@ export function readout(name: string) {
       clearTimeout(openTimer);
       if (shown.peek()?.name === name) closeSoon();
     },
-    onClick: (e: MouseEvent) => show(place(name, e.currentTarget as Element)),
+    onClick: (e: MouseEvent) => {
+      const open = current();
+      const expanded = !!panels[name]?.more && !(open?.name === name && open.expanded);
+      show({ ...place(name, e.currentTarget as Element), expanded });
+    },
   };
 }
 
@@ -130,7 +135,8 @@ export function watchPanels() {
   let watched: string | null = null;
   effect(() => {
     const names = [shown.value?.name, armed.value];
-    const topics = [...new Set(names.flatMap((name) => panels[name ?? ""]?.watch ?? []))].sort();
+    const more = (shown.value?.expanded && panels[shown.value.name].more) || [];
+    const topics = [...new Set([...names.flatMap((name) => panels[name ?? ""]?.watch ?? []), ...more])].sort();
     if (topics.join() === watched) return;
     watched = topics.join();
     sent = sent.then(() => call("sysinfo.watch", topics));

@@ -24,9 +24,9 @@ const panels: Record<string, any> = {
 };
 
 /** The panel called `name`, or null while its tray menu is still loading. */
-function contentOf(name: string) {
+function contentOf({ name, expanded }: { name: string; expanded?: boolean }) {
   const Shown = panels[name];
-  if (Shown) return <Shown />;
+  if (Shown) return <Shown expanded={expanded} />;
   const item = state.tray.value?.find((i: any) => `tray:${i.id}` === name);
   return item?.menu ? <TrayMenu item={item.id} menu={item.menu} /> : null;
 }
@@ -52,9 +52,9 @@ export function Popout() {
   // Until a tray menu has loaded, the panel before it stays.
   const drawn = useRef<any>(null);
   const open = shown.value;
-  if (!open || contentOf(open.name)) drawn.current = open;
+  if (!open || contentOf(open)) drawn.current = open;
   const view = drawn.current;
-  const content = view && contentOf(view.name);
+  const content = view && contentOf(view);
   const width = content ? widthOf(view.name) : 0;
   useLayoutEffect(() => {
     if (content && (placed.peek()?.x !== view.x || placed.peek()?.w !== width)) placed.value = { x: view.x, w: width };

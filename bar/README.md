@@ -31,6 +31,7 @@ so opening one costs no new window.
 | Bar readout | Opens | Panel |
 |---|---|---|
 | CPU, memory, VRAM | on hover | two minutes of history and the five largest applications, sent every 2 s while open |
+| CPU | click, again to shrink it back | the same, and below it temperature, fan, boost, and a box per core that fills with its load |
 | Tray icon | on hover | the application's own menu (D-Bus `com.canonical.dbusmenu`): checkboxes, icons, submenus; kept up to date while open |
 | Bluetooth (with each connected device's battery) | on hover | power, connect, disconnect, pair, forget, scan |
 | Tailscale (its logo, dimmed when not connected) | on hover | status, this computer's address, the other devices that are connected |
@@ -141,6 +142,7 @@ CPU, memory and process figures) runs on that loop's `worker()`, so it doesn't h
 | `usage`: CPU, memory | nothing: the kernel only has counters | `/proc/stat`, `/proc/meminfo` | 2 s |
 | `usage`: VRAM | inotify on `/dev/nvidia0` and `/dev/nvidiactl`: programs opening or closing the GPU | `nvidia-smi` | 4 s for 10 s after such a change or while watched, else 60 s; never while the GPU is switched off |
 | `activity`: history and applications | being watched | `/proc/*`, `nvidia-smi pmon` | 2 s while watched, else none |
+| `processor`: each core, clocks, temperature, fan | being watched | `/sys/devices/system/cpu`, `/sys/class/hwmon`; each core's load comes from `usage`'s reading of `/proc/stat` | 2 s while watched, else none |
 
 Some firmware changes the keyboard's light on Fn keys without telling the kernel's LED files, so
 a level changed that way shows when the panel is next opened.

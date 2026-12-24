@@ -1,0 +1,4 @@
+/* Scrolls on computers with too many cores to fit. */
+.processor { overflow-y: auto; }
+.core { position: relative; isolation: isolate; overflow: hidden; border-radius: var(--radius-2); background: var(--gray-4); }
+.core::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--accent-8); transform: scaleY(var(--used)); transform-origin: bottom; transition: transform 300ms ease-out; }

@@ -3,6 +3,7 @@
 import { Flex, Heading, Text } from "@radix-ui/themes";
 import { useState } from "preact/hooks";
 import { state } from "../common";
+import { Processor } from "./Processor";
 import styles from "./Stats.module.css";
 
 const gib = (bytes: number) =>
@@ -93,9 +94,14 @@ function Card({ kind, title, color, detail, format }: any) {
   );
 }
 
-export function Cpu() {
+export function Cpu({ expanded }: { expanded?: boolean }) {
   const percent = (v: number) => `${v.toFixed(1)}%`;
-  return <Card kind="cpu" title="CPU" color="blue" detail={`${activity().cores} threads`} format={percent} />;
+  return (
+    <>
+      <Card kind="cpu" title="CPU" color="blue" detail={`${activity().cores} threads`} format={percent} />
+      {expanded && <Processor />}
+    </>
+  );
 }
 
 export function Memory() {

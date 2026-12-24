@@ -7,6 +7,7 @@ test {
     _ = @import("tests/nothing_earbuds.zig");
     _ = @import("tests/nvidia.zig");
     _ = @import("tests/power.zig");
+    _ = @import("tests/processor.zig");
     _ = @import("tests/sysinfo.zig");
     _ = @import("tests/tailscale.zig");
     _ = @import("tests/usage.zig");

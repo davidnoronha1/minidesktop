@@ -25,6 +25,7 @@ export const state = {
   tailscale: follow("sysinfo.tailscale"),
   usage: follow("sysinfo.usage"),
   activity: follow("sysinfo.activity"),
+  processor: follow("sysinfo.processor"),
 };
 
 /** Runs a capability's command: one of the `Command`s in niri/niri.zig, sysinfo/sysinfo.zig and tray/host.zig. */
