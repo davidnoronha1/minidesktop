@@ -1,5 +1,7 @@
 # md-wallpaper
 
+Images fill the window with Library and Tools on the left and Close on the right. **Tools** shows navigation, zoom, fullscreen, crop and wallpaper layout controls. Keyboard shortcuts work in both modes.
+
 A [minidesktop](../VISION.md) image viewer that also shows how a picture looks as a wallpaper in each layout: fill, fit, stretch, center, tile and solid colour. It is a front-end-only installed web app (a service worker and a manifest; `make run` opens it in an aerogel `app` window). It never changes your wallpaper, and the only file it writes is a crop you choose to save.
 
 ## Usage
@@ -8,6 +10,12 @@ A [minidesktop](../VISION.md) image viewer that also shows how a picture looks a
 md-wallpaper                    # open the viewer, then "Open folder…"
 md-wallpaper ~/Pictures/sky.jpg # open one or more images read-only (also "Open with" from the file manager)
 ```
+
+The launcher opens `--app=http://localhost:5190/md-wallpaper` from the installed offline cache.
+On niri with `prefer-no-csd`, this gives the viewer its own window controls. When opening
+images from the desktop, the installed PWA hands the complete batch of file handles to
+the waiting viewer and closes on acknowledgement. It opens the images itself if the
+handoff fails. Use `MD_WALLPAPER_PWA=1 md-wallpaper` to use the installed window directly.
 
 With no image named, a start page offers **Select file…** (one image, straight into the viewer), **Open folder…**, recent folders, and a drop zone: drag a file or a folder from your file manager onto the page. Dropping works on every view, so you can drop while browsing; a dropped folder replaces the library and dropped images open in the viewer.
 
@@ -43,7 +51,7 @@ make install  # installs the web app into the shared aerogel profile (headless),
 make uninstall
 ```
 
-Tests and `make install` run headless with a temporary Chromium profile, so no window opens on your screen. The folder picker can't be driven headlessly, so the e2e test replaces it with a shim that fills an Origin Private File System folder; the folder fallback is tested with a real `webkitdirectory` input.
+Tests run headlessly in a temporary profile. Installation uses the shared web app profile. The folder picker can't be driven headlessly, so the e2e test replaces it with a shim that fills an Origin Private File System folder; the folder fallback is tested with a real `webkitdirectory` input.
 
 Build dependencies: Chromium (tests, install), Python 3 (tests and test images only), and Zig 0.17 for the aerogel submodule (`make run` and `make install` build it from `../aerogel`, or set `AEROGEL=`). The app itself has no compiled code and no server at run time.
 

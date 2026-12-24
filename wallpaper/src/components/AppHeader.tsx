@@ -1,7 +1,9 @@
+import { ArrowLeft } from "lucide-preact";
+import { ViewerControls } from "../../../ui/ViewerControls";
 import { TitleBar } from "@aerogel/ui";
-import { Button, Checkbox, DropdownMenu, Flex, Text } from "@radix-ui/themes";
+import { Button, IconButton, Checkbox, DropdownMenu, Flex, Text } from "@radix-ui/themes";
 import { openRecent, pickFile, pickFolder } from "../open";
-import { index, item, items, recents, recursive, source, view } from "../state";
+import { index, item, items, recents, recursive, show, source, step, toolsOpen, view } from "../state";
 
 const Subfolders = () => (
   <Text as="label" id="recursive-wrap" size="2" title="Include images in subfolders">
@@ -60,7 +62,7 @@ function LibraryControls() {
 function titles() {
   const count = items.value.length;
   if (view.value === "wallpaper") return ["Wallpaper layouts", item.value?.name];
-  if (view.value === "viewer") return [item.value?.name, `${index.value + 1} / ${count}`];
+  if (view.value === "viewer") return [item.value?.name];
   if (view.value === "grid") return [source.value?.name, `${count} image${count === 1 ? "" : "s"}`];
   return ["md-wallpaper"];
 }
@@ -68,8 +70,19 @@ function titles() {
 export function AppHeader() {
   const [title, subtitle] = titles();
   return (
-    <TitleBar title={title ?? ""} titleId="header-title" subtitle={subtitle} subtitleId="header-sub">
+    <TitleBar
+      start={view.value === "viewer" && (
+        <IconButton id="btn-to-grid" size="1" variant="soft" color="gray" aria-label="Library"
+          title="Library (Esc)" onClick={() => show("grid")}>
+          <ArrowLeft />
+        </IconButton>
+      )}
+      title={title ?? ""} titleId="header-title" subtitle={subtitle} subtitleId="header-sub">
       {view.value === "grid" && <LibraryControls />}
+      {view.value === "viewer" && (
+        <ViewerControls current={index.value + 1} count={items.value.length} step={step}
+          expanded={toolsOpen.value} toggle={() => (toolsOpen.value = !toolsOpen.value)} />
+      )}
     </TitleBar>
   );
 }

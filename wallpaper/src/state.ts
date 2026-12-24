@@ -26,6 +26,7 @@ export const source = signal<Source | null>(null);
 export const recursive = signal(false);
 export const recents = signal<Recent[]>([]);
 export const message = signal("");
+export const toolsOpen = signal(false);
 export const index = signal(-1);
 
 const NONE: any[] = [];
@@ -72,6 +73,7 @@ export function show(name: ViewName) {
 
 export function openSource(next: Source, name: ViewName = "grid") {
   batch(() => {
+    toolsOpen.value = false;
     source.value = next;
     index.value = name === "grid" ? -1 : 0;
     show(name);
@@ -80,6 +82,7 @@ export function openSource(next: Source, name: ViewName = "grid") {
 
 export function showImage(i: number) {
   batch(() => {
+    toolsOpen.value = false;
     index.value = i;
     show("viewer");
   });

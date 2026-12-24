@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from browser import Chromium, Site  # noqa: E402
+from browser import Cdp, Chromium, Site  # noqa: E402
 from make_tiff import write_tiff  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -144,10 +144,17 @@ def run_library(site, top, sub):
         landscape_idx = card_names(chrome).index("landscape-1920x1080.png")
         chrome.evaluate(f"document.querySelectorAll('[data-testid=thumb]')[{landscape_idx}].click()")
         chrome.wait_for("document.getElementById('view-viewer').hidden === false && document.getElementById('viewer-img').complete && document.getElementById('viewer-img').naturalWidth === 1920", what="viewer image")
+        check(chrome.evaluate("!document.getElementById('btn-crop').offsetWidth"), "image opens with tools hidden")
+        check(chrome.evaluate("document.getElementById('viewer-stage').clientHeight === innerHeight && [...document.querySelectorAll('header button')].filter(b => b.offsetWidth).length === 2"), "image fills the window with two floating controls")
         info = chrome.evaluate("document.getElementById('viewer-info').textContent")
         check("1920×1080" in info, f"viewer shows natural size and file size: {info!r}")
         press(chrome, "1", "Digit1", 49)
         check(chrome.evaluate("document.getElementById('viewer-img').style.width") == "1920px", "key 1 shows 100%")
+        chrome.evaluate("document.getElementById('viewer-tools').click()")
+        chrome.wait_for("document.getElementById('btn-crop').offsetWidth > 0", what="show viewer tools")
+        chrome.evaluate("document.getElementById('viewer-tools').click()")
+        chrome.wait_for("!document.getElementById('btn-crop').offsetWidth", what="hide viewer tools")
+        check(chrome.evaluate("document.getElementById('viewer-img').style.width") == "1920px", "toggling tools preserves 100% zoom")
         press(chrome, "f", "KeyF", 70)
         fit_w = chrome.evaluate("parseFloat(document.getElementById('viewer-img').style.width)")
         check(0 < fit_w < 1920, f"key f fits the window ({fit_w:.0f}px wide)")
@@ -365,6 +372,38 @@ def run_launch(site, top):
         press(chrome, "Escape", "Escape", 27)
         chrome.wait_for("document.querySelectorAll('[data-testid=thumb]').length === 1", what="launch files in the grid")
         check(True, "the launched file is also listed in the grid")
+        chrome.evaluate("navigator.serviceWorker.ready.then(() => true)")
+        receiver_id = chrome.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+        receiver = Cdp(f"ws://127.0.0.1:{chrome.port}/devtools/page/{receiver_id}")
+        try:
+            receiver.call("Page.enable")
+            receiver.call("Page.addScriptToEvaluateOnNewDocument", {"source": LAUNCH_SHIM})
+            receiver.call("Page.navigate", {"url": site.url})
+            chrome.navigate(site.url + "md-wallpaper?receive")
+            chrome.wait_for("location.pathname === '/md-wallpaper' && !location.search && !!window.__consumer",
+                            what="waiting viewer")
+            receiver.evaluate("""
+              (async () => {
+                const dir = await navigator.storage.getDirectory();
+                const files = [];
+                for (const name of ['first.svg', 'second.svg']) {
+                  const file = await dir.getFileHandle(name, {create: true});
+                  const stream = await file.createWritable();
+                  await stream.write('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"/>');
+                  await stream.close();
+                  files.push(file);
+                }
+                window.__consumer({files});
+              })()
+            """)
+            chrome.wait_for("document.getElementById('header-sub')?.textContent === '1 / 2' && document.getElementById('viewer-img').naturalWidth === 60",
+                            what="both transferred images")
+            press(chrome, "ArrowRight", "ArrowRight", 39)
+            chrome.wait_for("document.getElementById('header-title').textContent === 'second.svg'",
+                            what="next transferred image")
+            check(True, "a batch of image handles opens together in the plain viewer")
+        finally:
+            receiver.close()
         errors = chrome.evaluate("window.__errors")
         check(not errors, f"no page errors on the launch path: {errors}")
     finally:

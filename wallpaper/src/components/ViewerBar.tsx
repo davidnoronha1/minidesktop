@@ -1,37 +1,8 @@
 import { Button, IconButton, Separator, Text, TextField } from "@radix-ui/themes";
-import { ArrowLeft, ChevronLeft, ChevronRight, Crop, Maximize, Minus, Plus } from "lucide-preact";
-import { index, items, show, step } from "../state";
+import { Crop, Maximize, Minus, Plus } from "lucide-preact";
+import { show } from "../state";
 import type { ZoomPan } from "./useZoomPan";
 import { ViewBar } from "./View";
-
-const Navigation = () => (
-  <>
-    <Button id="btn-to-grid" variant="soft" color="gray" title="Library (Esc)" onClick={() => show("grid")}>
-      <ArrowLeft />
-      Library
-    </Button>
-    <IconButton
-      id="btn-prev"
-      variant="soft"
-      color="gray"
-      title="Previous (←)"
-      disabled={index.value <= 0}
-      onClick={() => step(-1)}
-    >
-      <ChevronLeft />
-    </IconButton>
-    <IconButton
-      id="btn-next"
-      variant="soft"
-      color="gray"
-      title="Next (→)"
-      disabled={index.value >= items.value.length - 1}
-      onClick={() => step(1)}
-    >
-      <ChevronRight />
-    </IconButton>
-  </>
-);
 
 const Zoom = ({ zoom }: { zoom: ZoomPan }) => (
   <>
@@ -75,8 +46,6 @@ interface ViewerBarProps {
 
 export const ViewerBar = ({ zoom, info, onFullscreen, onCrop, onSaveCrop }: ViewerBarProps) => (
   <ViewBar>
-    <Navigation />
-    <Separator orientation="vertical" />
     <Zoom zoom={zoom} />
     <Button id="btn-fullscreen" variant="soft" color="gray" title="Full screen (Shift+F)" onClick={onFullscreen}>
       <Maximize />

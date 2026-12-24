@@ -1,4 +1,4 @@
-import { AppTheme } from "@aerogel/ui";
+import { DesktopTheme } from "../../ui/DesktopTheme";
 import { LucideProvider } from "lucide-preact";
 import { AppHeader } from "./components/AppHeader";
 import { DropHint } from "./components/DropHint";
@@ -8,7 +8,7 @@ import { ViewerView } from "./components/ViewerView";
 import { WallpaperView } from "./components/WallpaperView";
 
 export const App = () => (
-  <AppTheme>
+  <DesktopTheme>
     <LucideProvider size={16}>
       <AppHeader />
       <StartView />
@@ -17,5 +17,5 @@ export const App = () => (
       <WallpaperView />
       <DropHint />
     </LucideProvider>
-  </AppTheme>
+  </DesktopTheme>
 );

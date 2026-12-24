@@ -10,4 +10,4 @@ Terminal=false
 MimeType=image/png;image/jpeg;image/gif;image/bmp;image/webp;image/svg+xml;image/tiff;
 Categories=Graphics;Viewer;
 StartupNotify=true
-StartupWMClass=md-wallpaper
+StartupWMClass=chrome-localhost__md-wallpaper-Default

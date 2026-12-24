@@ -1,10 +1,9 @@
-/* Dark in both themes, so that the image stands out. */
 .stage {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background: #0d0e13;
+  background: var(--md-canvas);
 }
 
 .image,
@@ -32,12 +31,12 @@
 
 .selection {
   border: 1px dashed #fff;
-  background: rgba(122, 162, 247, 0.2);
+  background: var(--accent-a5);
 }
 
 .error {
   position: absolute;
   inset: 0;
   padding: var(--space-5);
-  color: #ff9592;
+  color: var(--red-11);
 }

@@ -7,5 +7,6 @@
 }
 
 .bar {
-  border-bottom: 1px solid var(--gray-a5);
+  background: var(--md-panel);
+  border-bottom: 1px solid var(--md-line);
 }

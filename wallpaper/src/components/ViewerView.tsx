@@ -5,7 +5,7 @@ import { formatBytes } from "/imageinfo.js";
 import { screenResolution } from "/screen.js";
 import { isTiff } from "/tiff.js";
 import { openFiles } from "../open";
-import { item as shownItem, show, step, view } from "../state";
+import { item as shownItem, show, step, toolsOpen, view } from "../state";
 import { cropLabel, saveCrop } from "./crop";
 import { TiffImage } from "./TiffImage";
 import { useImage } from "./useImage";
@@ -23,7 +23,12 @@ export function ViewerView() {
 
   useLayoutEffect(() => zoom.setCrop(null), [item]);
 
+  useLayoutEffect(() => {
+    if (!toolsOpen.value && zoom.cropping) zoom.setCrop(null);
+  }, [toolsOpen.value]);
+
   const toggleCrop = () => {
+    toolsOpen.value = true;
     const { w, h } = screenResolution();
     zoom.setCrop(zoom.cropping ? null : w / h);
   };
@@ -59,7 +64,9 @@ export function ViewerView() {
 
   return (
     <View name="viewer">
-      <ViewerBar zoom={zoom} info={info} onFullscreen={toggleFullscreen} onCrop={toggleCrop} onSaveCrop={save} />
+      <div hidden={!toolsOpen.value}>
+        <ViewerBar zoom={zoom} info={info} onFullscreen={toggleFullscreen} onCrop={toggleCrop} onSaveCrop={save} />
+      </div>
       <div
         id="viewer-stage"
         ref={stage}
