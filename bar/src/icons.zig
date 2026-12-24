@@ -1,253 +1,202 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
-const max_icon_bytes: usize = 256 * 1024;
+const max_file_bytes = 512 * 1024;
 
-pub const IconCache = struct {
-    allocator: Allocator,
+/// Best first: the bar shows icons at 18 to 24 px, on screens of up to twice the density.
+const sizes = [_][]const u8{
+    "scalable", "48x48", "36x36", "32x32", "24x24", "22x22", "64x64", "96x96", "128x128", "256x256", "16x16",
+};
+const categories = [_][]const u8{
+    "apps", "status", "panel", "devices", "actions", "categories", "emblems", "places", "mimetypes",
+};
+
+/// Finds icon files by name. Never changes after `init`, so any thread may use it.
+pub const Icons = struct {
     io: std.Io,
-    mutex: std.Io.Mutex = .init,
-    cache: std.StringHashMap(?[]u8),
-    app_dirs: [][]u8,
-    icon_dirs: [][]u8,
-    themes: [][]u8,
+    /// Where `.desktop` files are.
+    app_dirs: []const []const u8,
+    /// Folders of themes; some also hold icons themselves.
+    icon_dirs: []const []const u8,
+    themes: []const []const u8,
 
-    pub fn init(allocator: Allocator, io: std.Io, env: *const std.process.Environ.Map) !*IconCache {
-        const self = try allocator.create(IconCache);
-        errdefer allocator.destroy(self);
+    /// Everything lives in `arena`.
+    pub fn init(arena: Allocator, io: std.Io, env: *const std.process.Environ.Map) !Icons {
+        var app_dirs: std.ArrayList([]const u8) = .empty;
+        var icon_dirs: std.ArrayList([]const u8) = .empty;
+        const data_home = setting(env, "XDG_DATA_HOME") orelse try underHome(arena, env, ".local/share");
+        const data_dirs = setting(env, "XDG_DATA_DIRS") orelse "/usr/local/share:/usr/share";
+        var bases = std.mem.tokenizeScalar(u8, try std.mem.join(arena, ":", &.{ data_home, data_dirs }), ':');
+        while (bases.next()) |base| {
+            try app_dirs.append(arena, try std.fs.path.join(arena, &.{ base, "applications" }));
+            try icon_dirs.append(arena, try std.fs.path.join(arena, &.{ base, "icons" }));
+        }
+        try icon_dirs.append(arena, "/usr/share/pixmaps");
 
-        var data_bases: std.ArrayList([]u8) = .empty;
-        defer {
-            for (data_bases.items) |d| allocator.free(d);
-            data_bases.deinit(allocator);
-        }
+        var themes: std.ArrayList([]const u8) = .empty;
+        if (try gtkTheme(arena, io, env)) |theme| try themes.append(arena, theme);
+        try themes.appendSlice(arena, &.{ "Papirus", "Papirus-Dark", "Adwaita", "breeze", "breeze-dark", "Yaru", "hicolor" });
 
-        if (env.get("XDG_DATA_HOME")) |xdg| {
-            if (xdg.len > 0) try data_bases.append(allocator, try allocator.dupe(u8, xdg));
-        } else if (env.get("HOME")) |home| {
-            if (home.len > 0) {
-                try data_bases.append(allocator, try std.fs.path.join(allocator, &.{ home, ".local", "share" }));
-            }
-        }
-
-        const xdg_dirs = if (env.get("XDG_DATA_DIRS")) |v|
-            (if (v.len > 0) v else "/usr/local/share:/usr/share")
-        else
-            "/usr/local/share:/usr/share";
-        var it = std.mem.splitScalar(u8, xdg_dirs, ':');
-        while (it.next()) |dir| {
-            if (dir.len > 0) try data_bases.append(allocator, try allocator.dupe(u8, dir));
-        }
-
-        var app_dirs: std.ArrayList([]u8) = .empty;
-        errdefer {
-            for (app_dirs.items) |d| allocator.free(d);
-            app_dirs.deinit(allocator);
-        }
-        var icon_dirs: std.ArrayList([]u8) = .empty;
-        errdefer {
-            for (icon_dirs.items) |d| allocator.free(d);
-            icon_dirs.deinit(allocator);
-        }
-        for (data_bases.items) |base| {
-            try app_dirs.append(allocator, try std.fs.path.join(allocator, &.{ base, "applications" }));
-            try icon_dirs.append(allocator, try std.fs.path.join(allocator, &.{ base, "icons" }));
-        }
-        try icon_dirs.append(allocator, try allocator.dupe(u8, "/usr/share/pixmaps"));
-
-        var themes: std.ArrayList([]u8) = .empty;
-        errdefer {
-            for (themes.items) |t| allocator.free(t);
-            themes.deinit(allocator);
-        }
-        // Check user's GTK 3 icon theme if configured.
-        if (detectGtkIconTheme(allocator, io, env)) |t| {
-            try themes.append(allocator, t);
-        }
-        for ([_][]const u8{ "Papirus", "Papirus-Dark", "Adwaita", "breeze", "breeze-dark", "Yaru", "hicolor" }) |t| {
-            if (!containsStr(themes.items, t)) {
-                try themes.append(allocator, try allocator.dupe(u8, t));
-            }
-        }
-
-        self.* = .{
-            .allocator = allocator,
-            .io = io,
-            .cache = std.StringHashMap(?[]u8).init(allocator),
-            .app_dirs = try app_dirs.toOwnedSlice(allocator),
-            .icon_dirs = try icon_dirs.toOwnedSlice(allocator),
-            .themes = try themes.toOwnedSlice(allocator),
-        };
-        return self;
+        return .{ .io = io, .app_dirs = app_dirs.items, .icon_dirs = icon_dirs.items, .themes = themes.items };
     }
 
-    pub fn deinit(self: *IconCache) void {
-        var it = self.cache.iterator();
-        while (it.next()) |entry| {
-            self.allocator.free(entry.key_ptr.*);
-            if (entry.value_ptr.*) |val| self.allocator.free(val);
+    /// The icon called `name`, or in the file `name`, as a `data:` URL. `own_dir` is an
+    /// application's own icon folder, searched first; it can be empty.
+    pub fn find(self: *const Icons, allocator: Allocator, name: []const u8, own_dir: []const u8) ?[]u8 {
+        if (name.len == 0 or std.mem.indexOf(u8, name, "..") != null) return null;
+        if (std.fs.path.isAbsolute(name)) return self.load(allocator, .cwd(), name);
+        if (own_dir.len > 0) {
+            if (self.inTheme(allocator, own_dir, "", name)) |url| return url;
+            if (self.inFolders(allocator, &.{own_dir}, name)) |url| return url;
         }
-        self.cache.deinit();
-        for (self.app_dirs) |d| self.allocator.free(d);
-        self.allocator.free(self.app_dirs);
-        for (self.icon_dirs) |d| self.allocator.free(d);
-        self.allocator.free(self.icon_dirs);
-        for (self.themes) |t| self.allocator.free(t);
-        self.allocator.free(self.themes);
-        self.allocator.destroy(self);
+        return self.inFolders(allocator, self.icon_dirs, name);
     }
 
-    /// Resolve `app_id` to a `data:` URL (caller owns returned slice).
-    pub fn resolve(self: *IconCache, allocator: Allocator, app_id: []const u8) ?[]u8 {
-        if (app_id.len == 0) return null;
-
-        self.mutex.lockUncancelable(self.io);
-        if (self.cache.get(app_id)) |cached| {
-            const copy = if (cached) |c| allocator.dupe(u8, c) catch null else null;
-            self.mutex.unlock(self.io);
-            return copy;
+    /// In the themes in `dirs`, or else directly in one of those.
+    fn inFolders(self: *const Icons, allocator: Allocator, dirs: []const []const u8, name: []const u8) ?[]u8 {
+        for (self.themes) |theme| {
+            for (dirs) |dir| if (self.inTheme(allocator, dir, theme, name)) |url| return url;
         }
-        self.mutex.unlock(self.io);
-
-        const resolved = self.lookupUncached(app_id);
-
-        self.mutex.lockUncancelable(self.io);
-        defer self.mutex.unlock(self.io);
-        if (self.cache.get(app_id)) |existing| {
-            if (resolved) |r| self.allocator.free(r);
-            return if (existing) |c| allocator.dupe(u8, c) catch null else null;
-        }
-        const key_dup = self.allocator.dupe(u8, app_id) catch {
-            if (resolved) |r| self.allocator.free(r);
-            return null;
-        };
-        self.cache.put(key_dup, resolved) catch {
-            self.allocator.free(key_dup);
-            if (resolved) |r| self.allocator.free(r);
-            return null;
-        };
-        return if (resolved) |r| allocator.dupe(u8, r) catch null else null;
-    }
-
-    fn lookupUncached(self: *IconCache, app_id: []const u8) ?[]u8 {
-        const icon_name = self.findDesktopIcon(app_id) orelse self.allocator.dupe(u8, app_id) catch return null;
-        defer self.allocator.free(icon_name);
-
-        if (std.fs.path.isAbsolute(icon_name)) {
-            return loadIconDataUrl(self.allocator, self.io, icon_name, max_icon_bytes);
-        }
-
-        if (self.loadThemeIcon(icon_name)) |url| return url;
-        // If .desktop gave an icon name that wasn't found, also try app_id itself.
-        return if (std.mem.eql(u8, icon_name, app_id)) null else self.loadThemeIcon(app_id);
-    }
-
-    fn findDesktopIcon(self: *IconCache, app_id: []const u8) ?[]u8 {
-        // Fast path: `<app_id>.desktop` and lowercase variant.
-        const exact_name = std.fmt.allocPrint(self.allocator, "{s}.desktop", .{app_id}) catch return null;
-        defer self.allocator.free(exact_name);
-        const lower_name = std.ascii.allocLowerString(self.allocator, exact_name) catch null;
-        defer if (lower_name) |ln| self.allocator.free(ln);
-
-        for (self.app_dirs) |dir| {
-            const p1 = std.fs.path.join(self.allocator, &.{ dir, exact_name }) catch continue;
-            defer self.allocator.free(p1);
-            if (readIconFromDesktopFile(self.allocator, self.io, p1)) |ic| return ic;
-
-            if (lower_name) |ln| {
-                if (!std.mem.eql(u8, ln, exact_name)) {
-                    const p2 = std.fs.path.join(self.allocator, &.{ dir, ln }) catch continue;
-                    defer self.allocator.free(p2);
-                    if (readIconFromDesktopFile(self.allocator, self.io, p2)) |ic| return ic;
-                }
-            }
-        }
-
-        // Slow path: scan .desktop files for StartupWMClass=<app_id>.
-        for (self.app_dirs) |dir_path| {
-            var dir = std.Io.Dir.openDirAbsolute(self.io, dir_path, .{ .iterate = true }) catch continue;
+        for (dirs) |path| {
+            var dir = std.Io.Dir.cwd().openDir(self.io, path, .{}) catch continue;
             defer dir.close(self.io);
-            var it = dir.iterate();
-            while (it.next(self.io) catch null) |entry| {
-                if (entry.kind != .file and entry.kind != .sym_link) continue;
-                if (!std.mem.endsWith(u8, entry.name, ".desktop")) continue;
-                const full = std.fs.path.join(self.allocator, &.{ dir_path, entry.name }) catch continue;
-                defer self.allocator.free(full);
-                const text = std.Io.Dir.cwd().readFileAlloc(self.io, full, self.allocator, .limited(64 * 1024)) catch continue;
-                defer self.allocator.free(text);
-                if (parseDesktopEntry(text, app_id)) |ic| {
-                    return self.allocator.dupe(u8, ic) catch null;
-                }
-            }
+            if (self.inDir(allocator, dir, name)) |url| return url;
         }
-
         return null;
     }
 
-    fn loadThemeIcon(self: *IconCache, icon_name: []const u8) ?[]u8 {
-        const subdirs = [_][]const u8{
-            "scalable/apps",
-            "48x48/apps",
-            "32x32/apps",
-            "24x24/apps",
-            "22x22/apps",
-            "64x64/apps",
-            "128x128/apps",
-            "256x256/apps",
-            "16x16/apps",
-            "scalable/categories",
-            "scalable/status",
-            "48x48/status",
-            "32x32/status",
-            "24x24/status",
-            "22x22/status",
-            "scalable/devices",
-            "48x48/devices",
-        };
-
-        for (self.themes) |theme| {
-            for (self.icon_dirs) |base| {
-                if (std.mem.endsWith(u8, base, "/pixmaps")) continue;
-                for (subdirs) |sub| {
-                    var buf: [std.fs.max_path_bytes]u8 = undefined;
-                    const dir = std.fmt.bufPrint(&buf, "{s}/{s}/{s}", .{ base, theme, sub }) catch continue;
-                    if (loadNamed(self.allocator, self.io, dir, icon_name, max_icon_bytes)) |url| return url;
-                }
+    /// In the folders `<size>/<category>` of a theme. Most of those don't exist, which opening them
+    /// one level at a time finds out early.
+    fn inTheme(self: *const Icons, allocator: Allocator, dir: []const u8, theme: []const u8, name: []const u8) ?[]u8 {
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const path = std.fmt.bufPrint(&buf, "{s}/{s}", .{ dir, theme }) catch return null;
+        var theme_dir = std.Io.Dir.cwd().openDir(self.io, path, .{}) catch return null;
+        defer theme_dir.close(self.io);
+        for (sizes) |size| {
+            var size_dir = theme_dir.openDir(self.io, size, .{}) catch continue;
+            defer size_dir.close(self.io);
+            for (categories) |category| {
+                var category_dir = size_dir.openDir(self.io, category, .{}) catch continue;
+                defer category_dir.close(self.io);
+                if (self.inDir(allocator, category_dir, name)) |url| return url;
             }
         }
+        return null;
+    }
 
-        if (loadNamed(self.allocator, self.io, "/usr/share/pixmaps", icon_name, max_icon_bytes)) |url| return url;
-        // The name may have its extension already.
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = std.fmt.bufPrint(&buf, "/usr/share/pixmaps/{s}", .{icon_name}) catch return null;
-        return loadIconDataUrl(self.allocator, self.io, path, max_icon_bytes);
+    /// `name` may have its extension already.
+    fn inDir(self: *const Icons, allocator: Allocator, dir: std.Io.Dir, name: []const u8) ?[]u8 {
+        for ([_][]const u8{ ".svg", ".png", "" }) |extension| {
+            var buf: [std.fs.max_name_bytes]u8 = undefined;
+            const file = std.fmt.bufPrint(&buf, "{s}{s}", .{ name, extension }) catch return null;
+            if (self.load(allocator, dir, file)) |url| return url;
+        }
+        return null;
+    }
+
+    /// Null if it can't be read, is empty or too large, or isn't an image.
+    fn load(self: *const Icons, allocator: Allocator, dir: std.Io.Dir, path: []const u8) ?[]u8 {
+        const mime = mimeForIconPath(path) orelse return null;
+        const bytes = dir.readFileAlloc(self.io, path, allocator, .limited(max_file_bytes)) catch return null;
+        defer allocator.free(bytes);
+        return if (bytes.len == 0) null else encodeDataUrl(allocator, mime, bytes) catch null;
+    }
+
+    /// What the `.desktop` file of the application `app_id` calls its icon.
+    fn desktopIcon(self: *const Icons, arena: Allocator, app_id: []const u8) !?[]const u8 {
+        const exact = try std.fmt.allocPrint(arena, "{s}.desktop", .{app_id});
+        const lower = try std.ascii.allocLowerString(arena, exact);
+        for (self.app_dirs) |dir| {
+            for ([_][]const u8{ exact, lower }) |file| {
+                const text = self.desktopFile(arena, dir, file) orelse continue;
+                const icon = parseIniValue(text, "Desktop Entry", "Icon") orelse continue;
+                if (icon.len > 0) return icon;
+            }
+        }
+        // Any other file may say that its windows have this app_id.
+        for (self.app_dirs) |path| {
+            var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch continue;
+            defer dir.close(self.io);
+            var it = dir.iterate();
+            while (it.next(self.io) catch null) |entry| {
+                if (!std.mem.endsWith(u8, entry.name, ".desktop")) continue;
+                const text = self.desktopFile(arena, path, entry.name) orelse continue;
+                if (parseDesktopEntry(text, app_id)) |icon| return icon;
+            }
+        }
+        return null;
+    }
+
+    fn desktopFile(self: *const Icons, arena: Allocator, dir: []const u8, name: []const u8) ?[]u8 {
+        const path = std.fs.path.join(arena, &.{ dir, name }) catch return null;
+        return std.Io.Dir.cwd().readFileAlloc(self.io, path, arena, .limited(64 * 1024)) catch null;
     }
 };
 
-fn containsStr(list: []const []u8, needle: []const u8) bool {
-    for (list) |item| {
-        if (std.mem.eql(u8, item, needle)) return true;
+/// The icons of applications, each looked up once. For one thread.
+pub const AppIcons = struct {
+    allocator: Allocator,
+    icons: *const Icons,
+    /// Null: it has none.
+    known: std.StringHashMapUnmanaged(?[]u8) = .empty,
+
+    pub fn deinit(self: *AppIcons) void {
+        var it = self.known.iterator();
+        while (it.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            if (entry.value_ptr.*) |url| self.allocator.free(url);
+        }
+        self.known.deinit(self.allocator);
     }
-    return false;
+
+    /// As a `data:` URL, valid until `deinit`.
+    pub fn get(self: *AppIcons, app_id: []const u8) ?[]const u8 {
+        if (app_id.len == 0) return null;
+        if (self.known.get(app_id)) |url| return url;
+        const url = self.lookUp(app_id) catch null;
+        self.remember(app_id, url) catch {
+            if (url) |u| self.allocator.free(u);
+            return null;
+        };
+        return url;
+    }
+
+    fn remember(self: *AppIcons, app_id: []const u8, url: ?[]u8) !void {
+        const key = try self.allocator.dupe(u8, app_id);
+        errdefer self.allocator.free(key);
+        try self.known.put(self.allocator, key, url);
+    }
+
+    fn lookUp(self: *AppIcons, app_id: []const u8) !?[]u8 {
+        var arena: std.heap.ArenaAllocator = .init(self.allocator);
+        defer arena.deinit();
+        if (try self.icons.desktopIcon(arena.allocator(), app_id)) |name| {
+            if (self.icons.find(self.allocator, name, "")) |url| return url;
+        }
+        return self.icons.find(self.allocator, app_id, "");
+    }
+};
+
+/// A variable that is set and not empty.
+fn setting(env: *const std.process.Environ.Map, name: []const u8) ?[]const u8 {
+    const value = env.get(name) orelse return null;
+    return if (value.len > 0) value else null;
 }
 
-fn detectGtkIconTheme(allocator: Allocator, io: std.Io, env: *const std.process.Environ.Map) ?[]u8 {
-    const cfg_path = if (env.get("XDG_CONFIG_HOME")) |c|
-        (if (c.len > 0) std.fs.path.join(allocator, &.{ c, "gtk-3.0", "settings.ini" }) catch return null else return null)
-    else blk: {
-        const home = env.get("HOME") orelse return null;
-        break :blk std.fs.path.join(allocator, &.{ home, ".config", "gtk-3.0", "settings.ini" }) catch return null;
-    };
-    defer allocator.free(cfg_path);
-
-    const text = std.Io.Dir.cwd().readFileAlloc(io, cfg_path, allocator, .limited(16 * 1024)) catch return null;
-    defer allocator.free(text);
-    const val = parseIniValue(text, "Settings", "gtk-icon-theme-name") orelse return null;
-    if (val.len == 0) return null;
-    return allocator.dupe(u8, val) catch null;
+/// Empty if there is no home.
+fn underHome(arena: Allocator, env: *const std.process.Environ.Map, sub_path: []const u8) ![]const u8 {
+    return std.fs.path.join(arena, &.{ setting(env, "HOME") orelse return "", sub_path });
 }
 
-pub fn parseIniValue(text: []const u8, section: []const u8, key: []const u8) ?[]const u8 {
+fn gtkTheme(arena: Allocator, io: std.Io, env: *const std.process.Environ.Map) !?[]const u8 {
+    const config = setting(env, "XDG_CONFIG_HOME") orelse try underHome(arena, env, ".config");
+    const path = try std.fs.path.join(arena, &.{ config, "gtk-3.0", "settings.ini" });
+    const text = std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(16 * 1024)) catch return null;
+    const name = parseIniValue(text, "Settings", "gtk-icon-theme-name") orelse return null;
+    return if (name.len > 0) name else null;
+}
+
+fn parseIniValue(text: []const u8, section: []const u8, key: []const u8) ?[]const u8 {
     var in_section = false;
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
@@ -268,23 +217,15 @@ pub fn parseIniValue(text: []const u8, section: []const u8, key: []const u8) ?[]
     return null;
 }
 
-fn readIconFromDesktopFile(allocator: Allocator, io: std.Io, path: []const u8) ?[]u8 {
-    const text = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(64 * 1024)) catch return null;
-    defer allocator.free(text);
-    const icon = parseIniValue(text, "Desktop Entry", "Icon") orelse return null;
-    if (icon.len == 0) return null;
-    return allocator.dupe(u8, icon) catch null;
-}
-
 /// If `text` has StartupWMClass matching `app_id` (case-insensitive), return its Icon= slice.
-pub fn parseDesktopEntry(text: []const u8, app_id: []const u8) ?[]const u8 {
+fn parseDesktopEntry(text: []const u8, app_id: []const u8) ?[]const u8 {
     const wm_class = parseIniValue(text, "Desktop Entry", "StartupWMClass") orelse return null;
     if (!std.ascii.eqlIgnoreCase(wm_class, app_id)) return null;
     const icon = parseIniValue(text, "Desktop Entry", "Icon") orelse return null;
     return if (icon.len > 0) icon else null;
 }
 
-pub fn mimeForIconPath(path: []const u8) ?[]const u8 {
+fn mimeForIconPath(path: []const u8) ?[]const u8 {
     if (std.ascii.endsWithIgnoreCase(path, ".svg")) return "image/svg+xml";
     if (std.ascii.endsWithIgnoreCase(path, ".png")) return "image/png";
     if (std.ascii.endsWithIgnoreCase(path, ".jpg") or std.ascii.endsWithIgnoreCase(path, ".jpeg")) return "image/jpeg";
@@ -301,26 +242,6 @@ pub fn encodeDataUrl(allocator: Allocator, mime: []const u8, bytes: []const u8) 
     @memcpy(out[0..prefix.len], prefix);
     _ = enc.encode(out[prefix.len..], bytes);
     return out;
-}
-
-/// The image file at `path` as a `data:` URL; null if it can't be read, is empty, over
-/// `max_bytes` or not an image.
-pub fn loadIconDataUrl(allocator: Allocator, io: std.Io, path: []const u8, max_bytes: usize) ?[]u8 {
-    const mime = mimeForIconPath(path) orelse return null;
-    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(max_bytes)) catch return null;
-    defer allocator.free(bytes);
-    if (bytes.len == 0) return null;
-    return encodeDataUrl(allocator, mime, bytes) catch null;
-}
-
-/// `loadIconDataUrl` for the SVG or PNG file called `name` in `dir`.
-pub fn loadNamed(allocator: Allocator, io: std.Io, dir: []const u8, name: []const u8, max_bytes: usize) ?[]u8 {
-    for ([_][]const u8{ ".svg", ".png" }) |ext| {
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const path = std.fmt.bufPrint(&buf, "{s}/{s}{s}", .{ dir, name, ext }) catch return null;
-        if (loadIconDataUrl(allocator, io, path, max_bytes)) |url| return url;
-    }
-    return null;
 }
 
 test "parseDesktopEntry matches StartupWMClass case-insensitively" {
@@ -343,4 +264,32 @@ test "encodeDataUrl encodes SVG" {
     const url = try encodeDataUrl(std.testing.allocator, "image/svg+xml", "<svg/>");
     defer std.testing.allocator.free(url);
     try std.testing.expectEqualStrings("data:image/svg+xml;base64,PHN2Zy8+", url);
+}
+
+test "find looks in the application's own folder and rejects traversal" {
+    const alloc = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "custom.svg", .data = "<svg/>" });
+    try tmp.dir.createDirPath(io, "hicolor/32x32/status");
+    try tmp.dir.writeFile(io, .{ .sub_path = "hicolor/32x32/status/themed.png", .data = "x" });
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", alloc);
+    defer alloc.free(dir);
+    const icons: Icons = .{ .io = io, .app_dirs = &.{}, .icon_dirs = &.{}, .themes = &.{"hicolor"} };
+
+    const file = try std.fs.path.join(alloc, &.{ dir, "custom.svg" });
+    defer alloc.free(file);
+    for ([_][2][]const u8{
+        .{ "custom", "data:image/svg+xml;base64,PHN2Zy8+" },
+        .{ "custom.svg", "data:image/svg+xml;base64,PHN2Zy8+" },
+        .{ file, "data:image/svg+xml;base64,PHN2Zy8+" },
+        .{ "themed", "data:image/png;base64,eA==" },
+    }) |expected| {
+        const url = icons.find(alloc, expected[0], dir).?;
+        defer alloc.free(url);
+        try std.testing.expectEqualStrings(expected[1], url);
+    }
+    try std.testing.expectEqual(null, icons.find(alloc, "../etc/passwd", dir));
+    try std.testing.expectEqual(null, icons.find(alloc, "custom", ""));
 }

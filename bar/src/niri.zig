@@ -52,7 +52,8 @@ const OwnedWindow = struct {
     id: u64,
     title: []u8,
     app_id: []u8,
-    icon: ?[]u8 = null,
+    /// `AppIcons` owns it.
+    icon: ?[]const u8 = null,
     focused: bool = false,
     workspace_id: ?u64 = null,
     pos: [2]u64,
@@ -60,7 +61,6 @@ const OwnedWindow = struct {
     fn deinit(self: *OwnedWindow, allocator: Allocator) void {
         allocator.free(self.title);
         allocator.free(self.app_id);
-        if (self.icon) |ic| allocator.free(ic);
     }
 };
 
@@ -86,7 +86,7 @@ pub const Model = struct {
     };
 
     /// Apply one JSON line from niri's EventStream.
-    pub fn applyEventLine(self: *Model, line: []const u8, icon_cache: ?*icons_mod.IconCache) !Dirty {
+    pub fn applyEventLine(self: *Model, line: []const u8, app_icons: ?*icons_mod.AppIcons) !Dirty {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         // The reply to the request, and events that aren't in `Event`, don't parse.
@@ -106,9 +106,9 @@ pub const Model = struct {
             .WindowsChanged => |e| {
                 for (self.windows.items) |*w| w.deinit(self.allocator);
                 self.windows.clearRetainingCapacity();
-                for (e.windows) |window| try self.upsertWindow(window, icon_cache);
+                for (e.windows) |window| try self.upsertWindow(window, app_icons);
             },
-            .WindowOpenedOrChanged => |e| try self.upsertWindow(e.window, icon_cache),
+            .WindowOpenedOrChanged => |e| try self.upsertWindow(e.window, app_icons),
             .WindowClosed => |e| return .{ .windows = self.removeWindow(e.id) },
             .WindowFocusChanged => |e| for (self.windows.items) |*w| {
                 w.focused = w.id == e.id;
@@ -167,7 +167,7 @@ pub const Model = struct {
         }
     }
 
-    fn upsertWindow(self: *Model, window: Event.Window, icon_cache: ?*icons_mod.IconCache) !void {
+    fn upsertWindow(self: *Model, window: Event.Window, app_icons: ?*icons_mod.AppIcons) !void {
         const title = try self.allocator.dupe(u8, window.title orelse "");
         errdefer self.allocator.free(title);
         const app_id = try self.allocator.dupe(u8, window.app_id orelse "");
@@ -176,22 +176,17 @@ pub const Model = struct {
         const at = for (self.windows.items) |*w| {
             if (w.id == window.id) break w;
         } else null;
-        // Finding an icon takes a while, and the title changes often.
-        const known = if (at) |w| std.mem.eql(u8, w.app_id, app_id) else false;
-        const icon = if (known) at.?.icon else if (icon_cache) |cache| cache.resolve(self.allocator, app_id) else null;
-        errdefer if (!known) if (icon) |ic| self.allocator.free(ic);
 
         const new: OwnedWindow = .{
             .id = window.id,
             .title = title,
             .app_id = app_id,
-            .icon = icon,
+            .icon = if (app_icons) |icons| icons.get(app_id) else null,
             .focused = window.is_focused,
             .workspace_id = window.workspace_id,
             .pos = window.layout.pos(),
         };
         if (at) |w| {
-            if (known) w.icon = null;
             w.deinit(self.allocator);
             w.* = new;
         } else try self.windows.append(self.allocator, new);
@@ -289,7 +284,7 @@ pub const Watcher = struct {
     io: std.Io,
     socket_path: []u8,
     store: *state_mod.Store,
-    icons: ?*icons_mod.IconCache,
+    icons: *const icons_mod.Icons,
     stopping: std.atomic.Value(bool) = .init(false),
     current_fd: std.atomic.Value(c_int) = .init(-1),
     thread: ?std.Thread = null,
@@ -299,7 +294,7 @@ pub const Watcher = struct {
         io: std.Io,
         socket_path: []const u8,
         store: *state_mod.Store,
-        icons: ?*icons_mod.IconCache,
+        icons: *const icons_mod.Icons,
     ) !*Watcher {
         const self = try allocator.create(Watcher);
         errdefer allocator.destroy(self);
@@ -328,6 +323,8 @@ pub const Watcher = struct {
     }
 
     fn runLoop(self: *Watcher) void {
+        var app_icons: icons_mod.AppIcons = .{ .allocator = self.allocator, .icons = self.icons };
+        defer app_icons.deinit();
         var model = Model.init(self.allocator);
         defer model.deinit();
 
@@ -339,7 +336,7 @@ pub const Watcher = struct {
             };
             self.current_fd.store(stream.socket.handle, .release);
 
-            self.streamOnce(stream, &model);
+            self.streamOnce(stream, &model, &app_icons);
 
             self.current_fd.store(-1, .release);
             stream.close(self.io);
@@ -349,7 +346,7 @@ pub const Watcher = struct {
         }
     }
 
-    fn streamOnce(self: *Watcher, stream: std.Io.net.Stream, model: *Model) void {
+    fn streamOnce(self: *Watcher, stream: std.Io.net.Stream, model: *Model, app_icons: *icons_mod.AppIcons) void {
         writeLine(self.io, stream, "\"EventStream\"") catch return;
 
         var pending: std.ArrayList(u8) = .empty;
@@ -370,7 +367,7 @@ pub const Watcher = struct {
             while (std.mem.indexOfScalarPos(u8, pending.items, offset, '\n')) |nl| {
                 const line = pending.items[offset..nl];
                 offset = nl + 1;
-                const dirty = model.applyEventLine(line, self.icons) catch continue;
+                const dirty = model.applyEventLine(line, app_icons) catch continue;
                 if (dirty.workspaces or dirty.windows) {
                     model.pushToStore(self.store, dirty) catch {};
                 }

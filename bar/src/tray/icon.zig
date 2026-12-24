@@ -1,66 +1,10 @@
-//! A tray icon as a `data:` URL: from an icon theme by name, or from pixels sent over the bus.
+//! A tray icon that comes as pixels over the bus.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const icons = @import("../icons.zig");
 const dbus = @import("dbus.zig");
 const c = dbus.c;
-
-const max_file_bytes = 512 * 1024;
-
-const sizes = [_][]const u8{
-    "scalable", "36x36", "32x32", "48x48", "24x24", "22x22", "16x16", "64x64", "96x96", "128x128", "256x256",
-};
-const categories = [_][]const u8{
-    "status", "apps", "panel", "devices", "actions", "categories", "emblems", "places", "mimetypes",
-};
-const themes = [_][]const u8{ "hicolor", "Papirus", "Adwaita" };
-
-/// The icon called `name`, or in the file `name`. `theme_path` is the application's own icon
-/// folder; it can be empty.
-pub fn byName(allocator: Allocator, io: std.Io, name: []const u8, theme_path: []const u8) ?[]u8 {
-    if (name.len == 0 or std.mem.indexOf(u8, name, "..") != null) return null;
-    if (name[0] == '/') return icons.loadIconDataUrl(allocator, io, name, max_file_bytes);
-
-    if (theme_path.len > 0) {
-        if (icons.loadNamed(allocator, io, theme_path, name, max_file_bytes)) |url| return url;
-        if (fromTheme(allocator, io, theme_path, name)) |url| return url;
-        if (fromIconsFolder(allocator, io, theme_path, name)) |url| return url;
-    }
-    for ([_]struct { [*:0]const u8, []const u8 }{
-        .{ "XDG_DATA_HOME", "/icons" },
-        .{ "HOME", "/.local/share/icons" },
-    }) |place| {
-        const variable, const sub_path = place;
-        const base = std.mem.span(std.c.getenv(variable) orelse continue);
-        if (base.len == 0) continue;
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const dir = std.fmt.bufPrint(&buf, "{s}{s}", .{ base, sub_path }) catch continue;
-        if (fromIconsFolder(allocator, io, dir, name)) |url| return url;
-    }
-    return fromIconsFolder(allocator, io, "/usr/share/icons", name) orelse
-        icons.loadNamed(allocator, io, "/usr/share/pixmaps", name, max_file_bytes);
-}
-
-fn fromIconsFolder(allocator: Allocator, io: std.Io, dir: []const u8, name: []const u8) ?[]u8 {
-    for (themes) |theme| {
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const theme_dir = std.fmt.bufPrint(&buf, "{s}/{s}", .{ dir, theme }) catch return null;
-        if (fromTheme(allocator, io, theme_dir, name)) |url| return url;
-    }
-    return icons.loadNamed(allocator, io, dir, name, max_file_bytes);
-}
-
-fn fromTheme(allocator: Allocator, io: std.Io, theme_dir: []const u8, name: []const u8) ?[]u8 {
-    for (sizes) |size| {
-        for (categories) |category| {
-            var buf: [std.fs.max_path_bytes]u8 = undefined;
-            const dir = std.fmt.bufPrint(&buf, "{s}/{s}/{s}", .{ theme_dir, size, category }) catch return null;
-            if (icons.loadNamed(allocator, io, dir, name, max_file_bytes)) |url| return url;
-        }
-    }
-    return null;
-}
 
 /// An image as sent over the bus: big-endian ARGB32.
 pub const Pixmap = struct {
@@ -204,27 +148,4 @@ test "Pixmap.dataUrl makes a valid PNG" {
     try std.testing.expectEqualSlices(u8, &.{ 0, 0xFF, 0, 0, 0xFF, 0, 0xFF, 0, 0x80 }, &rows);
     // IEND chunk at tail
     try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82 }, png[png.len - 12 ..]);
-}
-
-test "byName finds a theme path's icon and rejects traversal" {
-    const alloc = std.testing.allocator;
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    try tmp.dir.writeFile(io, .{ .sub_path = "custom.svg", .data = "<svg/>" });
-    const dir_path = try tmp.dir.realPathFileAlloc(io, ".", alloc);
-    defer alloc.free(dir_path);
-
-    const url = byName(alloc, io, "custom", dir_path).?;
-    defer alloc.free(url);
-    try std.testing.expect(std.mem.startsWith(u8, url, "data:image/svg+xml;base64,"));
-
-    const file = try std.fmt.allocPrint(alloc, "{s}/custom.svg", .{dir_path});
-    defer alloc.free(file);
-    const file_url = byName(alloc, io, file, "").?;
-    defer alloc.free(file_url);
-    try std.testing.expectEqualStrings(url, file_url);
-
-    try std.testing.expectEqual(null, byName(alloc, io, "../etc/passwd", dir_path));
 }

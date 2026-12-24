@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const wake = @import("sysinfo").wake;
 const dbus = @import("dbus.zig");
 const host = @import("host.zig");
+const Icons = @import("../icons.zig").Icons;
 const c = dbus.c;
 
 pub const Kind = host.Kind;
@@ -15,6 +16,7 @@ pub const Command = host.Command;
 pub const Tray = struct {
     allocator: Allocator,
     io: std.Io,
+    icons: *const Icons,
     /// Called from the thread.
     on_change: *const fn (ctx: ?*anyopaque) void,
     ctx: ?*anyopaque,
@@ -30,12 +32,12 @@ pub const Tray = struct {
     /// They own their strings.
     commands: std.ArrayList(Command) = .empty,
 
-    pub fn create(allocator: Allocator, io: std.Io, on_change: *const fn (ctx: ?*anyopaque) void, ctx: ?*anyopaque) !*Tray {
+    pub fn create(allocator: Allocator, io: std.Io, icons: *const Icons, on_change: *const fn (ctx: ?*anyopaque) void, ctx: ?*anyopaque) !*Tray {
         const pipe: wake.Wake = try .init();
         errdefer pipe.deinit();
         const self = try allocator.create(Tray);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .io = io, .on_change = on_change, .ctx = ctx, .wake = pipe };
+        self.* = .{ .allocator = allocator, .io = io, .icons = icons, .on_change = on_change, .ctx = ctx, .wake = pipe };
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
     }
@@ -111,7 +113,7 @@ fn run(self: *Tray) void {
     var socket: c_int = -1;
     if (c.dbus_connection_get_unix_fd(conn, &socket) == 0) return;
 
-    var h = host.Host.init(self.allocator, self.io, conn) catch return;
+    var h = host.Host.init(self.allocator, self.icons, conn) catch return;
     defer h.deinit();
 
     while (!self.stopping.load(.acquire)) {
@@ -155,7 +157,7 @@ test "without a session bus the tray stays empty" {
     const ignore = struct {
         fn change(_: ?*anyopaque) void {}
     }.change;
-    const tray: *Tray = try .create(alloc, std.testing.io, ignore, null);
+    const tray: *Tray = try .create(alloc, std.testing.io, undefined, ignore, null);
     defer tray.destroy();
     tray.send(.{ .kind = .activate, .id = ":1.1" });
 

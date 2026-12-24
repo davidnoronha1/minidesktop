@@ -5,6 +5,7 @@ const std = @import("std");
 const dbus = @import("tray/dbus.zig");
 const watcher = @import("tray/watcher.zig");
 const Tray = @import("tray/tray.zig").Tray;
+const Icons = @import("icons.zig").Icons;
 const c = dbus.c;
 
 /// An item with a menu but no Activate method, like nm-applet.
@@ -124,7 +125,8 @@ test "an item registers, opens its menu, is clicked and leaves" {
     const ignore = struct {
         fn change(_: ?*anyopaque) void {}
     }.change;
-    const tray: *Tray = try .create(std.testing.allocator, std.testing.io, ignore, null);
+    const icons: Icons = .{ .io = std.testing.io, .app_dirs = &.{}, .icon_dirs = &.{}, .themes = &.{} };
+    const tray: *Tray = try .create(std.testing.allocator, std.testing.io, &icons, ignore, null);
     defer tray.destroy();
 
     var app: App = try .start();

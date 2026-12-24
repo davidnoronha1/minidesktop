@@ -3,6 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const dbus = @import("dbus.zig");
+const Icons = @import("../icons.zig").Icons;
 const icon = @import("icon.zig");
 const c = dbus.c;
 
@@ -74,12 +75,12 @@ pub const Item = struct {
     }
 
     /// Read again what it shows. True if that changed.
-    pub fn refresh(self: *Item, gpa: Allocator, conn: dbus.Connection, io: std.Io) !bool {
+    pub fn refresh(self: *Item, gpa: Allocator, conn: dbus.Connection, icons: *const Icons) !bool {
         self.dirty = false;
         // The icon search leaves much behind, so only the result goes into an arena that stays.
         var scratch: std.heap.ArenaAllocator = .init(gpa);
         defer scratch.deinit();
-        const new = try self.read(scratch.allocator(), conn, io);
+        const new = try self.read(scratch.allocator(), conn, icons);
 
         const old = self.shown;
         const same_icon = if (old.icon == null or new.icon == null)
@@ -108,7 +109,7 @@ pub const Item = struct {
         return true;
     }
 
-    fn read(self: *const Item, scratch: Allocator, conn: dbus.Connection, io: std.Io) !Shown {
+    fn read(self: *const Item, scratch: Allocator, conn: dbus.Connection, icons: *const Icons) !Shown {
         var props: Props = .{
             .title = self.shown.title,
             .status = self.shown.status,
@@ -145,7 +146,7 @@ pub const Item = struct {
             .title = try scratch.dupe(u8, props.title),
             .tooltip = try scratch.dupe(u8, try tooltipText(scratch, props.tooltip_title, props.tooltip_text)),
             .status = props.status,
-            .icon = props.iconUrl(scratch, io),
+            .icon = props.iconUrl(scratch, icons),
             .menu_only = props.menu_only,
             .menu_path = try scratch.dupeSentinel(u8, props.menu_path, 0),
         };
@@ -206,12 +207,12 @@ const Props = struct {
         }
     }
 
-    fn iconUrl(self: *const Props, allocator: Allocator, io: std.Io) ?[]u8 {
+    fn iconUrl(self: *const Props, allocator: Allocator, icons: *const Icons) ?[]u8 {
         if (self.status == .NeedsAttention) {
-            if (icon.byName(allocator, io, self.attention_icon_name, self.icon_theme_path)) |url| return url;
+            if (icons.find(allocator, self.attention_icon_name, self.icon_theme_path)) |url| return url;
             if (self.attention_pixmap) |pixmap| if (pixmap.dataUrl(allocator)) |url| return url else |_| {};
         }
-        if (icon.byName(allocator, io, self.icon_name, self.icon_theme_path)) |url| return url;
+        if (icons.find(allocator, self.icon_name, self.icon_theme_path)) |url| return url;
         return if (self.icon_pixmap) |pixmap| pixmap.dataUrl(allocator) catch null else null;
     }
 };

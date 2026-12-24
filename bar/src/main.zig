@@ -383,11 +383,10 @@ pub fn main(init: std.process.Init) u8 {
     };
     defer store.deinit();
 
-    const icon_cache = icons_mod.IconCache.init(allocator, io, env) catch {
-        writeErr("failed to create icon cache");
+    const icons = icons_mod.Icons.init(init.arena.allocator(), io, env) catch {
+        writeErr("out of memory");
         return 1;
     };
-    defer icon_cache.deinit();
 
     const niri_socket = env.get("NIRI_SOCKET");
 
@@ -414,7 +413,7 @@ pub fn main(init: std.process.Init) u8 {
         .control_path = control_path,
     };
 
-    const tray = tray_mod.Tray.create(allocator, io, onTrayChange, store) catch null;
+    const tray = tray_mod.Tray.create(allocator, io, &icons, onTrayChange, store) catch null;
     defer if (tray) |tr| {
         store.clearTraySource();
         tr.destroy();
@@ -440,7 +439,7 @@ pub fn main(init: std.process.Init) u8 {
     };
 
     const niri_watcher = if (niri_socket) |sock|
-        niri_mod.Watcher.start(allocator, io, sock, store, icon_cache) catch null
+        niri_mod.Watcher.start(allocator, io, sock, store, &icons) catch null
     else
         null;
     defer if (niri_watcher) |nw| nw.stop();

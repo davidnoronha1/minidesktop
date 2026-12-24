@@ -4,6 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const dbus = @import("dbus.zig");
+const Icons = @import("../icons.zig").Icons;
 const item = @import("item.zig");
 const menu = @import("menu.zig");
 const watcher = @import("watcher.zig");
@@ -28,7 +29,7 @@ pub const Command = struct {
 
 pub const Host = struct {
     allocator: Allocator,
-    io: std.Io,
+    icons: *const Icons,
     conn: dbus.Connection,
     /// Bus name of this host.
     name: [:0]const u8,
@@ -48,11 +49,11 @@ pub const Host = struct {
     };
 
     /// Joins the bus as a host, and as the watcher if there is none.
-    pub fn init(allocator: Allocator, io: std.Io, conn: dbus.Connection) !Host {
+    pub fn init(allocator: Allocator, icons: *const Icons, conn: dbus.Connection) !Host {
         const name = try std.fmt.allocPrintSentinel(allocator, "org.kde.StatusNotifierHost-{d}-1", .{std.c.getpid()}, 0);
         var self: Host = .{
             .allocator = allocator,
-            .io = io,
+            .icons = icons,
             .conn = conn,
             .name = name,
             .watcher = .{ .allocator = allocator, .conn = conn },
@@ -89,7 +90,7 @@ pub const Host = struct {
     /// Bring everything marked as changed up to date.
     pub fn refresh(self: *Host) void {
         for (self.items.items) |*it| {
-            if (it.dirty and (it.refresh(self.allocator, self.conn, self.io) catch false)) self.changed = true;
+            if (it.dirty and (it.refresh(self.allocator, self.conn, self.icons) catch false)) self.changed = true;
         }
         const open = if (self.open_menu) |*open| open else return;
         if (!open.stale) return;
@@ -220,7 +221,7 @@ pub const Host = struct {
                 const at = it.menuAddress() orelse return;
                 var scratch: std.heap.ArenaAllocator = .init(self.allocator);
                 defer scratch.deinit();
-                menu.click(scratch.allocator(), self.conn, self.io, at, command.entry, command.path) catch {};
+                menu.click(scratch.allocator(), self.conn, self.icons, at, command.entry, command.path) catch {};
             },
         }
     }
@@ -244,7 +245,7 @@ pub const Host = struct {
     fn loadMenu(self: *Host, it: *const Item, opening: bool) void {
         const at = it.menuAddress() orelse return;
         var arena: std.heap.ArenaAllocator = .init(self.allocator);
-        const entries = menu.load(arena.allocator(), self.conn, self.io, at, opening) catch null;
+        const entries = menu.load(arena.allocator(), self.conn, self.icons, at, opening) catch null;
         const id = arena.allocator().dupe(u8, it.id) catch null;
         if (entries == null or id == null) return arena.deinit();
         self.closeMenu();
@@ -287,7 +288,7 @@ test "writeJson writes what the page expects" {
     const alloc = std.testing.allocator;
     var host: Host = .{
         .allocator = alloc,
-        .io = std.testing.io,
+        .icons = undefined,
         .conn = undefined,
         .name = try alloc.dupeSentinel(u8, "host", 0),
         .watcher = .{ .allocator = alloc, .conn = undefined },

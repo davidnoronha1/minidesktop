@@ -2,9 +2,9 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const icons = @import("../icons.zig");
+const icons_mod = @import("../icons.zig");
+const Icons = icons_mod.Icons;
 const dbus = @import("dbus.zig");
-const icon = @import("icon.zig");
 const c = dbus.c;
 
 pub const interface = "com.canonical.dbusmenu";
@@ -33,20 +33,20 @@ pub const Entry = struct {
 
 /// The whole menu at `at`, flattened. With `opening`, the application is told first, because some
 /// only fill it in then. Null if there is none.
-pub fn load(arena: Allocator, conn: dbus.Connection, io: std.Io, at: dbus.Address, opening: bool) !?[]const Entry {
+pub fn load(arena: Allocator, conn: dbus.Connection, icons: *const Icons, at: dbus.Address, opening: bool) !?[]const Entry {
     if (opening) aboutToShow(conn, at, 0);
-    var layout = try fetch(arena, conn, io, at);
+    var layout = try fetch(arena, conn, icons, at);
     if (opening and layout.submenus.items.len > 0) {
         for (layout.submenus.items) |id| aboutToShow(conn, at, id);
-        layout = try fetch(arena, conn, io, at);
+        layout = try fetch(arena, conn, icons, at);
     }
     return if (layout.entries.items.len > 0) layout.entries.items else null;
 }
 
 /// Choose the entry that had `id` and `path` when the menu was last read.
-pub fn click(arena: Allocator, conn: dbus.Connection, io: std.Io, at: dbus.Address, id: i32, path: []const u8) !void {
+pub fn click(arena: Allocator, conn: dbus.Connection, icons: *const Icons, at: dbus.Address, id: i32, path: []const u8) !void {
     if (path.len == 0) return;
-    const layout = try fetch(arena, conn, io, at);
+    const layout = try fetch(arena, conn, icons, at);
     const current = if (layout.entries.items.len > 0) currentId(layout.entries.items, id, path) orelse return else id;
 
     // Event(id, "clicked", variant data, uint32 time)
@@ -79,8 +79,8 @@ fn aboutToShow(conn: dbus.Connection, at: dbus.Address, id: i32) void {
     c.dbus_message_unref(dbus.call(conn, 300, at, interface, "AboutToShow", .{id}) orelse return);
 }
 
-fn fetch(arena: Allocator, conn: dbus.Connection, io: std.Io, at: dbus.Address) !Layout {
-    var layout: Layout = .{ .arena = arena, .io = io };
+fn fetch(arena: Allocator, conn: dbus.Connection, icons: *const Icons, at: dbus.Address) !Layout {
+    var layout: Layout = .{ .arena = arena, .icons = icons };
     // GetLayout(parent, depth: all, property names: all)
     const msg = dbus.methodCall(at, interface, "GetLayout", .{ @as(i32, 0), @as(i32, -1) }) orelse return layout;
     defer c.dbus_message_unref(msg);
@@ -98,7 +98,7 @@ fn fetch(arena: Allocator, conn: dbus.Connection, io: std.Io, at: dbus.Address) 
 
 const Layout = struct {
     arena: Allocator,
-    io: std.Io,
+    icons: *const Icons,
     entries: std.ArrayList(Entry) = .empty,
     /// Their ids.
     submenus: std.ArrayList(i32) = .empty,
@@ -147,9 +147,9 @@ const Layout = struct {
             path = try std.mem.concat(self.arena, u8, &.{ parent_path, path_separator, entry.label });
             if (entry.enabled and !entry.submenu) entry.path = path;
             entry.icon = if (icon_data.len > 0 and icon_data.len <= 64 * 1024)
-                try icons.encodeDataUrl(self.arena, "image/png", icon_data)
+                try icons_mod.encodeDataUrl(self.arena, "image/png", icon_data)
             else
-                icon.byName(self.arena, self.io, icon_name, "");
+                self.icons.find(self.arena, icon_name, "");
             try self.entries.append(self.arena, entry);
             if (!entry.enabled) return;
             if (entry.submenu) try self.submenus.append(self.arena, entry.id);
