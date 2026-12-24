@@ -8,11 +8,20 @@ installed Chromium web app. Front end only: no server and no native code when it
 - pdf.js's annotation editor: highlight, free text, ink, stamp, signature, comments, undo and redo.
 - **Ctrl+S** writes the annotations back to the same file (File System Access API `createWritable`,
   which writes a swap file and renames it over the original, so a failed write leaves the old file).
-- **Ctrl+Shift+S** saves a copy. **Ctrl+O** opens another file. "← Close file" in the title bar
+- **Ctrl+Shift+S** saves a copy. **Ctrl+O** opens another file. The back arrow in the title bar
   returns to the open screen; the ✕ there closes the window.
+- PDFs fill the window with Back and Tools on the left and Close on the right. **Tools** opens a Radix toolbar for navigation, zoom, annotation and export. Ctrl+Alt+G jumps to the page field. Click it again to return to reading.
+- **Export** in the title bar downloads the current page or a selection such as `1, 3-5` as a
+  separate PDF. The current-page button is draggable on platforms that support browser file drags.
+  Use the download button to save a PDF on Linux. **Page PNG** downloads the current page as an
+  image and lets you drag that image into compatible applications.
+- **Export → Images on page** lists embedded raster images on the current page. Click one to
+  download it as a PNG, or drag it into a compatible application.
 - A file changed by another program or window since it was opened is detected before a save; you
   choose between Save As, reloading from disk, or overwriting.
 - The window title shows `• ` while there are unsaved changes, and closing with changes asks first.
+- Web links open over the document. **× Back to PDF** closes the view and keeps your place and
+  edits. For sites that block embedding, choose **Open in browser**.
 - Recent files are kept as file handles in IndexedDB, so the open screen lists them without paths.
 - "Open folder…" lists a folder's PDFs. Where Chromium refuses a folder (such as ~/Downloads),
   "Browse folder (read-only)" lists the top-level PDFs of a folder chosen with a plain file input.
@@ -50,21 +59,27 @@ What the install does:
 2. It waits until the service worker is active (its install step has cached every asset), installs
    the app headlessly into the shared profile `$XDG_DATA_HOME/aerogel/webapps`, and sets it to
    standalone display.
-3. It removes the duplicate desktop entry Chromium writes, then writes `md-pdf` (the launcher) and
-   `md-pdf.desktop` (with `MimeType=application/pdf`) under `PREFIX`.
+3. It writes `md-pdf` and `md-pdf.desktop` under `PREFIX`. Chromium's generated shortcuts stay
+   under the browser profile. A reinstall removes obsolete Chromium shortcuts from the desktop
+   application directory and carries their existing PDF associations over to `md-pdf.desktop`.
 
 Re-running `make install` updates the cached app. Variables: `PREFIX`, `WEBAPPS`, `CHROMIUM`,
 `AEROGEL`, `PORT`.
 
-The default PDF viewer is never changed by make. To set it yourself:
+The installer keeps your choice of PDF viewer. To choose md-pdf yourself:
 
 ```sh
 xdg-mime default md-pdf.desktop application/pdf
 ```
 
-After install the app runs without any server: the launcher starts Chromium with the shared profile
-and `--app-id`, and the service worker serves the app from its cache. Paths given to the launcher are
-resolved with `realpath` first, because Chromium cannot deliver a symlink path to the file handler.
+The launcher opens `--app=http://localhost:5189/md-pdf` from the existing offline cache.
+On niri with `prefer-no-csd`, the viewer draws its own controls. For desktop file opens,
+the installed PWA briefly opens as a file handler, hands the file handle to a waiting
+viewer on the same origin, then closes. If the viewer does not acknowledge, the PWA
+opens the PDF itself. Use `MD_PDF_PWA=1 md-pdf file.pdf` for the installed window.
+The launcher resolves symbolic links before passing paths to Chromium.
+Chromium may ask for permission the first time it hands a desktop-opened PDF
+to md-pdf. The file picker inside md-pdf grants access to the file you select.
 
 ## Build and run
 

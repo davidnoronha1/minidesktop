@@ -5,6 +5,7 @@ NAME := md-pdf
 ENV_PREFIX := MD_PDF
 # The installed app's identity is its origin, so this port must stay fixed.
 PORT ?= 5189
+CHROMIUM_LAUNCH_FLAGS := --disable-features=WebAppInstallDialog
 
 ifneq ($(FILE),)
 define RUN_NOTE

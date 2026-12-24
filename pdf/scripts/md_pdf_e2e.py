@@ -16,6 +16,7 @@ Faked, and only this:
   * The file and folder pickers abort in headless Chromium, so files and folders are opened by
     dropping them, and the "Browse folder (read-only)" input gets its files from the test
     (DOM.setFileInputFiles, which fires the same change event as a real choice).
+  * The offline handoff test supplies launchQueue with a real handle from temporary browser storage.
   * The launcher's Chromium is a stub script that records its arguments (no window is opened).
 
 Run: AEROGEL=<aerogel binary> CHROMIUM=<chromium> python3 scripts/md_pdf_e2e.py
@@ -23,6 +24,7 @@ Run: AEROGEL=<aerogel binary> CHROMIUM=<chromium> python3 scripts/md_pdf_e2e.py
 The tests never use the real app port: they take a free port of their own (5189 is left alone).
 """
 
+import base64
 import hashlib
 import json
 import os
@@ -97,21 +99,35 @@ def wait_for(fn, timeout=60.0, interval=0.2):
 # ---------------------------------------------------------------------------
 
 
-def write_pdf(path, pages=2, big_bytes=0):
+def write_pdf(path, pages=2, big_bytes=0, with_image=False, link=None):
     """A small valid PDF with selectable text. With big_bytes, an unreferenced stream of that many
     zero bytes is added, so the file is big but the document is still valid."""
     path.parent.mkdir(parents=True, exist_ok=True)
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b""]
     objs.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")  # object 3
+    if with_image:
+        objs.append(b"<< /Type /XObject /Subtype /Image /Width 2 /Height 1 "
+                    b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 6 >>\n"
+                    b"stream\n\xff\x00\x00\x00\xff\x00\nendstream")
+    if link:
+        objs.append(f"<< /Type /Annot /Subtype /Link /Rect [72 695 285 719] "
+                    f"/A << /S /URI /URI ({link}) >> >>".encode())
+        link_object = len(objs)
     kids = []
     for i in range(pages):
         text = f"Page {i + 1}: md-pdf test document (text for selection and annotation)."
         stream = f"BT /F1 14 Tf 72 700 Td ({text}) Tj ET\n".encode("latin-1")
+        image_resources = ""
+        if with_image and i == 1:
+            stream += b"q 100 0 0 50 72 600 cm /Im0 Do Q\n"
+            image_resources = "/XObject << /Im0 4 0 R >>"
         objs.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"endstream")
         content = len(objs)
+        annotations = f"/Annots [{link_object} 0 R]" if link and i == 1 else ""
         objs.append(
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content} 0 R >>".encode()
+            f"/Resources << /Font << /F1 3 0 R >> {image_resources} >> "
+            f"/Contents {content} 0 R {annotations} >>".encode()
         )
         kids.append(len(objs))
     objs[1] = f"<< /Type /Pages /Kids [{' '.join(f'{k} 0 R' for k in kids)}] /Count {pages} >>".encode()
@@ -278,7 +294,12 @@ def start_page_visible(ws):
 
 
 def add_ink(ws, x0=150, y0=400):
-    ws.evaluate("document.getElementById('editorInkButton').click(); 1")
+    if not wait_for(lambda: ws.evaluate("!!document.getElementById('viewer-tools')"), 10):
+        return False
+    ws.evaluate("document.querySelector('#viewer-tools[aria-expanded=false]')?.click(); true")
+    if not wait_for(lambda: ws.evaluate("document.getElementById('mdpdf-editorInkButton')?.offsetWidth > 0"), 5):
+        return False
+    ws.evaluate("document.getElementById('mdpdf-editorInkButton').click(); 1")
     time.sleep(0.3)
     ws.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x0, "y": y0, "button": "left", "clickCount": 1, "buttons": 1})
     for i in range(1, 12):
@@ -365,23 +386,51 @@ def set_input_files(ws, selector, paths):
 
 def test_install(home, env):
     prefix = home / ".local"
-    res = subprocess.run(
-        ["make", "-C", str(ROOT), "install", f"AEROGEL={AEROGEL}", f"CHROMIUM={CHROMIUM}",
-         f"PREFIX={prefix}", f"XDG_DATA_HOME={home / '.local/share'}", f"PORT={PORT}"],
-        env=env, capture_output=True, text=True, timeout=900,
-    )
+    args = ["make", "-C", str(ROOT), "install", f"AEROGEL={AEROGEL}", f"CHROMIUM={CHROMIUM}",
+            f"PREFIX={prefix}", f"XDG_DATA_HOME={home / '.local/share'}", f"PORT={PORT}"]
+    res = subprocess.run(args, env=env, capture_output=True, text=True, timeout=900)
     check("make install succeeds in a temporary HOME", res.returncode == 0, res.stderr[-400:] if res.returncode else "")
     check("web app profile is aerogel's folder (aerogel/webapps)", (home / ".local/share/aerogel/webapps").is_dir())
     check("no minidesktop data folder is created", not (home / ".local/share/minidesktop").exists())
     check("launcher written to PREFIX/bin", (prefix / "bin/md-pdf").exists())
     check("make install leaves no run state in the repository", not (ROOT / ".run").exists())
+    if res.returncode:
+        return
+
+    profile = prefix / "share/aerogel/webapps"
+    app_id = (profile / "aerogel-web-apps.tsv").read_text().strip().split("\t")[-1]
+    duplicate = f"chrome-{app_id}-Default.desktop"
+    apps = prefix / "share/applications"
+    stale = apps / duplicate
+    stale.write_text("[Desktop Entry]\nName=md-pdf\n")
+    unrelated = apps / "other-viewer.desktop"
+    unrelated.write_text("[Desktop Entry]\nName=Other Viewer\n")
+    config = home / ".config"
+    config.mkdir(exist_ok=True)
+    associations = config / "mimeapps.list"
+    associations.write_text(
+        f"[Default Applications]\napplication/pdf={duplicate};other-viewer.desktop;\n"
+        f"[Added Associations]\napplication/pdf={duplicate};md-pdf.desktop;other-viewer.desktop;\n"
+        f"x-scheme-handler/chromium={duplicate};\n"
+    )
+    res = subprocess.run(args, env=env, capture_output=True, text=True, timeout=900)
+    check("reinstall removes Chromium's duplicate shortcut but keeps other launchers",
+          res.returncode == 0 and not stale.exists() and unrelated.exists(), res.stderr[-400:] if res.returncode else "")
+    check("reinstall keeps the existing PDF association on the project launcher",
+          associations.read_text() == "[Default Applications]\napplication/pdf=md-pdf.desktop;other-viewer.desktop;\n"
+          "[Added Associations]\napplication/pdf=md-pdf.desktop;other-viewer.desktop;\n")
 
 
 def test_launcher(tmp, env):
     """Launcher argument handling with a stub Chromium that records argv instead of opening a window."""
     stub = tmp / "stub-chromium.sh"
     record = tmp / "argv.txt"
-    stub.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{record}'\n")
+    integration = tmp / "xdg-data.txt"
+    viewer = tmp / "viewer-argv.txt"
+    stub.write_text(f"#!/bin/sh\n"
+                    f"case \"$*\" in *--app=*) echo \"$*\" >> '{viewer}'; exit 0;; esac\n"
+                    f"printf '%s\\n' \"$@\" > '{record}'\n"
+                    f"printf '%s\\n' \"$XDG_DATA_HOME\" > '{integration}'\n")
     stub.chmod(0o755)
     target_dir = tmp / "launch dir"
     target_dir.mkdir()
@@ -395,7 +444,19 @@ def test_launcher(tmp, env):
     args = record.read_text().splitlines() if record.exists() else []
     real = os.path.realpath(target)
     check("launcher accepts a symlink and a path with spaces and quotes", r.returncode == 0, r.stderr.strip())
-    check("launcher passes the realpath of both files to Chromium", args[-2:] == [real, real], repr(args[-2:]))
+    check("launcher delivers a resolved path to the installed receiver", args[-1:] == [real] and
+          any(arg.startswith("--app-id=") for arg in args), repr(args[-1:]))
+    check("launcher starts a waiting viewer per PDF",
+          viewer.read_text().count(f"--app=http://localhost:{PORT}/md-pdf?receive") == 2)
+    subprocess.run([str(launcher)], env=dict(env, MD_PDF_CHROMIUM=str(stub)), check=True)
+    check("empty launch opens a plain viewer without a pending handoff",
+          f"--app=http://localhost:{PORT}/md-pdf" in viewer.read_text().splitlines()[-1].split())
+    check("launcher disables Chromium's first-launch install controls", "--disable-features=WebAppInstallDialog" in args)
+    check("launcher activates the manifest's title-bar overlay",
+          "--enable-features=DesktopPWAsWindowControlsOverlayWithNoToggle" in args)
+    check("Chromium launches with private desktop integration",
+          integration.exists() and Path(integration.read_text().strip()) ==
+          tmp / "home/.local/share/aerogel/webapps/desktop-integration")
     r2 = subprocess.run([str(launcher), str(tmp / "missing.pdf")], env=dict(env, MD_PDF_CHROMIUM=str(stub)),
                         capture_output=True, text=True)
     check("launcher refuses a missing file", r2.returncode != 0 and "no such file" in r2.stderr)
@@ -438,8 +499,31 @@ def test_drop_save_reopen(ws, sample):
     check("Save is enabled once a file is open", ws.evaluate(
         "!document.getElementById('downloadButton').disabled && !document.getElementById('secondaryDownload').disabled"))
     check("start page is hidden while a document is open", not start_page_visible(ws))
+    check("reader fills the window with two floating controls", wait_for(lambda: ws.evaluate("""
+        !!document.getElementById('viewer-tools') && !document.getElementById('toolbarContainer').offsetHeight &&
+        document.getElementById('viewerContainer').getBoundingClientRect().top === 0 &&
+        [...document.querySelectorAll('#mdpdf-ui header button')].filter(b => b.offsetWidth).length === 2
+    """), 5))
+    ws.evaluate("document.getElementById('viewer-tools').click(); true")
+    check("Radix tools fit above the page without a second toolbar", wait_for(lambda: ws.evaluate("""
+        document.getElementById('mdpdf-next')?.offsetWidth > 0 &&
+        document.documentElement.scrollWidth === innerWidth &&
+        getComputedStyle(document.getElementById('toolbarViewer')).visibility === 'hidden' &&
+        document.getElementById('mdpdf-actions').getBoundingClientRect().bottom ===
+          document.getElementById('viewerContainer').getBoundingClientRect().top
+    """), 5))
+    ws.evaluate("document.getElementById('mdpdf-next').click(); true")
+    check("the page field follows navigation", wait_for(lambda: ws.evaluate(
+        "document.getElementById('mdpdf-page').value === '2'"), 5))
+    ws.evaluate("document.getElementById('mdpdf-previous').click(); true")
+    wait_for(lambda: ws.evaluate("document.getElementById('mdpdf-page').value === '1'"), 5)
     os.chmod(sample, 0o640)
     check("annotation is added in the editor", add_ink(ws))
+    ws.evaluate("document.getElementById('viewer-tools').click(); true")
+    check("returning to reader mode exits ink and keeps unsaved changes", wait_for(lambda: ws.evaluate("""
+        PDFViewerApplication.pdfViewer.annotationEditorMode === 0 && window.__mdPdf.state.dirty &&
+        !document.getElementById('toolbarContainer').offsetHeight
+    """), 5))
     press_ctrl_s(ws)
     check("Ctrl+S writes /Annots and /Ink to the file on disk", wait_for(lambda: has_saved_ink(sample), 60))
     check("the file keeps its mode (0640)", (os.stat(sample).st_mode & 0o777) == 0o640, oct(os.stat(sample).st_mode & 0o777))
@@ -463,6 +547,140 @@ def test_close(ws, sample):
     check("Close returns to the start page", wait_for(lambda: start_page_visible(ws), 10))
     check("discarded changes are not written", sha(sample) == before)
     check("the document can be opened again", open_by_drop(ws, sample) and not start_page_visible(ws))
+
+
+def test_external_link(ws, tmp):
+    sample = tmp / "links.pdf"
+    target = f"http://127.0.0.1:{PORT}/icon.svg"
+    write_pdf(sample, link=target)
+    reload(ws)
+    if not check("PDF with a web link opens", open_by_drop(ws, sample)):
+        return
+    add_ink(ws, 150, 420)
+    ws.evaluate("""
+        document.getElementById('mdpdf-editorInkButton').click();
+        PDFViewerApplication.pdfViewer.currentPageNumber = 2;
+        true;
+    """)
+    link_selector = f"document.querySelector('a[href={json.dumps(target)}]')"
+    position = wait_for(lambda: ws.evaluate(f"""
+        (() => {{
+          const link = {link_selector};
+          if (!link) return null;
+          link.scrollIntoView({{ block: 'center' }});
+          const rect = link.getBoundingClientRect();
+          return {{ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }};
+        }})()
+    """), 15)
+    if not check("linked page renders a clickable web link", position):
+        return
+    ws.evaluate("window.originalPdf = PDFViewerApplication.pdfDocument; true")
+    for event in ("mousePressed", "mouseReleased"):
+        ws.call("Input.dispatchMouseEvent", {"type": event, **position, "button": "left", "clickCount": 1})
+    shown = wait_for(lambda: ws.evaluate(f"""
+        document.querySelector('dialog[open] iframe')?.src === {json.dumps(target)}
+    """), 10)
+    if check("web link opens inside the PDF window", shown):
+        ws.evaluate("document.getElementById('mdpdf-link-close').click(); true")
+        check("closing the linked page leaves the PDF on page 2 with unsaved edits",
+              wait_for(lambda: ws.evaluate("""
+                  !document.querySelector('dialog iframe, #mdpdf-open-screen') &&
+                  PDFViewerApplication.pdfDocument === window.originalPdf &&
+                  PDFViewerApplication.pdfViewer.currentPageNumber === 2 && window.__mdPdf.state.dirty
+              """), 5))
+
+
+def test_exports(ws, tmp):
+    sample = tmp / "exports.pdf"
+    write_pdf(sample, pages=3, with_image=True)
+    reload(ws)
+    if not check("export fixture opens", open_by_drop(ws, sample)):
+        return
+    add_ink(ws, 150, 420)
+    ws.evaluate("""
+        PDFViewerApplication.pdfViewer.currentPageNumber = 2;
+        document.getElementById('mdpdf-export').click();
+        true;
+    """)
+    current = wait_for(lambda: ws.evaluate("""
+        (() => {
+          const button = document.getElementById('mdpdf-export-current');
+          if (!button?.draggable) return null;
+          const data = new DataTransfer();
+          button.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data }));
+          return data.getData('DownloadURL');
+        })()
+    """), 15)
+    check("current page is draggable as a PDF", (current or "").startswith(
+        "application/pdf:exports-page-2.pdf:blob:"), current or "")
+
+    folder = tmp / "downloads"
+    folder.mkdir()
+    ws.call("Page.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(folder)})
+    ws.evaluate("""
+        (() => {
+          const input = document.getElementById('mdpdf-export-range');
+          input.value = '1, 3';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          return true;
+        })()
+    """)
+    ws.evaluate("document.querySelector('#mdpdf-export-range').form.requestSubmit(); true")
+    selected = folder / "exports-selected-pages.pdf"
+    check("exporting a selection downloads a separate PDF", wait_for(selected.exists, 15))
+    if selected.exists():
+        data = json.dumps(list(selected.read_bytes()))
+        pages = ws.evaluate(f"""
+            import('/build/pdf.mjs').then(async (module) => {{
+              const task = module.getDocument({{ data: new Uint8Array({data}) }});
+              const pdf = await task.promise;
+              try {{
+                return await Promise.all(Array.from({{ length: pdf.numPages }}, async (_, i) => {{
+                  const page = await pdf.getPage(i + 1);
+                  const text = await page.getTextContent();
+                  const annotations = await page.getAnnotations();
+                  return [text.items[0].str.slice(0, 6), annotations.some(a => a.subtype === 'Ink')];
+                }}));
+              }} finally {{
+                await task.destroy();
+              }}
+            }})
+        """)
+        check("selected PDF contains pages 1 and 3 with the ink on page 1",
+              pages == [["Page 1", True], ["Page 3", False]], repr(pages))
+    check("exporting keeps the original marked as unsaved", ws.evaluate("window.__mdPdf.state.dirty"))
+    ws.evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Page PNG').click(); true")
+    page_png = wait_for(lambda: ws.evaluate("""
+        (() => {
+          const link = document.querySelector('a[download="exports-page-2.png"]');
+          if (!link) return null;
+          const data = new DataTransfer();
+          link.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data }));
+          return [...data.files].map(file => [file.name, file.type]);
+        })()
+    """), 15)
+    check("a rendered page can be dragged as PNG file data",
+          page_png == [["exports-page-2.png", "image/png"]], repr(page_png))
+    ws.evaluate("""
+        [...document.querySelectorAll('button')].find(b => b.textContent === 'Images on page 2').click();
+        true;
+    """)
+    image = wait_for(lambda: ws.evaluate("""
+        (() => {
+          const link = document.querySelector('a[download="exports-page-2-image-1.png"]');
+          if (!link) return null;
+          const data = new DataTransfer();
+          link.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data }));
+          return data.getData('DownloadURL');
+        })()
+    """), 15)
+    check("embedded image is draggable as a PNG",
+          (image or "").startswith("image/png:exports-page-2-image-1.png:blob:"), image or "")
+    if image:
+        ws.evaluate("document.querySelector('a[download=\"exports-page-2-image-1.png\"]').click(); true")
+        png = folder / "exports-page-2-image-1.png"
+        check("image download contains the native 2 × 1 pixels",
+              wait_for(png.exists, 15) and png.read_bytes()[16:24] == bytes.fromhex("0000000200000001"))
 
 
 def test_changed_on_disk(ws, sample):
@@ -606,6 +824,66 @@ def test_big_pdf(ws, tmp, browser):
     check("the big save finishes within 300 s", dur < 300, f"{dur:.1f}s")
 
 
+def test_handoff(ws, browser, tmp):
+    """Use the installed cache, two real windows and a launchQueue shim.
+    The transferred handle is writable OPFS storage, without the picker or write stubs."""
+    base = f"http://localhost:{PORT}/"
+
+    def new_page(url, init=None):
+        target = ws.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+        page = Cdp(f"ws://127.0.0.1:{browser.devtools_port}/devtools/page/{target}")
+        page.call("Page.enable")
+        if init:
+            page.call("Page.addScriptToEvaluateOnNewDocument", {"source": init})
+        # Replace about:blank so Chromium can close the single-entry handler window.
+        page.evaluate(f"location.replace({json.dumps(url)}); true")
+        return page, target
+
+    viewer, viewer_id = new_page(base + "md-pdf?receive")
+    receiver, receiver_id = new_page(base, """
+        Object.defineProperty(window, 'launchQueue', {value: {
+            setConsumer(cb) { window.deliver = cb; }
+        }});
+    """)
+    try:
+        if not check("viewer and file handler start offline", wait_for(lambda:
+                viewer.evaluate("!!window.__mdPdf?.state.app && !!navigator.serviceWorker.controller") and
+                receiver.evaluate("!!window.deliver"), 10)):
+            return
+        sample = tmp / "transfer.pdf"
+        write_pdf(sample)
+        payload = base64.b64encode(sample.read_bytes()).decode()
+        receiver.evaluate("""(async () => {
+            const dir = await navigator.storage.getDirectory();
+            const file = await dir.getFileHandle('transfer.pdf', {create: true});
+            const stream = await file.createWritable();
+            await stream.write(Uint8Array.from(atob('%s'), c => c.charCodeAt(0)));
+            await stream.close();
+            window.deliver({files: [file]});
+            return true;
+        })()""" % payload)
+        check("frameless viewer opens the transferred handle", wait_for(lambda:
+              doc_name(viewer) == "transfer.pdf", 12))
+        check("acknowledged receiver closes", wait_for(lambda:
+              all(t["targetId"] != receiver_id for t in ws.call("Target.getTargets")["targetInfos"]), 5))
+        viewer.call("Page.bringToFront")
+        wait_for(lambda: viewer.evaluate("document.querySelector('.page canvas')?.width > 0"), 5)
+        if check("transferred PDF accepts ink", add_ink(viewer)):
+            press_ctrl_s(viewer)
+            check("the handed-off handle saves ink after the receiver closes", wait_for(lambda:
+                  viewer.evaluate("""(async () => {
+                    const dir = await navigator.storage.getDirectory();
+                    const handle = await dir.getFileHandle('transfer.pdf');
+                    return (await (await handle.getFile()).text()).includes('/Ink');
+                  })()"""), 10))
+    finally:
+        viewer.close()
+        receiver.close()
+        for target in ws.call("Target.getTargets")["targetInfos"]:
+            if target["targetId"] in [viewer_id, receiver_id]:
+                ws.call("Target.closeTarget", {"targetId": target["targetId"]})
+
+
 def test_offline(ws, server):
     server.stop()
     check("installed app runs offline (server stopped, served from the service worker cache)", reload(ws))
@@ -643,6 +921,8 @@ def main():
         sample = tmp / "sample.pdf"
         write_pdf(sample)
         test_drop_save_reopen(ws, sample)
+        test_exports(ws, tmp)
+        test_external_link(ws, tmp)
         test_close(ws, sample)
         test_changed_on_disk(ws, sample)
         test_denied_permission(ws, sample)
@@ -652,6 +932,7 @@ def main():
         test_browse_folder(ws, tmp)
         test_big_pdf(ws, tmp, browser)
         test_offline(ws, server)
+        test_handoff(ws, browser, tmp)
     finally:
         if browser:
             browser.close()

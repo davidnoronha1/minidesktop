@@ -1,13 +1,29 @@
 // The glue to pdf.js's own viewer, which runs in the same page.
 
 // @ts-expect-error served from the vendored pdf.js, not bundled
-import { PDFDataRangeTransport } from "/build/pdf.mjs";
+import { AnnotationEditorType, PDFDataRangeTransport } from "/build/pdf.mjs";
+import { signal } from "@aerogel/ui/signals";
 import { dirty } from "./state";
 
 const RANGE_CHUNK_SIZE = 256 * 1024;
 
 /** pdf.js's PDFViewerApplication, once it has started. */
 export let app: any = null;
+export const activePage = signal<{ pdf: any; number: number; count: number } | null>(null);
+
+export const toolsOpen = signal(false);
+
+export function toggleTools() {
+  if (toolsOpen.value) {
+    app.findBar?.close();
+    app.secondaryToolbar?.close();
+    app.viewsManager?.close();
+    if (app.pdfViewer.annotationEditorMode > AnnotationEditorType.NONE) {
+      app.pdfViewer.annotationEditorMode = { mode: AnnotationEditorType.NONE };
+    }
+  }
+  toolsOpen.value = !toolsOpen.value;
+}
 
 export async function ready() {
   while (!app) await new Promise((r) => setTimeout(r, 10));
@@ -18,6 +34,7 @@ document.addEventListener("webviewerloaded", () => {
   const options = (window as any).PDFViewerApplicationOptions;
   for (const [name, value] of Object.entries({
     defaultUrl: "",
+    sidebarViewOnLoad: 0,
     workerSrc: "./build/pdf.worker.mjs",
     sandboxBundleSrc: "./build/pdf.sandbox.mjs",
     rendererSrc: "./build/pdf.renderer.mjs",
@@ -56,6 +73,7 @@ class FileTransport extends PDFDataRangeTransport {
 }
 
 export async function load(file: File) {
+  toolsOpen.value = false;
   await app.open({
     range: new FileTransport(file),
     length: file.size,
@@ -117,4 +135,13 @@ export async function connect(save: () => void) {
     watchAnnotations(source?.pdfDocument || app.pdfDocument);
     enableSaveButtons();
   });
+  const updatePage = () => {
+    const pdf = app.pdfDocument;
+    if (!pdf) return;
+    activePage.value = { pdf, number: app.pdfViewer.currentPageNumber, count: pdf.numPages };
+  };
+  app.eventBus.on("pagesinit", updatePage);
+  app.eventBus.on("pagechanging", updatePage);
+  app.eventBus.on("pagesedited", updatePage);
+  app.eventBus.on("pagesdestroy", () => (activePage.value = null));
 }

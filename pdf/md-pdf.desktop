@@ -10,3 +10,4 @@ Terminal=false
 MimeType=application/pdf;
 Categories=Office;Viewer;Graphics;
 StartupNotify=true
+StartupWMClass=chrome-localhost__md-pdf-Default

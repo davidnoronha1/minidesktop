@@ -35,11 +35,11 @@ replace_text() {
 # The CSP that pdf.js ships, and the one md-pdf needs (inline styles for pdf.js, its own
 # connections, and the manifest). The build refuses to run if pdf.js's CSP has changed.
 OLD_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src * blob: data:; base-uri 'none'; form-action 'none';"
-NEW_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' blob: data:; manifest-src 'self'; base-uri 'none'; form-action 'none';"
+NEW_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' blob: data:; manifest-src 'self'; frame-src https: http:; base-uri 'none'; form-action 'none';"
 VIEWER_MARKER='<script src="viewer.mjs" type="module"></script>'
 HEAD_INJECT='    <link rel="manifest" href="/manifest.json" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <meta name="theme-color" content="#09090b" />
+    <meta name="theme-color" content="#1e1e2e" />
     <link rel="stylesheet" href="/md-pdf.css" />
     <script src="/md-pdf.js" type="module"></script>
 '
@@ -68,6 +68,12 @@ for item in "$VENDOR/build"/*; do
   esac
   cp -p "$item" "$DIST/build/"
 done
+
+# Extracting a copy must not clear the original document's unsaved-change state.
+replace_text "$DIST/build/pdf.mjs" 'return this.messageHandler.sendWithPromise("ExtractPages", params, transfer).finally(() => {
+      this.annotationStorage.resetModified();
+    });' 'return this.messageHandler.sendWithPromise("ExtractPages", params, transfer);' first > "$TMP/pdf.mjs"
+mv "$TMP/pdf.mjs" "$DIST/build/pdf.mjs"
 
 (cd "$ROOT" && bun run build)
 

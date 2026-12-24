@@ -3,3 +3,122 @@
 :root { --ui-titlebar-h: 38px; }
 #mdpdf-ui { position: fixed; inset: 0 0 auto; z-index: 1; }
 body > #outerContainer { position: relative; top: var(--ui-titlebar-h); height: calc(100% - var(--ui-titlebar-h)); isolation: isolate; }
+@media (display-mode: window-controls-overlay) {
+  :root { --ui-titlebar-h: max(38px, env(titlebar-area-height, 0px)); }
+}
+
+/* Keep the PDF canvas and annotation contents in their document fonts and colors. */
+:root {
+  --body-bg-color: var(--md-canvas);
+  --main-color: var(--md-text);
+  --toolbar-bg-color: var(--md-panel);
+  --sidebar-bg-color: var(--md-panel);
+  --sidebar-toolbar-bg-color: var(--md-panel);
+  --toolbar-border-color: var(--md-line);
+  --toolbar-icon-bg-color: var(--md-text);
+  --toolbar-icon-hover-bg-color: var(--md-accent);
+  --toolbar-icon-opacity: 1;
+  --field-bg-color: var(--md-control);
+  --field-border-color: var(--md-line);
+  --field-color: var(--md-text);
+  --dropdown-btn-bg-color: var(--md-control);
+  --separator-color: var(--md-line);
+  --doorhanger-bg-color: var(--md-panel);
+  --doorhanger-border-color: var(--md-line);
+  --doorhanger-separator-color: var(--md-line);
+  --button-hover-color: var(--md-control);
+  --toggled-btn-bg-color: var(--md-selected);
+  --toggled-btn-color: var(--md-accent);
+  --progressBar-color: var(--md-accent);
+  --scrollbar-bg-color: var(--md-canvas);
+  --scrollbar-color: var(--md-line);
+}
+
+#mainContainer .toolbar,
+#mainContainer .toolbar *,
+#outerContainer dialog,
+#outerContainer dialog * {
+  font-family: var(--md-font);
+}
+
+#toolbarViewer :is(button, input, select) {
+  border-radius: 5px;
+}
+
+body:not(:has(#viewer-tools[aria-expanded="true"])) #mainContainer > .toolbar {
+  display: none;
+}
+
+body:not(:has(#viewer-tools[aria-expanded="true"])) #viewerContainer {
+  inset-block-start: 0;
+}
+
+/* The two reader controls float above the PDF without reserving a title row. */
+body:has(#viewer-tools[aria-expanded="false"]) > #outerContainer {
+  top: 0;
+  height: 100%;
+}
+
+#mdpdf-actions {
+  background: var(--md-panel);
+  border-bottom: 1px solid var(--md-line);
+  font-variant-numeric: tabular-nums;
+}
+
+#mdpdf-page { text-align: center; }
+
+/* Keep PDF.js's command targets and panels mounted, but expose only the
+   Radix toolbar. The panels are positioned below the measured tools row. */
+#toolbarContainer {
+  visibility: hidden;
+  padding: 0;
+}
+
+#toolbarContainer #toolbarViewer { justify-content: flex-start; }
+#toolbarViewerMiddle,
+#toolbarViewerLeft > .toolbarHorizontalGroup,
+#toolbarViewerRight > .hiddenMediumView,
+#toolbarViewer .toolbarButtonWithContainer > .toolbarButton {
+  display: none;
+}
+
+#toolbarViewer :is(.toolbarButtonWithContainer, #toolbarViewerRight, #toolbarViewerLeft, #editorModeButtons) {
+  position: static;
+  width: 0;
+  min-width: 0;
+}
+
+#toolbarViewer :is(#viewsManager, #findbar, .editorParamsToolbar, #secondaryToolbar, #signaturePropertiesPanel),
+#toolbarContainer #loadingBar {
+  visibility: visible;
+  --sidebar-bg-color: var(--md-panel);
+  --sidebar-border-color: var(--md-line);
+  --text-color: var(--md-text);
+  accent-color: var(--md-accent);
+}
+
+#toolbarViewer :is(.doorHanger, .doorHangerRight) {
+  /* Keep popup rows compact when the main toolbar wraps. */
+  --toolbar-height: 32px;
+  --menuitem-height: 28px;
+  inset-block-start: calc(100% + 6px);
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px var(--md-line), 0 8px 24px #0004;
+  font-family: var(--md-font);
+  font-size: 13px;
+
+  &::after, &::before { display: none; }
+}
+
+#toolbarViewer .doorHanger { inset-inline-start: 12px; }
+#toolbarViewer .doorHangerRight { inset-inline-end: 12px; }
+#toolbarViewer #findInput {
+  background: var(--md-control);
+  border: 1px solid var(--md-line);
+  color: var(--md-text);
+}
+
+#toolbarViewer #secondaryToolbar .toolbarButton {
+  font: 13px var(--md-font);
+  color: var(--md-text);
+}

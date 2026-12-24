@@ -1,0 +1,25 @@
+.file:not(:disabled), .image {
+  cursor: grab;
+}
+
+.file:not(:disabled):active, .image:active {
+  cursor: grabbing;
+}
+
+.images {
+  max-height: min(50vh, 320px);
+  overflow-y: auto;
+}
+
+.image {
+  flex: none;
+  justify-content: flex-start;
+  height: 52px;
+  text-align: left;
+}
+
+.image img {
+  width: 44px;
+  height: 36px;
+  object-fit: contain;
+}

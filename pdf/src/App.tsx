@@ -1,24 +1,69 @@
 // What md-pdf draws around pdf.js's viewer.
 
-import { AppTheme, TitleBar, useEvent } from "@aerogel/ui";
-import { AlertDialog, Button, Callout, Flex } from "@radix-ui/themes";
-import { ArrowLeft, LucideProvider } from "lucide-preact";
-import { useState } from "preact/hooks";
+import { ToolsButton } from "../../ui/ViewerControls";
+import { activePage, toggleTools, toolsOpen } from "./pdfjs";
+import { DesktopTheme } from "../../ui/DesktopTheme";
+import { TitleBar, useEvent } from "@aerogel/ui";
+import { AlertDialog, Button, Callout, Flex, IconButton } from "@radix-ui/themes";
+import { ArrowLeft, ExternalLink, LucideProvider, X } from "lucide-preact";
+import { useRef, useState } from "preact/hooks";
 import { closeFile, openDropped } from "./open";
+import { ExportMenu } from "./ExportMenu";
+import { Toolbar } from "./Toolbar";
 import { StartScreen } from "./StartScreen";
-import { name, question, title, toast } from "./state";
+import { name, question, start, title, toast } from "./state";
 import styles from "./App.module.css";
 
-const CloseFile = () => (
-  <Button id="mdpdf-close-btn" size="1" variant="soft" color="gray" title="Close file" onClick={closeFile}>
-    <ArrowLeft />
-    Close file
-  </Button>
-);
+function ReaderControls() {
+  const page = activePage.value;
+  if (!page || start.value) return null;
+  return (
+    <>
+      {toolsOpen.value && <ExportMenu />}
+      <ToolsButton expanded={toolsOpen.value} toggle={toggleTools} />
+    </>
+  );
+}
+
+function LinkView() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [url, setUrl] = useState<URL | null>(null);
+  useEvent(document, "click", (event: MouseEvent) => {
+    if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element
+      ? event.target.closest<HTMLAnchorElement>("#outerContainer a[rel~=nofollow][href]")
+      : null;
+    if (!link || !["http:", "https:"].includes(link.protocol)) return;
+    event.preventDefault();
+    setUrl(new URL(link.href));
+    dialog.current?.showModal();
+  });
+
+  return (
+    <dialog ref={dialog} className={styles.linkView} aria-label="Linked page" onClose={() => setUrl(null)}>
+      {url && <>
+        <Flex align="center" gap="3" p="2">
+          <Button id="mdpdf-link-close" size="1" onClick={() => dialog.current?.close()}>
+            <X /> Back to PDF
+          </Button>
+          <span className={styles.origin} title={url.href}>{url.origin}</span>
+          <Button asChild size="1" color="gray" variant="soft">
+            <a href={url.href} target="_blank" rel="noopener noreferrer" title="Open in browser">
+              <ExternalLink /> Open in browser
+            </a>
+          </Button>
+        </Flex>
+        <iframe title="Linked page" src={url.href} sandbox="allow-scripts allow-forms allow-same-origin"
+          referrerPolicy="no-referrer" />
+      </>}
+    </dialog>
+  );
+}
 
 function DropTarget() {
   const [over, setOver] = useState(false);
   useEvent(window, "dragover", (e: DragEvent) => {
+    if (!e.dataTransfer?.types.includes("Files") || e.dataTransfer.types.includes("downloadurl")) return;
     e.preventDefault();
     setOver(true);
   });
@@ -31,7 +76,7 @@ function DropTarget() {
       e.preventDefault();
       e.stopPropagation();
       setOver(false);
-      openDropped(e.dataTransfer!);
+      if (e.dataTransfer && !e.dataTransfer.types.includes("downloadurl")) openDropped(e.dataTransfer);
     },
     true,
   );
@@ -86,14 +131,23 @@ function Toast() {
 
 export function App({ container }: { container: HTMLElement }) {
   return (
-    <AppTheme style={{ minHeight: 0 }}>
+    <DesktopTheme style={{ minHeight: 0 }}>
       <LucideProvider size={16}>
-        <TitleBar title={title.value} start={name.value && <CloseFile />} />
+        <TitleBar title={title.value} start={name.value && (
+          <IconButton id="mdpdf-close-btn" size="1" variant="soft" color="gray"
+            title="Close file" aria-label="Close file" onClick={closeFile}>
+            <ArrowLeft />
+          </IconButton>
+        )}>
+          <ReaderControls />
+        </TitleBar>
+        {toolsOpen.value && activePage.value && !start.value && <Toolbar />}
+        <LinkView />
         <StartScreen />
         <DropTarget />
         <QuestionDialog container={container} />
         <Toast />
       </LucideProvider>
-    </AppTheme>
+    </DesktopTheme>
   );
 }
