@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT.parent / "ui" / "pwa"))
+sys.path.insert(0, str(ROOT.parent / "pwa"))
 from cdp import Cdp, free_port  # noqa: E402
 
 DIST = ROOT / "dist"  # the built app (make dist): the same files the installed app serves

@@ -1,7 +1,7 @@
 // Wallpaper panel: shows how the current image lands in each layout mode for a chosen resolution
 // and setter, and prints the command and autostart line.
 
-import { Button, Select, useEvent } from "@md/ui";
+import { Button, cx, Select, useEvent } from "@aerogel/ui";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { MODES, normalizeHexColor } from "/swaybg-math.js";
 import {
@@ -20,6 +20,8 @@ import {
 import { formatBytes } from "/imageinfo.js";
 import { screenResolution } from "/screen.js";
 import { decodeBitmap } from "/tiff.js";
+import { View, ViewBar } from "./View";
+import styles from "./WallpaperView.module.css";
 
 const PREFS = "mdw.";
 const PRESETS = [
@@ -154,19 +156,19 @@ function HeroPreview({ active, modeLabel, draw }: any) {
     (el: HTMLElement) => ({
       maxW: Math.max(240, Math.min((el.parentNode as HTMLElement).clientWidth - 40, 820)),
       maxH: Math.max(150, Math.min(window.innerHeight * 0.4, 420)),
-      frame: el.querySelector(".monitor-frame"),
+      frame: el.querySelector("[data-frame]"),
       canvas: el.querySelector("canvas"),
     }),
     draw,
   );
   return (
-    <div class="hero-frame-wrap" ref={root}>
-      <div id="hero-frame" class="monitor-frame">
+    <div class={styles.hero} ref={root}>
+      <div id="hero-frame" class={styles.monitor} data-frame>
         <canvas id="hero-canvas" />
       </div>
-      <div class="hero-caption">
+      <div class={styles.heroCaption}>
         <span id="hero-mode-label">{modeLabel}</span>
-        <span id="hero-output-label" class="muted">{`${draw.res.w}×${draw.res.h} output`}</span>
+        <span id="hero-output-label" class={styles.muted}>{`${draw.res.w}×${draw.res.h} output`}</span>
       </div>
     </div>
   );
@@ -180,7 +182,7 @@ function ModeCard({ info, option, backendLabel, selected, active, draw, onSelect
     (card: HTMLElement) => ({
       maxW: Math.max(80, card.clientWidth - 16),
       maxH: 90,
-      frame: card.querySelector(".mode-frame"),
+      frame: card.querySelector("[data-frame]"),
       canvas: card.querySelector("canvas"),
     }),
     draw,
@@ -191,7 +193,8 @@ function ModeCard({ info, option, backendLabel, selected, active, draw, onSelect
       type="button"
       data-mode={info.id}
       disabled={!option}
-      class={`mode-card${selected ? " active" : ""}`}
+      class={cx(styles.mode, selected && styles.active)}
+      aria-pressed={selected}
       title={
         option
           ? `${info.label}: ${info.desc} — ${backendLabel} ${option}`
@@ -199,11 +202,11 @@ function ModeCard({ info, option, backendLabel, selected, active, draw, onSelect
       }
       onClick={onSelect}
     >
-      <div class="mode-frame">
+      <div class={styles.modeFrame} data-frame>
         <canvas />
       </div>
-      <div class="mode-name">{info.label}</div>
-      <div class="mode-desc">{option || `not in ${backendLabel}`}</div>
+      <div class={styles.modeName}>{info.label}</div>
+      <div class={styles.modeOption}>{option || `not in ${backendLabel}`}</div>
     </button>
   );
 }
@@ -230,16 +233,16 @@ function CommandRow({ label, labelId, title, codeId, buttonId, buttonRef, text, 
     setTimeout(() => setCopied(""), 1200);
   };
   return (
-    <div class="cmd-row">
-      <span id={labelId} class="cmd-label" title={title}>
+    <div class={styles.commandRow}>
+      <span id={labelId} class={styles.commandLabel} title={title}>
         {label}
       </span>
       {children}
-      <code ref={code} id={codeId} class="cmd-code" tabIndex={0}>
+      <code ref={code} id={codeId} class={styles.commandCode} tabIndex={0}>
         {text}
       </code>
       <span ref={buttonRef}>
-        <Button id={buttonId} class={copied ? "btn-copy copied" : "btn-copy"} onClick={copy}>
+        <Button id={buttonId} class={cx(styles.copy, copied && styles.copied)} onClick={copy}>
           {copied || "Copy"}
         </Button>
       </span>
@@ -311,35 +314,35 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }: any) {
   });
 
   return (
-    <main id="view-wallpaper" class="view" hidden={!active}>
-      <div class="viewer-bar">
+    <View id="view-wallpaper" class={styles.view} active={active}>
+      <ViewBar>
         <Button id="btn-wp-back" variant="ghost" title="Back to the image (Esc)" onClick={onBack}>
           ← Image
         </Button>
-        <span id="wp-title" class="wp-title">
+        <span id="wp-title" class={styles.title}>
           {item?.name}
         </span>
-      </div>
-      <div id="wp-stage" class="wp-stage">
+      </ViewBar>
+      <div id="wp-stage" class={styles.stage}>
         <HeroPreview
           active={active && Boolean(item)}
           modeLabel={`${modeInfo.label} (${modeInfo.desc})`}
           draw={{ ...draw, mode }}
         />
-        <div id="meta-bar" class="meta-bar">
+        <div id="meta-bar" class={styles.pills}>
           {pills.map((text) => (
-            <span class="meta-pill">{text}</span>
+            <span class={styles.pill}>{text}</span>
           ))}
         </div>
-        <div id="warnings-bar" class="warnings-bar">
+        <div id="warnings-bar" class={styles.warnings}>
           {warnings({ item, loadError, mode, imageW, imageH }, res).map((w) => (
-            <div class={w.danger ? "banner banner-danger" : "banner"}>{w.text}</div>
+            <div class={cx(styles.banner, w.danger && styles.bannerDanger)}>{w.text}</div>
           ))}
         </div>
       </div>
 
-      <section class="modes-strip" aria-label="Wallpaper modes">
-        <div id="modes-grid" class="modes-grid">
+      <section class={styles.modes} aria-label="Wallpaper modes">
+        <div id="modes-grid" class={styles.modesGrid}>
           {MODES.map((m: any) => (
             <ModeCard
               key={m.id}
@@ -355,8 +358,8 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }: any) {
         </div>
       </section>
 
-      <section class="controls" aria-label="Output and setter">
-        <label class="field" title="Output size the layouts are drawn for (device pixels)">
+      <section class={styles.controls} aria-label="Output and setter">
+        <label class={styles.field} title="Output size the layouts are drawn for (device pixels)">
           <span>Resolution</span>
           <Select
             id="res-select"
@@ -373,8 +376,9 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }: any) {
             ]}
           />
         </label>
-        <div id="res-custom" class="custom-res" hidden={resKey !== "custom"}>
+        <div id="res-custom" class={styles.customSize} hidden={resKey !== "custom"}>
           <input
+            // onChangeCapture: preact/compat would turn onChange into onInput.
             ref={widthInput}
             id="res-w"
             type="number"
@@ -382,7 +386,7 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }: any) {
             max="16384"
             aria-label="Width"
             value={custom.w}
-            onChange={changeCustom}
+            onChangeCapture={changeCustom}
           />
           <span>×</span>
           <input
@@ -393,10 +397,10 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }: any) {
             max="16384"
             aria-label="Height"
             value={custom.h}
-            onChange={changeCustom}
+            onChangeCapture={changeCustom}
           />
         </div>
-        <label class="field" title="Wallpaper setter (installed ones are never run)">
+        <label class={styles.field} title="Wallpaper setter (installed ones are never run)">
           <span>Setter</span>
           <Select
             id="backend-select"
@@ -411,11 +415,11 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }: any) {
         </label>
         <label
           id="color-control"
-          class={`color-control field${fixedColor ? " disabled" : ""}`}
+          class={cx(styles.color, styles.field, fixedColor && styles.disabled)}
           title={colorHint(backend)}
         >
           <span>Colour</span>
-          <span class="color-inputs">
+          <span class={styles.colorInputs}>
             <input
               id="color-picker"
               type="color"
@@ -432,13 +436,13 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }: any) {
               aria-label="Background hex color"
               disabled={fixedColor}
               value={color}
-              onChange={(e) => setColor(e.currentTarget.value)}
+              onChangeCapture={(e) => setColor(e.currentTarget.value)}
             />
           </span>
         </label>
       </section>
 
-      <section class="command-panel">
+      <section class={styles.commands}>
         <CommandRow label="Command" codeId="cmd-shell" buttonId="copy-shell" buttonRef={copyShell} text={cmd.shell} />
         <CommandRow
           label="Autostart"
@@ -450,7 +454,7 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }: any) {
         >
           <Select
             id="env-select"
-            class="cmd-select"
+            class={styles.commandSelect}
             aria-label="Autostart / config environment"
             title="Where the snippet goes"
             value={env}
@@ -458,13 +462,13 @@ export function WallpaperView({ active, item, onBack, onPrev, onNext }: any) {
             options={ENVIRONMENTS.map((e: any) => ({ value: e.id, label: e.label }))}
           />
         </CommandRow>
-        <p id="cmd-note" class="cmd-note">
+        <p id="cmd-note" class={styles.commandNote}>
           <span dangerouslySetInnerHTML={{ __html: cmd.note }} />
           {cmd.extra.map((text: string) => (
-            <span class="cmd-note-extra">{` ${text}`}</span>
+            <span class={styles.commandNoteExtra}>{` ${text}`}</span>
           ))}
         </p>
       </section>
-    </main>
+    </View>
   );
 }

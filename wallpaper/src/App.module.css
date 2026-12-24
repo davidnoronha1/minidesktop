@@ -1,0 +1,20 @@
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  line-height: 1.4;
+}
+
+.dropHint {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border: 3px dashed var(--accent);
+  color: var(--text);
+  font-size: 20px;
+  pointer-events: none;
+}

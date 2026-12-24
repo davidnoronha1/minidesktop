@@ -1,7 +1,7 @@
 /* The popout panel under the bar. Everything is scoped to it: the bar's own rules differ. */
 .panel { position: fixed; top: 40px; overflow: hidden; transition: left 140ms ease-out, width 140ms ease-out, height 140ms ease-out; white-space: normal; background: var(--surface); border: 1px solid #45475a; border-radius: 10px;
 
-  /* MAX_HEIGHT in popout.js, less the border. */
+  /* MAX_HEIGHT in popout.ts, less the border. */
   .body { display: flex; flex-direction: column; max-height: 518px; }
   header { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 8px 10px 4px 14px; }
   h1, h2, strong { font-size: 14px; font-weight: normal; }
@@ -17,7 +17,7 @@
   .name, .sub { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .sub { color: #9399b2; margin-top: 2px; }
   .glyph { width: 22px; flex: none; text-align: center; }
-  button { display: inline-block; height: auto; border: 0; border-radius: 6px; background: #45475a; color: #cdd6f4; font: inherit; padding: 4px 10px; text-transform: none; cursor: pointer; }
+  button { border: 0; border-radius: 6px; background: #45475a; color: #cdd6f4; font: inherit; padding: 4px 10px; text-transform: none; cursor: pointer; }
   button:hover { background: #585b70; }
   button:disabled { opacity: 0.5; cursor: default; }
   button.primary { background: #89b4fa; color: #1e1e2e; }
@@ -44,6 +44,9 @@
   dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; padding: 0 6px; }
   dt { color: #9399b2; }
   dd { text-align: right; }
+
+  .warning { color: var(--warn); }
+  .critical { color: var(--danger); }
 
   /* The hover panel */
   main.stats { padding: 4px 12px; }

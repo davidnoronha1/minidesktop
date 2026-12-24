@@ -1,5 +1,7 @@
-import { Button, StartCard } from "@md/ui";
+import { Button, StartCard } from "@aerogel/ui";
 import { useRef } from "preact/hooks";
+import { View } from "./View";
+import styles from "./StartView.module.css";
 
 export function StartView({ active, recents, status, onOpenFile, onOpenFolder, onOpenRecent, onInputFolder }: any) {
   const input = useRef<HTMLInputElement>(null);
@@ -8,7 +10,7 @@ export function StartView({ active, recents, status, onOpenFile, onOpenFolder, o
     e.currentTarget.value = "";
   };
   return (
-    <main id="view-start" class="view" hidden={!active}>
+    <View id="view-start" class={styles.start} active={active}>
       <StartCard
         title="md-wallpaper"
         titleId="start-title"
@@ -26,10 +28,10 @@ export function StartView({ active, recents, status, onOpenFile, onOpenFolder, o
         recents={
           recents.length > 0 && (
             <div id="start-recent-wrap">
-              <ul id="start-recent" class="start-recent-list">
+              <ul id="start-recent" class={styles.recents}>
                 {recents.map((r: any) => (
                   <li key={r.id}>
-                    <Button class="recent-item" title={`Open ${r.name}`} onClick={() => onOpenRecent(r)}>
+                    <Button data-testid="recent" title={`Open ${r.name}`} onClick={() => onOpenRecent(r)}>
                       {r.name}
                     </Button>
                   </li>
@@ -40,12 +42,12 @@ export function StartView({ active, recents, status, onOpenFile, onOpenFolder, o
         }
         recentsTitle="Recent folders"
         error={
-          <p id="start-status" class="start-status" role="status">
+          <p id="start-status" class={styles.status} role="status">
             {status}
           </p>
         }
       >
-        <div class="start-fallback">
+        <div class={styles.fallback}>
           <Button id="start-choose" variant="ghost" onClick={() => input.current?.click()}>
             Choose folder…
           </Button>
@@ -58,16 +60,16 @@ export function StartView({ active, recents, status, onOpenFile, onOpenFolder, o
             aria-label="Folder of images"
             onChange={chooseFolder}
           />
-          <p class="muted">
+          <p class={styles.muted}>
             If Open folder… refuses a folder such as Downloads or your home folder, use this instead. It lists the
             images read-only and does not remember the folder.
           </p>
         </div>
-        <div id="drop-zone" class="drop-zone">
+        <div id="drop-zone" class={styles.dropZone}>
           <span>Drop an image or a folder here</span>
-          <span class="muted">Works from your file manager, on this page or while browsing</span>
+          <span class={styles.muted}>Works from your file manager, on this page or while browsing</span>
         </div>
       </StartCard>
-    </main>
+    </View>
   );
 }

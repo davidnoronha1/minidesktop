@@ -2,15 +2,12 @@
 // (from the launch queue, the file picker, drag and drop, or the recent list), read with
 // File.slice() for range loading and saved in place with createWritable().
 
-import "@md/ui/tokens.css";
-import "@md/ui/ui.css";
-import "./md-pdf.css";
-
-import { Button, Modal, StartCard, TitleBar, Toast } from "@md/ui";
-import { ensurePermission, idbStore, writeFile } from "@md/ui/storage";
+import { Button, cx, Modal, StartCard, TitleBar, Toast } from "@aerogel/ui";
+import { ensurePermission, idbStore, writeFile } from "@aerogel/ui/storage";
 import { render } from "preact";
 // @ts-expect-error vendored pdf.js module left external at build time
 import { PDFDataRangeTransport } from "./build/pdf.mjs";
+import styles from "./md-pdf.module.css";
 
 const RANGE_CHUNK_SIZE = 256 * 1024;
 const RECENT_LIMIT = 10;
@@ -134,7 +131,7 @@ async function addRecent(handle: FileSystemFileHandle) {
 
 function FileList({ id, items }: { id: string; items: Array<{ name: string; open: () => void }> }) {
   return (
-    <ul id={id} class="mdpdf-recent-list">
+    <ul id={id} class={styles.recentList}>
       {items.map((item) => (
         <li key={item.name}>
           <button type="button" title={item.name} onClick={item.open}>
@@ -155,19 +152,20 @@ function chooseDirectoryInput(e: any) {
 
 function OpenScreen({ visible, error, recent, folder }: typeof ui.open) {
   return (
-    <div id="mdpdf-open-screen" class={visible ? "" : "hidden"}>
+    <div id="mdpdf-open-screen" class={cx(styles.screen, !visible && "hidden")}>
       <StartCard
         title="md-pdf"
         subtitle="PDF viewer & annotator. Saves straight back to the file."
-        icon={<img src="/icon.svg" alt="" class="mdpdf-icon" />}
+        icon={<img src="/icon.svg" alt="" class={styles.icon} />}
+        recents={!folder && recent.length > 0 && <FileList id="mdpdf-recent-list" items={recent} />}
         error={
-          <div id="mdpdf-open-error" class={error ? "mdpdf-error" : "mdpdf-error hidden"}>
+          <div id="mdpdf-open-error" class={cx(styles.error, !error && "hidden")}>
             {error}
           </div>
         }
       >
         <div id="mdpdf-start-panel" class={folder ? "hidden" : ""}>
-          <div class="mdpdf-actions">
+          <div class={styles.actions}>
             <Button id="mdpdf-choose-btn" variant="primary" onClick={pickAndOpen}>
               Open file…
             </Button>
@@ -188,23 +186,17 @@ function OpenScreen({ visible, error, recent, folder }: typeof ui.open) {
               onChange={chooseDirectoryInput}
             />
           </div>
-          <p class="mdpdf-hint">or drop a PDF or a folder anywhere in this window</p>
-          {recent.length > 0 && (
-            <div class="ui-start-card__recents" id="mdpdf-recent-section">
-              <h2 class="ui-start-card__recents-title">Recent</h2>
-              <FileList id="mdpdf-recent-list" items={recent} />
-            </div>
-          )}
+          <p class={styles.hint}>or drop a PDF or a folder anywhere in this window</p>
         </div>
         <div id="mdpdf-folder-panel" class={folder ? "" : "hidden"}>
-          <div class="mdpdf-actions">
+          <div class={styles.actions}>
             <Button id="mdpdf-back-btn" onClick={backFromFolder}>
               Back
             </Button>
             <span id="mdpdf-folder-name">{folder?.name}</span>
           </div>
           <FileList id="mdpdf-folder-list" items={folder?.items ?? []} />
-          <p id="mdpdf-folder-empty" class={folder?.items.length === 0 ? "mdpdf-hint" : "mdpdf-hint hidden"}>
+          <p id="mdpdf-folder-empty" class={cx(styles.hint, folder?.items.length !== 0 && "hidden")}>
             No PDF files in this folder.
           </p>
         </div>
@@ -218,6 +210,7 @@ function App() {
   return (
     <>
       <TitleBar
+        class={styles.titlebar}
         title={windowTitle()}
         start={
           open && (
@@ -646,17 +639,17 @@ async function bootstrap() {
 
   window.addEventListener("dragover", (e) => {
     e.preventDefault();
-    document.body.classList.add("mdpdf-dragover");
+    document.body.classList.add(styles.dragover);
   });
   window.addEventListener("dragleave", (e) => {
-    if (e.relatedTarget === null) document.body.classList.remove("mdpdf-dragover");
+    if (e.relatedTarget === null) document.body.classList.remove(styles.dragover);
   });
   window.addEventListener(
     "drop",
     async (e) => {
       e.preventDefault();
       e.stopPropagation();
-      document.body.classList.remove("mdpdf-dragover");
+      document.body.classList.remove(styles.dragover);
       const item = [...(e.dataTransfer?.items ?? [])].find((i) => i.kind === "file");
       if (!item) return;
       let handle: any = null;

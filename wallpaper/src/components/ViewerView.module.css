@@ -1,0 +1,77 @@
+.separator {
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+  margin: 0 4px;
+}
+
+.info {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #0d0e13;
+}
+
+.stage.pannable {
+  cursor: grab;
+}
+
+.stage.panning {
+  cursor: grabbing;
+}
+
+.zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+}
+
+.zoom input {
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  width: 68px;
+}
+
+.cropFrame,
+.selection {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.cropFrame {
+  outline: 2px solid var(--accent);
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.6);
+}
+
+.selection {
+  border: 1px dashed #fff;
+  background: rgba(122, 162, 247, 0.2);
+}
+
+.image {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  user-select: none;
+}
+
+.error {
+  position: absolute;
+  inset: 0;
+  padding: 24px;
+  color: var(--danger-text);
+}

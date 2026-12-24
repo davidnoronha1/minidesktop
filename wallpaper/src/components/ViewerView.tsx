@@ -1,13 +1,15 @@
 // One image large: zoom and pan, full screen, and cropping a part of it into a wallpaper.
 
-import { Button, useEvent } from "@md/ui";
-import { writeFile } from "@md/ui/storage";
+import { Button, cx, useEvent } from "@aerogel/ui";
+import { writeFile } from "@aerogel/ui/storage";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { formatBytes } from "/imageinfo.js";
 import { screenResolution } from "/screen.js";
 import { decodeBitmap, isTiff, tiffDraw, tiffInfo } from "/tiff.js";
 import { TiffImage } from "./TiffImage";
 import { useZoomPan } from "./useZoomPan";
+import { View, ViewBar } from "./View";
+import styles from "./ViewerView.module.css";
 
 const NONE = { w: 0, h: 0, size: 0, src: "", item: null as any };
 
@@ -135,8 +137,8 @@ export function ViewerView({ active, item, hasPrev, hasNext, onPrev, onNext, onB
   else if (image.w) info = `${image.w}×${image.h} · ${formatBytes(image.size)}`;
 
   return (
-    <main id="view-viewer" class="view" hidden={!active}>
-      <div class="viewer-bar">
+    <View id="view-viewer" active={active}>
+      <ViewBar>
         <Button id="btn-to-grid" variant="ghost" title="Library (Esc)" onClick={onBack}>
           ← Library
         </Button>
@@ -146,7 +148,7 @@ export function ViewerView({ active, item, hasPrev, hasNext, onPrev, onNext, onB
         <Button id="btn-next" variant="icon" title="Next (→)" disabled={!hasNext} onClick={onNext}>
           ›
         </Button>
-        <span class="bar-sep" />
+        <span class={styles.separator} />
         <Button id="btn-fit" title="Fit to window (f)" onClick={zoom.fit}>
           Fit
         </Button>
@@ -159,7 +161,7 @@ export function ViewerView({ active, item, hasPrev, hasNext, onPrev, onNext, onB
         <Button id="btn-zoom-in" variant="icon" title="Zoom in (+)" onClick={() => zoom.zoomBy(1.25)}>
           +
         </Button>
-        <label class="zoom-field" title="Zoom (%)">
+        <label class={styles.zoom} title="Zoom (%)">
           <input
             id="zoom-input"
             type="number"
@@ -168,14 +170,15 @@ export function ViewerView({ active, item, hasPrev, hasNext, onPrev, onNext, onB
             step="10"
             aria-label="Zoom percent"
             value={zoom.percent}
-            onChange={(e) => zoom.setPercent(Number(e.currentTarget.value))}
+            // preact/compat turns onChange of a text or number input into onInput; the capture form it leaves alone.
+            onChangeCapture={(e) => zoom.setPercent(Number(e.currentTarget.value))}
           />
           %
         </label>
         <Button id="btn-fullscreen" title="Full screen (Shift+F)" onClick={toggleFullscreen}>
           Full screen
         </Button>
-        <span class="bar-sep" />
+        <span class={styles.separator} />
         <Button
           id="btn-crop"
           title="Frame part of the image for this screen (c)"
@@ -190,13 +193,14 @@ export function ViewerView({ active, item, hasPrev, hasNext, onPrev, onNext, onB
         <Button id="btn-to-wallpaper" variant="primary" title="Wallpaper layouts (w)" onClick={onLayouts}>
           Wallpaper layouts
         </Button>
-        <span id="viewer-info" class="viewer-info">
+        <span id="viewer-info" class={styles.info}>
           {info}
         </span>
-      </div>
-      <div id="viewer-stage" ref={stage} class={zoom.stageClass} {...zoom.handlers}>
+      </ViewBar>
+      <div id="viewer-stage" ref={stage} class={cx(styles.stage, zoom.pannable && styles.pannable, zoom.panning && styles.panning)} {...zoom.handlers}>
         <img
           id="viewer-img"
+          class={styles.image}
           alt=""
           draggable={false}
           src={image.src || undefined}
@@ -213,17 +217,17 @@ export function ViewerView({ active, item, hasPrev, hasNext, onPrev, onNext, onB
             onError={(err: any) => setError(`Cannot display ${item.name}: ${err.message}`)}
           />
         )}
-        <div id="viewer-frame" class="crop-frame" hidden={!zoom.frameStyle} style={zoom.frameStyle || {}} />
+        <div id="viewer-frame" class={styles.cropFrame} hidden={!zoom.frameStyle} style={zoom.frameStyle || {}} />
         <div
           id="viewer-selection"
-          class="zoom-selection"
+          class={styles.selection}
           hidden={!zoom.selectionStyle}
           style={zoom.selectionStyle || {}}
         />
-        <div id="viewer-error" class="status-msg" hidden={!error}>
+        <div id="viewer-error" class={styles.error} hidden={!error}>
           {error}
         </div>
       </div>
-    </main>
+    </View>
   );
 }

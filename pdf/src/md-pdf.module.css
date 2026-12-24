@@ -1,20 +1,20 @@
-/* md-pdf: layout around pdf.js and the open screen. Tokens and components are in @md/ui. */
+/* md-pdf: layout around pdf.js and the open screen. Tokens and components are in @aerogel/ui. */
 
-#mdpdf-ui > .ui-titlebar {
+.titlebar {
   position: fixed;
   inset: 0 0 auto;
   height: var(--ui-titlebar-h);
   z-index: 9100;
 }
 
-body > #outerContainer {
+body > :global(#outerContainer) {
   position: relative;
   top: var(--ui-titlebar-h);
   height: calc(100% - var(--ui-titlebar-h));
 }
 
 /* pdf.js's viewer.css has the `.hidden` rule the panels here use. */
-#mdpdf-open-screen {
+.screen {
   position: fixed;
   inset: var(--ui-titlebar-h) 0 0;
   z-index: 9000;
@@ -26,25 +26,25 @@ body > #outerContainer {
   font-family: var(--font);
 }
 
-.mdpdf-icon {
+.icon {
   width: 36px;
   height: 36px;
 }
 
-.mdpdf-actions {
+.actions {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
 }
 
-.mdpdf-hint {
+.hint {
   font-size: 12px;
   color: var(--muted);
   margin: 8px 0 0;
 }
 
-.mdpdf-error {
+.error {
   margin-top: 4px;
   padding: 8px 10px;
   border-radius: var(--radius);
@@ -55,7 +55,7 @@ body > #outerContainer {
   word-break: break-word;
 }
 
-.mdpdf-recent-list {
+.recentList {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -66,7 +66,7 @@ body > #outerContainer {
   overflow-y: auto;
 }
 
-.mdpdf-recent-list button {
+.recentList button {
   width: 100%;
   text-align: left;
   background: transparent;
@@ -82,13 +82,13 @@ body > #outerContainer {
   text-overflow: ellipsis;
 }
 
-.mdpdf-recent-list button:hover {
+.recentList button:hover {
   background: var(--surface-2);
   border-color: var(--border);
 }
 
 /* Subtle drop indicator */
-body.mdpdf-dragover::after {
+.dragover::after {
   content: "Drop PDF to open";
   position: fixed;
   inset: 12px;

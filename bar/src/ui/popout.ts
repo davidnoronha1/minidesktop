@@ -1,6 +1,6 @@
 // The popout panel under the right end of the bar, one at a time.
 
-import { effect, signal } from "@md/ui/signals";
+import { effect, signal } from "@aerogel/ui/signals";
 import { command, sendAction, state } from "./common";
 
 const BAR = 34;
@@ -124,12 +124,12 @@ export function watchPanels() {
     closeSoon();
   });
   window.addEventListener("pointerdown", (e) => {
-    if (shown.peek() && !(e.target as Element)?.closest(".panel, [data-readout]")) show(null);
+    if (shown.peek() && !(e.target as Element)?.closest("[data-panel], [data-readout]")) show(null);
   });
   const release = (e: PointerEvent) => {
     if (!dragging) return;
     dragging = false;
-    if (!(e.target as Element)?.closest?.(".panel:hover")) closeSoon();
+    if (!(e.target as Element)?.closest?.("[data-panel]:hover")) closeSoon();
   };
   window.addEventListener("pointerup", release);
   window.addEventListener("pointercancel", release);

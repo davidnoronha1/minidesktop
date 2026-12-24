@@ -1,28 +1,18 @@
-/* md-dialog layout. Tokens, buttons, inputs, progress bar and title bar are in @md/ui. */
-
-html, body {
-  margin: 0;
-  padding: 0;
-  height: 100%;
+html,
+body {
   overflow: hidden;
-  background: var(--bg);
-  color: var(--text);
-  font: 14px/1.4 var(--font);
+  font-size: 14px;
+  line-height: 1.4;
   user-select: none;
 }
 
-body {
-  display: flex;
-  flex-direction: column;
-}
-
-#app {
+:global(#app) {
   display: flex;
   flex-direction: column;
   height: 100%;
 }
 
-#content {
+.content {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
@@ -31,7 +21,7 @@ body {
   min-height: 0;
 }
 
-#main {
+.main {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
@@ -39,7 +29,7 @@ body {
   min-height: 0;
 }
 
-.msg-row {
+.messageRow {
   display: flex;
   align-items: flex-start;
   gap: 14px;
@@ -60,9 +50,10 @@ body {
 }
 
 .icon.warn { background: var(--warn); }
+
 .icon.error { background: var(--danger); }
 
-.msg-text {
+.messageText {
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
@@ -76,34 +67,20 @@ body {
   word-break: break-word;
 }
 
-input[type="text"],
-input[type="password"],
-select {
-  box-sizing: border-box;
+.main :is(input:not([type="checkbox"]), select) {
   width: 100%;
-  min-width: 0;
   padding: 7px 10px;
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
   background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  outline: none;
 }
 
-input:focus, select:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.form-grid {
+.form {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 8px 12px;
   align-items: center;
 }
 
-.form-grid label {
+.form label {
   white-space: nowrap;
 }
 
@@ -114,18 +91,17 @@ input:focus, select:focus {
   flex: 0 0 auto;
 }
 
-/* File browser */
-.fb-toolbar {
+.toolbar {
   display: flex;
   gap: 6px;
   align-items: center;
 }
 
-.fb-toolbar input[type="text"] {
+.toolbar input:not([type="checkbox"]) {
   flex: 1 1 auto;
 }
 
-.fb-subbar {
+.subbar {
   display: flex;
   gap: 10px;
   align-items: center;
@@ -133,13 +109,13 @@ input:focus, select:focus {
   color: var(--muted);
 }
 
-.fb-subbar input[type="text"] {
+.subbar input:not([type="checkbox"]) {
   flex: 1 1 auto;
   padding: 5px 8px;
   font-size: 13px;
 }
 
-.fb-subbar label {
+.subbar label {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -147,7 +123,7 @@ input:focus, select:focus {
   cursor: pointer;
 }
 
-.fb-list {
+.list {
   flex: 1 1 auto;
   min-height: 160px;
   border: 1px solid var(--border);
@@ -157,7 +133,7 @@ input:focus, select:focus {
   font-size: 13px;
 }
 
-.fb-row {
+.row {
   display: grid;
   grid-template-columns: 20px 1fr auto;
   gap: 8px;
@@ -166,40 +142,41 @@ input:focus, select:focus {
   cursor: pointer;
 }
 
-.fb-row:hover { background: var(--surface-2); }
-.fb-row.selected { background: var(--accent-soft); }
+.row:hover { background: var(--surface-2); }
 
-.fb-name {
+.row.selected { background: var(--accent-soft); }
+
+.name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.fb-size {
+.size {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 
-.fb-save-row {
+.saveRow {
   display: flex;
   gap: 8px;
   align-items: center;
 }
 
-.fb-save-row label {
+.saveRow label {
   white-space: nowrap;
   font-size: 13px;
   color: var(--muted);
 }
 
-.fb-error {
+.problem {
   color: var(--danger);
   font-size: 12px;
   min-height: 1em;
 }
 
-.confirm-bar {
+.confirm {
   padding: 8px 10px;
   border-radius: var(--radius);
   border: 1px solid var(--warn-border);

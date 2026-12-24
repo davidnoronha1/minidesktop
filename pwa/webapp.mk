@@ -45,7 +45,7 @@ install: build aerogel-build
 	@test -x "$(CHROMIUM)" || { echo "$(NAME): Chromium not found at $(CHROMIUM); set CHROMIUM=..." >&2; exit 1; }
 	APP_ID=$$("$(AEROGEL)" install-pwa --dir dist --port $(PORT) --profile "$(WEBAPPS)" --browser "$(CHROMIUM)") && \
 	install -d "$(BINDIR)" "$(DESKTOPDIR)" "$(ICONDIR)" && \
-	sed -e "s|@NAME@|$(NAME)|g" -e "s|@ENV_PREFIX@|$(ENV_PREFIX)|g" -e "s|@APP_ID@|$$APP_ID|" -e "s|@PROFILE@|$(WEBAPPS)|" -e "s|@CHROMIUM@|$(CHROMIUM)|" ../ui/pwa/launcher.in > "$(BINDIR)/$(NAME)" && \
+	sed -e "s|@NAME@|$(NAME)|g" -e "s|@ENV_PREFIX@|$(ENV_PREFIX)|g" -e "s|@APP_ID@|$$APP_ID|" -e "s|@PROFILE@|$(WEBAPPS)|" -e "s|@CHROMIUM@|$(CHROMIUM)|" ../pwa/launcher.in > "$(BINDIR)/$(NAME)" && \
 	chmod 755 "$(BINDIR)/$(NAME)" && \
 	install -m 644 $(NAME).desktop "$(DESKTOPDIR)/$(NAME).desktop" && \
 	install -m 644 web/icon.svg "$(ICONDIR)/$(NAME).svg" && \

@@ -1,6 +1,6 @@
 # Unified UI Plan: `aerogel` + `minidesktop`
 
-> Status: Draft (2026-12-23)
+> Status: Done, with one change: the package is `@aerogel/ui` in `aerogel/ui`, so that aerogel depends on nothing outside itself, and each component has its own CSS module. Paths below predate that.
 > Scope: Unify all web-based UIs across `aerogel` (`diskspace`, `gsnode`) and `minidesktop` (`bar`, `dialog`, `pdf`, `wallpaper`) onto **one Preact + JSX/TSX component package and one design-token stylesheet**, retiring the temporary zero-build `htm` setup.
 
 ---

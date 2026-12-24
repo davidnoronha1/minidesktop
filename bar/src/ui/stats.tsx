@@ -2,6 +2,7 @@
 
 import { useState } from "preact/hooks";
 import { state } from "./common";
+import styles from "./panel.module.css";
 
 const gib = (bytes: number) =>
   bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GiB` : `${Math.round(bytes / 1024 ** 2)} MiB`;
@@ -21,7 +22,7 @@ function Graph({ values, points, seconds, onPick }: any) {
   };
   return (
     <svg
-      class="graph"
+      class={styles.graph}
       viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
       preserveAspectRatio="none"
       onMouseMove={(e) => {
@@ -31,14 +32,14 @@ function Graph({ values, points, seconds, onPick }: any) {
       }}
       onMouseLeave={() => pick(null)}
     >
-      <line class="grid" x1="0" x2={WIDTH} y1={y(50)} y2={y(50)} />
+      <line class={styles.grid} x1="0" x2={WIDTH} y1={y(50)} y2={y(50)} />
       {values.length > 1 && (
         <>
-          <polygon class="area" points={`${x(0)},${HEIGHT} ${line} ${WIDTH},${HEIGHT}`} />
-          <polyline class="line" points={line} />
+          <polygon class={styles.area} points={`${x(0)},${HEIGHT} ${line} ${WIDTH},${HEIGHT}`} />
+          <polyline class={styles.line} points={line} />
         </>
       )}
-      {at !== null && <line class="cursor" x1={x(at)} x2={x(at)} y1="0" y2={HEIGHT} />}
+      {at !== null && <line class={styles.cursor} x1={x(at)} x2={x(at)} y1="0" y2={HEIGHT} />}
     </svg>
   );
 }
@@ -49,23 +50,23 @@ function Card({ kind, title, detail, data, rows, format }: any) {
   const now = values.at(-1) ?? 0;
   const max = rows?.[0]?.value ?? 1;
   return (
-    <section class={kind}>
+    <section class={styles[kind]}>
       <h2>
         {title}
-        <span class="detail">{picked ? `${picked.ago} s ago` : detail}</span>
+        <span class={styles.detail}>{picked ? `${picked.ago} s ago` : detail}</span>
         <strong>{picked ? picked.value : now}%</strong>
       </h2>
       <Graph values={values} points={data.points} seconds={data.seconds} onPick={setPicked} />
       <ol>
         {rows === null
           ? [0, 1, 2, 3, 4].map((i) => (
-              <li key={i} class="waiting">
+              <li key={i} class={styles.waiting}>
                 …
               </li>
             ))
           : rows.map((row: any) => (
               <li key={row.name} style={`--share: ${(row.value / max) * 100}%`}>
-                <span class="grow name">
+                <span class={`${styles.grow} ${styles.name}`}>
                   {row.name}
                   {row.count > 1 && <i> ×{row.count}</i>}
                 </span>
@@ -115,7 +116,7 @@ function cardProps(kind: string, { totals, top, cores, gpu }: any) {
 export function Stats({ kind }: { kind: string }) {
   const data = state.activity.value ?? empty;
   return (
-    <main class="stats">
+    <main class={styles.stats}>
       <Card {...cardProps(kind, data)} data={data} />
     </main>
   );

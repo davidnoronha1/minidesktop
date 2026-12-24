@@ -26,7 +26,7 @@ all: build
 build dist:
 	sh scripts/build_dist.sh
 
-include $(CURDIR)/../ui/pwa/webapp.mk
+include $(CURDIR)/../pwa/webapp.mk
 
 # End-to-end tests in headless Chromium, in temporary HOME and XDG directories.
 test: build aerogel-build

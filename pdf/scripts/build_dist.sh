@@ -107,6 +107,6 @@ COUNT=$(wc -l < "$TMP/assets.txt" | tr -d ' ')
 # sw.js: the manifest inlined as JSON.
 MANIFEST_JSON=$(awk 'NR > 1 { printf ", " } { printf "\"%s\"", $0 }' "$TMP/assets.txt")
 MANIFEST_JSON="{\"cache\": \"$CACHE\", \"assets\": [$MANIFEST_JSON]}"
-replace_text "$ROOT/../ui/pwa/sw.js" "__MANIFEST__" "$MANIFEST_JSON" > "$DIST/sw.js" || die "__MANIFEST__ missing from sw.js"
+replace_text "$ROOT/../pwa/sw.js" "__MANIFEST__" "$MANIFEST_JSON" > "$DIST/sw.js" || die "__MANIFEST__ missing from sw.js"
 
 echo "Assembled $DIST: $COUNT cached assets, cache $CACHE"

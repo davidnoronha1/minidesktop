@@ -1,0 +1,10 @@
+.group { display: flex; gap: 4px; }
+.group:last-of-type { justify-content: flex-end; }
+.group button { display: flex; align-items: center; height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; }
+.group button:hover { background: var(--surface-hover); }
+.group button.active { background: var(--accent); color: var(--accent-text); }
+.group img { width: 18px; height: 18px; }
+.device { margin-left: 8px; }
+.stat b { display: inline-block; min-width: 4ch; font-weight: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.group .warning { color: var(--warn); }
+.group .critical { color: var(--danger); }

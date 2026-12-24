@@ -2,13 +2,11 @@
 // result over /_md/* (see dialog.zig); progress updates arrive over the aerogel bridge, and the
 // file chooser browses with aerogel's built-in fs_* functions.
 
-import "@md/ui/tokens.css";
-import "@md/ui/ui.css";
-import "./dialog.css";
-
-import { Button, Input, TitleBar } from "@md/ui";
+import "@aerogel/ui/base.css";
+import { Button, cx, Input, ProgressBar, Select, TitleBar } from "@aerogel/ui";
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import styles from "./dialog.module.css";
 
 const rpcToken = new URLSearchParams(location.search).get("k") || "";
 
@@ -61,7 +59,7 @@ const cancel = () => finish("/_md/cancel", {});
 const stripMnemonic = (s: string) => s.replace(/_/g, "");
 
 function Buttons({ children }: { children: any }) {
-  return <div class="buttons">{children}</div>;
+  return <div class={styles.buttons} data-testid="buttons">{children}</div>;
 }
 
 function CancelButton({ label = "Cancel" }: { label?: string }) {
@@ -92,10 +90,10 @@ function Message({ spec }: { spec: any }) {
   submit = () => finishOk();
   return (
     <>
-      <div id="main">
-        <div class="msg-row">
-          <div class={`icon ${kind}`}>{glyph}</div>
-          <p class="msg-text">{spec.text || ""}</p>
+      <div class={styles.main}>
+        <div class={styles.messageRow}>
+          <div class={cx(styles.icon, styles[kind])}>{glyph}</div>
+          <p class={styles.messageText}>{spec.text || ""}</p>
         </div>
       </div>
       <Buttons>
@@ -123,8 +121,8 @@ function Entry({ spec }: { spec: any }) {
   submit = () => finishOk([main.current!.querySelector("input")!.value]);
   return (
     <>
-      <div id="main" ref={main}>
-        {label && <p class="label">{label}</p>}
+      <div class={styles.main} ref={main}>
+        {label && <p class={styles.label}>{label}</p>}
         <Field secret={isPassword || spec.hide_text} initial={isPassword ? "" : spec.entry_text || ""} focus />
       </div>
       <Buttons>
@@ -141,15 +139,11 @@ function Progress({ spec }: { spec: any }) {
   const { percent, text, done } = app.progress;
   const pulsate = spec.pulsate && !done;
   submit = done ? () => finishOk() : null;
-  const pct = Math.max(0, Math.min(100, percent));
-  // Preserve .progress-track / .progress-fill class names relied on by tests/e2e.py.
   return (
     <>
-      <div id="main">
-        <p class="label">{text ?? (spec.text || "Running...")}</p>
-        <div class={pulsate ? "ui-progress-track progress-track pulsate" : "ui-progress-track progress-track"}>
-          <div class="ui-progress-fill progress-fill" style={pulsate ? undefined : { width: `${pct}%` }} />
-        </div>
+      <div class={styles.main}>
+        <p class={styles.label} data-testid="progress-text">{text ?? (spec.text || "Running...")}</p>
+        <ProgressBar value={percent} pulsate={Boolean(pulsate)} />
       </div>
       <Buttons>
         {!spec.no_cancel && <CancelButton />}
@@ -165,26 +159,23 @@ function Forms({ spec }: { spec: any }) {
   const main = useRef<HTMLDivElement>(null);
   submit = () =>
     finishOk(
-      [...main.current!.querySelectorAll<HTMLInputElement | HTMLSelectElement>(".form-grid :is(input, select)")].map(
+      [...main.current!.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")].map(
         (c) => c.value,
       ),
     );
   return (
     <>
-      <div id="main" ref={main}>
-        {spec.text && <p class="label">{spec.text}</p>}
-        <div class="form-grid">
+      <div class={styles.main} ref={main}>
+        {spec.text && <p class={styles.label}>{spec.text}</p>}
+        <div class={styles.form} data-testid="form">
           {(spec.form_fields || []).map((field: any, i: number) => (
             <>
               <label for={`f_${i}`}>{field.label}</label>
               {field.kind === "combo" ? (
-                <select id={`f_${i}`} class="ui-select">
-                  {(field.combo_values || []).map((v: string) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  id={`f_${i}`}
+                  options={(field.combo_values || []).map((v: string) => ({ value: v, label: v }))}
+                />
               ) : (
                 <Field id={`f_${i}`} secret={field.kind === "password"} focus={i === 0} />
               )}
@@ -373,8 +364,8 @@ function FileSelection({ spec }: { spec: any }) {
 
   return (
     <>
-      <div id="main">
-        <div class="fb-toolbar">
+      <div class={styles.main}>
+        <div class={styles.toolbar}>
           <Button onClick={() => dir.parent && navigate(dir.parent)}>Up</Button>
           <Button onClick={() => navigate(home.current)}>Home</Button>
           <Input
@@ -386,7 +377,7 @@ function FileSelection({ spec }: { spec: any }) {
           />
           <Button onClick={() => navigate(pathText.trim())}>Go</Button>
         </div>
-        <div class="fb-subbar">
+        <div class={styles.subbar}>
           <Input
             type="text"
             placeholder="Filter..."
@@ -406,25 +397,26 @@ function FileSelection({ spec }: { spec: any }) {
           </label>
           {spec.save && <Button onClick={() => setPrompt({ mkdir: true })}>New folder</Button>}
         </div>
-        <div class="fb-list">
+        <div class={styles.list} data-testid="files">
           {visible.map((entry, idx) => {
             const isDir = entry.kind === "directory";
             return (
               <div
                 key={entry.name}
-                class={selected.has(joinPath(dir.path, entry.name)) ? "fb-row selected" : "fb-row"}
+                class={cx(styles.row, selected.has(joinPath(dir.path, entry.name)) && styles.selected)}
+                data-testid="file"
                 onClick={(ev) => click(ev, entry, idx)}
                 onDblClick={() => open(entry)}
               >
                 <span>{isDir ? "▸" : ""}</span>
-                <span class="fb-name">{entry.name}</span>
-                <span class="fb-size">{isDir ? "" : formatSize(entry.size)}</span>
+                <span class={styles.name} data-testid="file-name">{entry.name}</span>
+                <span class={styles.size}>{isDir ? "" : formatSize(entry.size)}</span>
               </div>
             );
           })}
         </div>
         {spec.save && (
-          <div class="fb-save-row">
+          <div class={styles.saveRow}>
             <label>Name:</label>
             <Input
               type="text"
@@ -440,7 +432,7 @@ function FileSelection({ spec }: { spec: any }) {
         )}
         <div>
           {prompt?.overwrite && (
-            <div class="confirm-bar">
+            <div class={styles.confirm} data-testid="confirm">
               <span>"{prompt.name}" already exists. Overwrite?</span>
               <Button variant="primary" onClick={() => finishOk([prompt.overwrite])}>
                 Overwrite
@@ -448,7 +440,7 @@ function FileSelection({ spec }: { spec: any }) {
             </div>
           )}
           {prompt?.mkdir && (
-            <div class="fb-save-row">
+            <div class={styles.saveRow}>
               <Field placeholder="New folder name" focus onKeyDown={mkdirKey} />
               <Button
                 variant="primary"
@@ -460,7 +452,7 @@ function FileSelection({ spec }: { spec: any }) {
             </div>
           )}
         </div>
-        <div class="fb-error">{error}</div>
+        <div class={styles.problem}>{error}</div>
       </div>
       <Buttons>
         <CancelButton />
@@ -490,10 +482,10 @@ function App() {
   return (
     <>
       <TitleBar title={spec?.title || "md-dialog"} onClose={cancel} />
-      <div id="content">
+      <div class={styles.content}>
         {error ? (
           <>
-            <div id="main">md-dialog error: {error}</div>
+            <div class={styles.main}>md-dialog error: {error}</div>
             <Buttons>
               <Button variant="primary" onClick={cancel}>
                 Close

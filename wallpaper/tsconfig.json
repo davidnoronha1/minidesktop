@@ -10,8 +10,6 @@
     "allowJs": true,
     "checkJs": false,
     "paths": {
-      "@md/ui": ["../ui/src/index.ts"],
-      "@md/ui/*": ["../ui/src/*"],
       "/backends.js": ["./web/backends.js"],
       "/imageinfo.js": ["./web/imageinfo.js"],
       "/screen.js": ["./web/screen.js"],

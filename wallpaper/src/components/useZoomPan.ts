@@ -1,6 +1,6 @@
 // Zoom and pan of an image in a stage.
 
-import { useEvent } from "@md/ui";
+import { useEvent } from "@aerogel/ui";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 const MIN_ZOOM = 0.002;
@@ -125,7 +125,8 @@ export function useZoomPan(stageRef: any, natural: any) {
 
   return {
     handlers,
-    stageClass: `viewer-stage${pannable ? " pannable" : ""}${drag ? " panning" : ""}`,
+    pannable,
+    panning: Boolean(drag),
     imageStyle: natural.w
       ? place(width, height, (stage.w - width) / 2 + current.pan.x, (stage.h - height) / 2 + current.pan.y)
       : {},

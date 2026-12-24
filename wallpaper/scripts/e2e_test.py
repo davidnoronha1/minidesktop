@@ -81,7 +81,7 @@ window.showOpenFilePicker = async () => {{
 
 
 def card_names(chrome):
-    return chrome.evaluate("[...document.querySelectorAll('.thumb-card')].map(c => c.querySelector('.thumb-name').textContent)")
+    return chrome.evaluate("[...document.querySelectorAll('[data-testid=thumb]')].map(c => c.querySelector('[data-testid=thumb-name]').textContent)")
 
 
 def run_library(site, top, sub):
@@ -94,39 +94,39 @@ def run_library(site, top, sub):
 
         chrome.evaluate("document.getElementById('start-folder').click()")
         n_top = len(top) + 1  # plus broken.png
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="folder listing")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb]').length === {n_top}", what="folder listing")
         names = card_names(chrome)
         check(len(names) == n_top and not any(n.startswith(".") for n in names), f"lists {n_top} top-level images, hidden files skipped")
         check(not any("nested" in n for n in names), "subfolder images are hidden until Subfolders is on")
 
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card canvas:not([hidden])').length === {len(top)}", what="thumbnails")
-        chrome.wait_for("[...document.querySelectorAll('.thumb-ph')].some(p => p.textContent === 'Cannot preview')", what="undecodable card")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb] canvas:not([hidden])').length === {len(top)}", what="thumbnails")
+        chrome.wait_for("[...document.querySelectorAll('[data-testid=thumb-placeholder]')].some(p => p.textContent === 'Cannot preview')", what="undecodable card")
         check(True, "decodable images get thumbnails; the broken file says Cannot preview")
         dims = chrome.wait_for(
-            "(() => { const c = [...document.querySelectorAll('.thumb-card')].find(c => c.querySelector('.thumb-name').textContent.startsWith('landscape')); const d = c && c.querySelector('.thumb-dims').textContent; return d && d !== '—' ? d : false; })()",
+            "(() => { const c = [...document.querySelectorAll('[data-testid=thumb]')].find(c => c.querySelector('[data-testid=thumb-name]').textContent.startsWith('landscape')); const d = c && c.querySelector('[data-testid=thumb-dims]').textContent; return d && d !== '—' ? d : false; })()",
             what="landscape dims",
         )
         check(dims == "1920×1080", f"grid shows header dimensions: {dims}")
 
         chrome.evaluate("document.getElementById('chk-recursive').click()")
         n_rec = n_top + len(sub)
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_rec}", what="recursive listing")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb]').length === {n_rec}", what="recursive listing")
         check(any("subfolder" in n or "nested" in n for n in card_names(chrome)), "Subfolders reveals nested images")
         chrome.evaluate("document.getElementById('chk-recursive').click()")
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="back to top level")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb]').length === {n_top}", what="back to top level")
         chrome.screenshot(DOCS / "grid.png")
 
         # Reload: the start page offers the remembered folder; one click reopens it.
         chrome.navigate(site.url)
-        chrome.wait_for("document.getElementById('view-start').hidden === false && document.querySelectorAll('#start-recent .recent-item').length === 1", what="recent folder on start page")
+        chrome.wait_for("document.getElementById('view-start').hidden === false && document.querySelectorAll('#start-recent [data-testid=recent]').length === 1", what="recent folder on start page")
         check(True, "remembered folder is offered on the start page after reload")
-        chrome.evaluate("document.querySelector('#start-recent .recent-item').click()")
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="recent folder reopens")
+        chrome.evaluate("document.querySelector('#start-recent [data-testid=recent]').click()")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb]').length === {n_top}", what="recent folder reopens")
         check(True, "clicking the recent folder reopens it without the picker")
 
         # Viewer.
         landscape_idx = card_names(chrome).index("landscape-1920x1080.png")
-        chrome.evaluate(f"document.querySelectorAll('.thumb-card')[{landscape_idx}].click()")
+        chrome.evaluate(f"document.querySelectorAll('[data-testid=thumb]')[{landscape_idx}].click()")
         chrome.wait_for("document.getElementById('view-viewer').hidden === false && document.getElementById('viewer-img').complete && document.getElementById('viewer-img').naturalWidth === 1920", what="viewer image")
         info = chrome.evaluate("document.getElementById('viewer-info').textContent")
         check("1920×1080" in info, f"viewer shows natural size and file size: {info!r}")
@@ -167,10 +167,10 @@ def run_library(site, top, sub):
 
         # Back to the folder (now a remembered one) for the rest.
         chrome.navigate(site.url)
-        chrome.wait_for("document.querySelectorAll('#start-recent .recent-item').length === 1", what="start page after crop")
-        chrome.evaluate("document.querySelector('#start-recent .recent-item').click()")
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="library again")
-        chrome.evaluate(f"document.querySelectorAll('.thumb-card')[{landscape_idx}].click()")
+        chrome.wait_for("document.querySelectorAll('#start-recent [data-testid=recent]').length === 1", what="start page after crop")
+        chrome.evaluate("document.querySelector('#start-recent [data-testid=recent]').click()")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb]').length === {n_top}", what="library again")
+        chrome.evaluate(f"document.querySelectorAll('[data-testid=thumb]')[{landscape_idx}].click()")
         chrome.wait_for("document.getElementById('view-viewer').hidden === false && document.getElementById('viewer-img').naturalWidth === 1920", what="viewer again")
         press(chrome, "ArrowRight", "ArrowRight", 39)
         want = f"{landscape_idx + 2} / {n_top}"
@@ -187,14 +187,14 @@ def run_library(site, top, sub):
         label = chrome.evaluate("document.getElementById('res-select').selectedOptions[0].textContent")
         check(label.startswith("This screen · "), f"resolution label: {label}")
         check(chrome.evaluate("document.getElementById('backend-select').value") == "swaybg", "setter defaults to swaybg")
-        check(chrome.evaluate("document.querySelectorAll('.mode-card').length") == 6, "six layout cards")
+        check(chrome.evaluate("document.querySelectorAll('[data-mode]').length") == 6, "six layout cards")
         screen_size = chrome.evaluate("`${Math.round(screen.width * (window.devicePixelRatio || 1))}×${Math.round(screen.height * (window.devicePixelRatio || 1))}`")
         check(label == f"This screen · {screen_size}", f"'this screen' is the page's screen size x devicePixelRatio: {label} vs {screen_size}")
         check(f"Output {screen_size}" in chrome.evaluate("document.getElementById('meta-bar').textContent"), "output pill shows the screen size")
         conf = chrome.evaluate("document.getElementById('cmd-config').textContent")
         check(conf.startswith('spawn-at-startup "sh" "-c"'), f"niri autostart wraps the $HOME path in sh: {conf[:40]}")
 
-        chrome.evaluate("document.querySelector('.mode-card[data-mode=tile]').click()")
+        chrome.evaluate("document.querySelector('[data-mode=tile]').click()")
         check("-m tile" in chrome.evaluate("document.getElementById('cmd-shell').textContent"), "clicking Tile updates the command")
         press(chrome, "3", "Digit3", 51)
         check("-m stretch" in chrome.evaluate("document.getElementById('cmd-shell').textContent"), "key 3 selects Stretch")
@@ -211,7 +211,7 @@ def run_library(site, top, sub):
         press(chrome, "Escape", "Escape", 27)
         chrome.wait_for("document.getElementById('view-viewer').hidden === false", what="Esc to viewer")
         press(chrome, "Escape", "Escape", 27)
-        chrome.wait_for(f"document.getElementById('view-grid').hidden === false && document.querySelectorAll('.thumb-card').length === {n_top}", what="Esc to grid")
+        chrome.wait_for(f"document.getElementById('view-grid').hidden === false && document.querySelectorAll('[data-testid=thumb]').length === {n_top}", what="Esc to grid")
         check(True, "Esc steps back: wallpaper, viewer, grid")
 
         # Drop a single image while the library is open: it opens in the viewer.
@@ -232,7 +232,7 @@ def run_library(site, top, sub):
         press(chrome, "Escape", "Escape", 27)
         chrome.wait_for("document.getElementById('view-viewer').hidden === false", what="back to viewer after drop")
         press(chrome, "Escape", "Escape", 27)
-        chrome.wait_for("document.getElementById('view-grid').hidden === false && document.querySelectorAll('.thumb-card').length === 1", what="dropped file in the library")
+        chrome.wait_for("document.getElementById('view-grid').hidden === false && document.querySelectorAll('[data-testid=thumb]').length === 1", what="dropped file in the library")
         check(True, "Esc from a dropped file goes to its one-card library")
 
         # Drop a folder while browsing: it replaces the library.
@@ -241,7 +241,7 @@ def run_library(site, top, sub):
             const dir = await window.__fillWallpapers();
             window.dispatchEvent(dropEvent('drop', [dir]));
           })()""")
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {n_top}", what="folder dropped while browsing")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb]').length === {n_top}", what="folder dropped while browsing")
         check(chrome.evaluate("document.getElementById('header-title').textContent") == "Wallpapers", "a folder dropped while browsing replaces the library")
 
         errors = chrome.evaluate("window.__errors")
@@ -274,7 +274,7 @@ def run_start_page(site, top):
             what="precached app",
         )
         check(str(cached).startswith("md-wallpaper-"), f"the service worker caches the app: {cached}")
-        check(chrome.evaluate("document.getElementById('start-recent-wrap').hidden") is True, "no recent folders on a fresh start")
+        check(chrome.evaluate("document.getElementById('start-recent-wrap') === null") is True, "no recent folders on a fresh start")
         chrome.screenshot(DOCS / "start.png")
 
         chrome.evaluate("document.getElementById('start-file').click()")
@@ -282,7 +282,7 @@ def run_start_page(site, top):
         check(chrome.evaluate("document.getElementById('header-title').textContent") == "landscape-1920x1080.png", "Select file opens one image in the viewer")
         check(chrome.evaluate("document.getElementById('btn-prev').disabled && document.getElementById('btn-next').disabled") is True, "a single picked file has no neighbours")
         press(chrome, "Escape", "Escape", 27)
-        chrome.wait_for("document.getElementById('view-grid').hidden === false && document.querySelectorAll('.thumb-card').length === 1", what="Esc to one-card library")
+        chrome.wait_for("document.getElementById('view-grid').hidden === false && document.querySelectorAll('[data-testid=thumb]').length === 1", what="Esc to one-card library")
         check(True, "Select file lists the one image in the library")
 
         # Back on a fresh page: the drop zone shows a hint while a file is dragged over.
@@ -298,7 +298,7 @@ def run_start_page(site, top):
             const dir = await window.__fillWallpapers();
             window.dispatchEvent(dropEvent('drop', [dir]));
           })()""")
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {len(top) + 1}", what="folder dropped on start page")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb]').length === {len(top) + 1}", what="folder dropped on start page")
         check(True, "dropping a folder on the start page opens it as the library")
         errors = chrome.evaluate("window.__errors")
         check(not errors, f"no page errors on the start page: {errors}")
@@ -339,7 +339,7 @@ def run_launch(site, top):
         press(chrome, "Escape", "Escape", 27)
         chrome.wait_for("document.getElementById('view-viewer').hidden === false", what="back to viewer")
         press(chrome, "Escape", "Escape", 27)
-        chrome.wait_for("document.querySelectorAll('.thumb-card').length === 1", what="launch files in the grid")
+        chrome.wait_for("document.querySelectorAll('[data-testid=thumb]').length === 1", what="launch files in the grid")
         check(True, "the launched file is also listed in the grid")
         errors = chrome.evaluate("window.__errors")
         check(not errors, f"no page errors on the launch path: {errors}")
@@ -360,16 +360,16 @@ def run_fallbacks(site, top, sub):
         doc = chrome.call("DOM.getDocument", {"depth": 1})["root"]["nodeId"]
         node = chrome.call("DOM.querySelector", {"nodeId": doc, "selector": "#input-folder"})["nodeId"]
         chrome.call("DOM.setFileInputFiles", {"nodeId": node, "files": [str(TESTDATA)]})
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {len(top)}", what="input folder listing")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb]').length === {len(top)}", what="input folder listing")
         check(True, "Choose folder… lists the folder's top-level images")
         check(chrome.evaluate("document.getElementById('recursive-wrap').hidden") is False, "the Subfolders toggle is offered for the folder")
         chrome.evaluate("document.getElementById('chk-recursive').click()")
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {len(top) + len(sub)}", what="input folder subfolders")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb]').length === {len(top) + len(sub)}", what="input folder subfolders")
         check(True, "Subfolders reveals nested images in a chosen folder")
         chrome.evaluate("document.getElementById('chk-recursive').click()")
         chrome.wait_for("document.getElementById('header-title').textContent === 'testdata'", what="folder name")
         check(True, "the chosen folder is named in the header")
-        chrome.wait_for("document.querySelectorAll('.thumb-card canvas:not([hidden])').length >= 1", what="thumbnails from the input folder")
+        chrome.wait_for("document.querySelectorAll('[data-testid=thumb] canvas:not([hidden])').length >= 1", what="thumbnails from the input folder")
         check(True, "thumbnails load for the chosen folder")
         errors = chrome.evaluate("window.__errors")
         check(not errors, f"no page errors in the folder fallback: {errors}")
@@ -391,7 +391,7 @@ def run_fallbacks(site, top, sub):
               window.dispatchEvent(ev);
             })()"""
         )
-        chrome.wait_for(f"document.querySelectorAll('.thumb-card').length === {len(top) + 1}", what="dropped folder entry")
+        chrome.wait_for(f"document.querySelectorAll('[data-testid=thumb]').length === {len(top) + 1}", what="dropped folder entry")
         check(chrome.evaluate("document.getElementById('header-title').textContent") == "Wallpapers", "a dropped folder entry opens as the library")
         errors = chrome.evaluate("window.__errors")
         check(not errors, f"no page errors on the dropped entry path: {errors}")
@@ -429,18 +429,18 @@ def run_tiff(folder: Path):
         doc = chrome.call("DOM.getDocument", {"depth": 1})["root"]["nodeId"]
         node = chrome.call("DOM.querySelector", {"nodeId": doc, "selector": "#input-folder"})["nodeId"]
         chrome.call("DOM.setFileInputFiles", {"nodeId": node, "files": [str(folder)]})
-        chrome.wait_for("document.querySelectorAll('.thumb-card canvas:not([hidden])').length === 4", what="TIFF thumbnails")
+        chrome.wait_for("document.querySelectorAll('[data-testid=thumb] canvas:not([hidden])').length === 4", what="TIFF thumbnails")
         check(True, "strip, LZW, tiled pyramid and 16-bit TIFFs get thumbnails")
 
         # The colour of the finest layer at a point of the image, in image pixels.
-        sample = """((ix, iy) => { const img = document.querySelector('.tiff-base').getBoundingClientRect();
+        sample = """((ix, iy) => { const img = document.querySelector('[data-testid=tiff-base]').getBoundingClientRect();
           const z = img.width / %d; const sx = img.left + ix * z, sy = img.top + iy * z;
           const layers = [...document.querySelectorAll('#viewer-tiff canvas')].reverse();
           for (const c of layers) { const r = c.getBoundingClientRect();
             if (sx < r.left || sx >= r.right || sy < r.top || sy >= r.bottom) continue;
             return [...c.getContext('2d').getImageData((sx - r.left) * c.width / r.width, (sy - r.top) * c.height / r.height, 1, 1).data]; } })(%d, %d)"""
         for name, width, height in (("strips.tif", 3000, 2000), ("lzw.tif", 3000, 2000), ("tiled-pyramid.tif", 4096, 3072), ("deep16.tiff", 640, 480)):
-            chrome.evaluate(f"[...document.querySelectorAll('.thumb-card')].find(c => c.title === '{name}').click()")
+            chrome.evaluate(f"[...document.querySelectorAll('[data-testid=thumb]')].find(c => c.title === '{name}').click()")
             chrome.wait_for(f"document.getElementById('header-title').textContent === '{name}' && document.getElementById('viewer-tiff')?.dataset.ready === '0'", what=f"{name} reduced copy")
             px = chrome.evaluate(sample % (width, width * 3 // 4, height // 4))
             check(abs(px[0] - 191) < 8 and abs(px[1] - 63) < 8, f"{name}: the reduced copy has the picture's colours {px}")
@@ -450,12 +450,12 @@ def run_tiff(folder: Path):
                 line = width // 2 // 8 * 8
                 on, off = chrome.evaluate(sample % (width, line, height // 2)), chrome.evaluate(sample % (width, line + 3, height // 2))
                 check(on[2] > 230 and off[2] < 70, f"{name}: zoomed to 100% the one-pixel lines are sharp ({on[2]} on, {off[2]} off)")
-                decoded = chrome.evaluate("[...document.querySelectorAll('.tiff-detail')].pop().width")
+                decoded = chrome.evaluate("[...document.querySelectorAll('[data-testid=tiff-detail]')].pop().width")
                 check(decoded < width * 0.75, f"{name}: only the visible region is decoded ({decoded}px of {width})")
             chrome.evaluate("document.getElementById('btn-to-grid').click()")
             chrome.wait_for("document.getElementById('view-grid').hidden === false", what="grid")
 
-        chrome.evaluate("[...document.querySelectorAll('.thumb-card')].find(c => c.title === 'strips.tif').click()")
+        chrome.evaluate("[...document.querySelectorAll('[data-testid=thumb]')].find(c => c.title === 'strips.tif').click()")
         chrome.wait_for("document.getElementById('viewer-tiff')?.dataset.ready", what="viewer")
         press(chrome, "w", "KeyW", 87)
         chrome.wait_for("document.getElementById('meta-bar').textContent.includes('3000×2000')", what="TIFF wallpaper view")

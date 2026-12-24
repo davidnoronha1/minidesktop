@@ -5,6 +5,19 @@
     "": {
       "name": "minidesktop",
       "dependencies": {
+        "preact": "^11.3.0",
+        "react": "npm:@preact/compat@^18.3.2",
+        "react-dom": "npm:@preact/compat@^18.3.2",
+      },
+      "devDependencies": {
+        "@preact/preset-vite": "^2.10.6",
+        "typescript": "~5.9.3",
+        "vite": "^7.2.4",
+      },
+    },
+    "aerogel/ui": {
+      "name": "@aerogel/ui",
+      "dependencies": {
         "@preact/signals": "^2.9.0",
         "@radix-ui/react-dialog": "^1.1.15",
         "@radix-ui/react-popover": "^1.1.15",
@@ -23,42 +36,31 @@
     "bar": {
       "name": "md-bar",
       "dependencies": {
-        "@md/ui": "workspace:*",
+        "@aerogel/ui": "workspace:*",
       },
     },
     "dialog": {
       "name": "md-dialog",
       "dependencies": {
-        "@md/ui": "workspace:*",
+        "@aerogel/ui": "workspace:*",
       },
     },
     "pdf": {
       "name": "md-pdf",
       "dependencies": {
-        "@md/ui": "workspace:*",
-      },
-    },
-    "ui": {
-      "name": "@md/ui",
-      "peerDependencies": {
-        "@preact/signals": "^2.0.0",
-        "@radix-ui/react-dialog": "^1.1.0",
-        "@radix-ui/react-popover": "^1.1.0",
-        "@radix-ui/react-select": "^2.0.0",
-        "@radix-ui/react-switch": "^1.1.0",
-        "preact": "^10.0.0 || ^11.0.0",
-        "react": "*",
-        "react-dom": "*",
+        "@aerogel/ui": "workspace:*",
       },
     },
     "wallpaper": {
       "name": "md-wallpaper",
       "dependencies": {
-        "@md/ui": "workspace:*",
+        "@aerogel/ui": "workspace:*",
       },
     },
   },
   "packages": {
+    "@aerogel/ui": ["@aerogel/ui@workspace:aerogel/ui"],
+
     "@babel/code-frame": ["@babel/code-frame@7.29.20", "", { "dependencies": { "@babel/helper-validator-identifier": "^7.29.20", "js-tokens": "^4.0.0", "picocolors": "^1.1.1" } }, "sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA=="],
 
     "@babel/compat-data": ["@babel/compat-data@7.29.17", "", {}, "sha512-pC/HCNB1loXYCLB9S7FDieWKJiXH8LJTUGFvVAm+7hWUKBjL07EcvVITNH9KlXdS/TTSbChZHZCYx/yag6LbRw=="],
@@ -170,8 +172,6 @@
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.6.0", "", {}, "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw=="],
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
-
-    "@md/ui": ["@md/ui@workspace:ui"],
 
     "@preact/preset-vite": ["@preact/preset-vite@2.10.6", "", { "dependencies": { "@babel/plugin-transform-react-jsx": "^7.27.1", "@babel/plugin-transform-react-jsx-development": "^7.27.1", "@prefresh/vite": "^2.4.11", "@rollup/pluginutils": "^5.0.0", "babel-plugin-transform-hook-names": "^1.0.2", "debug": "^4.4.3", "magic-string": "^0.30.21", "picocolors": "^1.1.1", "vite-prerender-plugin": "^0.5.8", "zimmerframe": "^1.1.4" }, "peerDependencies": { "@babel/core": "7.x", "vite": "2.x || 3.x || 4.x || 5.x || 6.x || 7.x || 8.x" } }, "sha512-ZZ5RIT2ZVXg8UxRA8VZpoT8CdpDG7RFIqOT4bELqNBp85+HKvQBbgmh3gsoW1UOQXx26TLe+ZRNKI7q281Kckw=="],
 

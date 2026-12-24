@@ -1,4 +1,5 @@
-import { Button, Select, TitleBar } from "@md/ui";
+import { Button, Select, TitleBar } from "@aerogel/ui";
+import styles from "./AppHeader.module.css";
 
 export function AppHeader({
   title,
@@ -19,7 +20,7 @@ export function AppHeader({
     <TitleBar title={title} titleId="header-title" subtitle={subtitle} subtitleId="header-sub">
       <label
         id="recursive-wrap"
-        class="toggle-chip"
+        class={styles.toggle}
         title="Include images in subfolders"
         hidden={!showRecursive}
       >

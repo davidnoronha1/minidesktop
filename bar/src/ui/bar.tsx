@@ -1,10 +1,7 @@
 // md-bar's page: the same widgets as the user's waybar, in a plain style.
 // State arrives from GET /_md/state and as key patches over the aerogel bridge.
 
-import "@md/ui/tokens.css";
-import "./fonts.css";
-import "./bar.css";
-import "./panel.css";
+import "./page.css";
 
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
@@ -22,6 +19,7 @@ import {
 } from "./common";
 import { Popout } from "./panel";
 import { readout, watchPanels } from "./popout";
+import styles from "./bar.module.css";
 
 function onMiddle(fn: () => void) {
   return (e: MouseEvent) => {
@@ -59,7 +57,7 @@ function Clock() {
   return (
     <span
       title={calendar(now.getFullYear(), now.getMonth() + shift)}
-      onWheel={onWheel((dir) => setShift((s) => s + dir))}
+      onWheel={onWheel((dir) => setShift((n) => n + dir))}
       onMouseLeave={() => setShift(0)}
     >
       {date}  {now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
@@ -75,7 +73,7 @@ function Icon({ item }: any) {
 function Workspaces() {
   return (
     state.workspaces.value?.map((ws: any) => (
-      <button key={ws.id} class={ws.active ? "active" : undefined} onClick={() => sendAction("workspace", { id: ws.id })}>
+      <button key={ws.id} class={ws.active ? styles.active : undefined} onClick={() => sendAction("workspace", { id: ws.id })}>
         {ws.idx}
       </button>
     )) ?? null
@@ -87,7 +85,7 @@ function Taskbar() {
     state.windows.value?.map(({ id, ...w }: any) => (
       <button
         key={id}
-        class={w.focused ? "active" : undefined}
+        class={w.focused ? styles.active : undefined}
         title={`${w.title}\nLeft: focus · Middle: close · Right: maximize`}
         onClick={() => sendAction("window-activate", { id })}
         onMouseDown={onMiddle(() => sendAction("window-close", { id }))}
@@ -125,9 +123,9 @@ function Tray() {
 
 function Stat({ panel, icon, value }: { panel: string; icon: string; value: number | null }) {
   if (value === null) return null;
-  const level = value >= 90 ? "critical" : value >= 75 ? "warning" : "";
+  const level = value >= 90 ? styles.critical : value >= 75 ? styles.warning : "";
   return (
-    <button class={`stat ${level}`} {...readout(panel)}>
+    <button class={`${styles.stat} ${level}`} {...readout(panel)}>
       {icon} <b>{value}%</b>
     </button>
   );
@@ -156,7 +154,7 @@ function Bluetooth() {
         connected.map((d: any) => {
           const low = lowestBattery(d);
           return (
-            <span key={d.mac} class={low === null ? "device" : `device ${batteryLevel(low)}`}>
+            <span key={d.mac} class={low === null ? styles.device : `${styles.device} ${styles[batteryLevel(low)] ?? ""}`}>
               {deviceIcon(d.icon)}
               {low === null ? "" : ` ${low}%`}
             </span>
@@ -195,7 +193,7 @@ function Battery() {
   if (!battery) return null;
   const { percent, charging } = battery;
   return (
-    <button class={batteryLevel(percent)} {...readout("battery")}>
+    <button class={styles[batteryLevel(percent)]} {...readout("battery")}>
       {batteryIcon(percent, charging)} {percent}%
     </button>
   );
@@ -210,7 +208,7 @@ function App() {
 
   return (
     <>
-      <nav>
+      <nav class={styles.group}>
         <button title="Open app launcher" onClick={() => sendAction("launcher")}>
           Apps
         </button>
@@ -221,7 +219,7 @@ function App() {
         <Taskbar />
       </nav>
       <Clock />
-      <nav>
+      <nav class={styles.group}>
         <Tray />
         <System />
         <Bluetooth />

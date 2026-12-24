@@ -2,12 +2,13 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { tiffDraw } from "/tiff.js";
+import styles from "./TiffImage.module.css";
 
 const BASE_SIDE = 2048;
 const MARGIN = 0.2;
 const SETTLE_MS = 150;
 
-function Layer({ item, layer, place, className, onDone, onError }: any) {
+function Layer({ item, layer, place, testId, onDone, onError }: any) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const abort = new AbortController();
@@ -17,7 +18,7 @@ function Layer({ item, layer, place, className, onDone, onError }: any) {
     );
     return () => abort.abort();
   }, [layer.id]);
-  return <canvas ref={canvas} class={className} width={layer.dw} height={layer.dh} style={place(layer.rect)} />;
+  return <canvas ref={canvas} class={styles.layer} data-testid={testId} width={layer.dw} height={layer.dh} style={place(layer.rect)} />;
 }
 
 export function TiffImage({ item, natural, view, stage, onError }: any) {
@@ -91,7 +92,7 @@ export function TiffImage({ item, natural, view, stage, onError }: any) {
         item={item}
         layer={base}
         place={place}
-        className="tiff-base"
+        testId="tiff-base"
         onDone={() => setReady((r) => r || "0")}
         onError={onError}
       />
@@ -101,7 +102,7 @@ export function TiffImage({ item, natural, view, stage, onError }: any) {
           item={item}
           layer={layer}
           place={place}
-          className="tiff-detail"
+          testId="tiff-detail"
           onDone={done}
           onError={onError}
         />

@@ -25,6 +25,7 @@ import {
   widthOf,
 } from "./popout";
 import { Stats } from "./stats";
+import styles from "./panel.module.css";
 
 function useSlider(value: number, min: number, max: number, onChange: (v: number) => void) {
   const [drag, setDrag] = useState<number | null>(null);
@@ -78,18 +79,18 @@ function VolumeCurve({ value, max, onChange }: any) {
   const db = at === 0 ? "-∞" : `${decibels(at) > 0.05 ? "+" : ""}${decibels(at).toFixed(1)}`;
   return (
     <>
-      <div class="curve">
-        <div class="plot">
+      <div class={styles.curve}>
+        <div class={styles.plot}>
           <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-            <line class="unity" x1="0" x2="100" y1={depth(100) * 100} y2={depth(100) * 100} />
-            <path class="rest" d={path(max)} />
-            <path class="done" d={path(at)} />
+            <line class={styles.unity} x1="0" x2="100" y1={depth(100) * 100} y2={depth(100) * 100} />
+            <path class={styles.rest} d={path(max)} />
+            <path class={styles.done} d={path(at)} />
           </svg>
           <i style={`left: ${(at / max) * 100}%; top: ${depth(at) * 100}%`} />
         </div>
         <input {...input} />
       </div>
-      <output class="reading">
+      <output class={styles.reading}>
         {at}% · {db} dB
       </output>
     </>
@@ -108,21 +109,21 @@ function Panel({ title, action, children }: any) {
   );
 }
 
-const Empty = ({ children }: any) => <p class="empty">{children}</p>;
+const Empty = ({ children }: any) => <p class={styles.empty}>{children}</p>;
 
 function Parts({ device }: any) {
   const { left, right, case: box } = device.parts;
   return (
-    <li class="parts">
+    <li class={styles.parts}>
       {[
         ["Left", left],
         ["Right", right],
         ["Case", box],
       ].map(([label, part]: any) => (
-        <span key={label} class={part ? "part" : "part absent"}>
-          <span class="sub">{label}</span>
+        <span key={label} class={part ? styles.part : `${styles.part} ${styles.absent}`}>
+          <span class={styles.sub}>{label}</span>
           {part ? (
-            <span class={batteryLevel(part.battery)}>
+            <span class={styles[batteryLevel(part.battery)]}>
               {batteryIcon(part.battery, part.charging)} {part.battery}%
             </span>
           ) : (
@@ -141,16 +142,16 @@ function BluetoothRow({ device, busy }: any) {
   const primary = connected ? "disconnect" : paired ? "connect" : "pair";
   return (
     <>
-      <li class={connected ? "active" : undefined}>
-        <span class="glyph">{deviceIcon(icon)}</span>
-        <span class="grow">
-          <span class="name">{name}</span>
-          <span class="sub">
+      <li class={connected ? styles.active : undefined}>
+        <span class={styles.glyph}>{deviceIcon(icon)}</span>
+        <span class={styles.grow}>
+          <span class={styles.name}>{name}</span>
+          <span class={styles.sub}>
             {working ? "Working…" : connected ? "Connected" : paired ? "Paired" : "Not paired"}
             {battery !== null && connected && !device.parts && (
               <>
                 {" · "}
-                <span class={batteryLevel(battery)}>
+                <span class={styles[batteryLevel(battery)]}>
                   {batteryIcon(battery)} {battery}%
                 </span>
               </>
@@ -158,11 +159,11 @@ function BluetoothRow({ device, busy }: any) {
           </span>
         </span>
         {paired && !connected && (
-          <button class="quiet" title="Forget this device" disabled={Boolean(busy)} onClick={() => act("remove")}>
+          <button class={styles.quiet} title="Forget this device" disabled={Boolean(busy)} onClick={() => act("remove")}>
             {"\ue1e6"}
           </button>
         )}
-        <button class={!connected ? "primary" : undefined} disabled={Boolean(busy)} onClick={() => act(primary)}>
+        <button class={!connected ? styles.primary : undefined} disabled={Boolean(busy)} onClick={() => act(primary)}>
           {primary[0].toUpperCase() + primary.slice(1)}
         </button>
       </li>
@@ -194,14 +195,14 @@ function Bluetooth() {
     <button
       role="switch"
       aria-checked={bt.powered}
-      class="switch"
+      class={styles.switch}
       title="Bluetooth on/off"
       onClick={() => command("bluetooth_power", !bt.powered)}
     />
   );
   return (
     <Panel title="Bluetooth" action={toggle}>
-      {bt.failure && <p class="failure">{bt.failure}</p>}
+      {bt.failure && <p class={styles.failure}>{bt.failure}</p>}
       {!bt.powered ? (
         <Empty>Bluetooth is off.</Empty>
       ) : (
@@ -237,7 +238,7 @@ function AudioDevices({ title, direction, devices }: any) {
       <h2>
         {title}
         <button
-          class="mute"
+          class={styles.mute}
           title="Mute"
           aria-pressed={current.muted}
           onClick={() => command("mute", { direction, name: current.name })}
@@ -255,11 +256,11 @@ function AudioDevices({ title, direction, devices }: any) {
         {devices.map((d: any) => (
           <li
             key={d.name}
-            class={["choice", d.default && "active"].filter(Boolean).join(" ")}
+            class={d.default ? `${styles.choice} ${styles.active}` : styles.choice}
             onClick={() => command("default_device", { direction, name: d.name })}
           >
-            <span class="glyph">{d.default ? "\ue190" : ""}</span>
-            <span class="grow name" title={d.label}>
+            <span class={styles.glyph}>{d.default ? "\ue190" : ""}</span>
+            <span class={`${styles.grow} ${styles.name}`} title={d.label}>
               {d.label}
             </span>
           </li>
@@ -298,11 +299,11 @@ function KeyboardBacklight({ keyboard: k }: any) {
   return (
     <>
       <h2>Keyboard</h2>
-      <div class="segments">
+      <div class={styles.segments}>
         {levels.map(([name, level]) => (
           <button
             key={name}
-            class={nearest[1] === level ? "primary" : undefined}
+            class={nearest[1] === level ? styles.primary : undefined}
             onClick={() => command("keyboard_level", level)}
           >
             {name}
@@ -311,18 +312,18 @@ function KeyboardBacklight({ keyboard: k }: any) {
       </div>
       {k.rgb === "ready" && (
         <>
-          <div class="segments">
+          <div class={styles.segments}>
             {EFFECTS.map((name) => (
               <button
                 key={name}
-                class={k.effect === name ? "primary" : undefined}
+                class={k.effect === name ? styles.primary : undefined}
                 onClick={() => set(name, k.color)}
               >
                 {name[0].toUpperCase() + name.slice(1)}
               </button>
             ))}
           </div>
-          <div class="swatches">
+          <div class={styles.swatches}>
             {COLORS.map((color) => {
               const css = `#${color.toString(16).padStart(6, "0")}`;
               return (
@@ -339,7 +340,7 @@ function KeyboardBacklight({ keyboard: k }: any) {
         </>
       )}
       {k.rgb === "locked" && (
-        <p class="empty notice">
+        <p class={`${styles.empty} ${styles.notice}`}>
           Effects and colour need a one-time permission: run <b>sudo make kbd-rules</b> in minidesktop/bar.
         </p>
       )}
@@ -354,8 +355,8 @@ function Brightness() {
   return (
     <Panel title="Brightness">
       {backlight ? (
-        <div class="level">
-          <span class="glyph">{"\ue1c3"}</span>
+        <div class={styles.level}>
+          <span class={styles.glyph}>{"\ue1c3"}</span>
           <Slider value={backlight.percent} min={1} onChange={(v: number) => command("brightness", v)} />
           <output>{backlight.percent}%</output>
         </div>
@@ -388,13 +389,13 @@ function BatteryDetails({ battery: b }: any) {
   ];
   return (
     <>
-      <div class="charge">
-        <span class={`big ${batteryLevel(b.percent)}`}>
+      <div class={styles.charge}>
+        <span class={`${styles.big} ${styles[batteryLevel(b.percent)] ?? ""}`}>
           {batteryIcon(b.percent, charging)} {b.percent}%
         </span>
-        <span class="sub">{b.status}</span>
+        <span class={styles.sub}>{b.status}</span>
       </div>
-      <div class="meter">
+      <div class={styles.meter}>
         <div style={`width: ${b.percent}%`} />
       </div>
       <dl>
@@ -427,10 +428,10 @@ function Battery() {
             {others.map((d: any) => (
               <>
                 <li key={d.mac}>
-                  <span class="glyph">{deviceIcon(d.icon)}</span>
-                  <span class="grow name">{d.name}</span>
+                  <span class={styles.glyph}>{deviceIcon(d.icon)}</span>
+                  <span class={`${styles.grow} ${styles.name}`}>{d.name}</span>
                   {!d.parts && (
-                    <span class={batteryLevel(d.battery)}>
+                    <span class={styles[batteryLevel(d.battery)]}>
                       {batteryIcon(d.battery)} {d.battery}%
                     </span>
                   )}
@@ -467,24 +468,24 @@ function MenuRow({ item, entry }: any) {
       style={`padding-left: ${8 + depth * 16}px`}
       onClick={choose}
     >
-      <span class="glyph">
+      <span class={styles.glyph}>
         {toggle === "checkmark" ? (
-          <i class={checked ? "on" : undefined} />
+          <i class={checked ? styles.on : undefined} />
         ) : icon ? (
           <img src={icon} alt="" />
         ) : (
           mark
         )}
       </span>
-      <span class="grow name">{label}</span>
-      {submenu && <span class="arrow">{open ? "▾" : "▸"}</span>}
+      <span class={`${styles.grow} ${styles.name}`}>{label}</span>
+      {submenu && <span class={styles.arrow}>{open ? "▾" : "▸"}</span>}
     </button>
   );
 }
 
 function TrayMenu({ item, menu }: any) {
   return (
-    <div class="menu" role="menu">
+    <div class={styles.menu} role="menu">
       {visibleEntries(menu).map((entry) => (
         <MenuRow key={entry.id} item={item} entry={entry} />
       ))}
@@ -506,7 +507,7 @@ function Body({ width, children }: any) {
     return () => observer.disconnect();
   }, []);
   return (
-    <div ref={ref} class="body" style={`width: ${width - 2}px`}>
+    <div ref={ref} class={styles.body} style={`width: ${width - 2}px`}>
       {children}
     </div>
   );
@@ -527,11 +528,12 @@ export function Popout() {
   if (!ready) return null;
   const Shown = panels[view.name];
 
-  const motion = leaving.value ? "leaving" : open!.slide ? "entering" : "";
+  const motion = leaving.value ? styles.leaving : open!.slide ? styles.entering : "";
   const height = contentHeight.value;
   return (
     <div
-      class={`panel ${motion}`}
+      data-panel
+      class={`${styles.panel} ${motion}`}
       {...panelEvents}
       style={`left: ${view.x}px; width: ${width}px; ${height ? `height: ${height + 2}px` : ""}`}
     >

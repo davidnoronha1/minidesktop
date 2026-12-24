@@ -8,8 +8,6 @@
     "jsx": "react-jsx",
     "jsxImportSource": "preact",
     "paths": {
-      "@md/ui": ["../ui/src/index.ts"],
-      "@md/ui/*": ["../ui/src/*"],
       "react": ["../node_modules/preact/compat"],
       "react/jsx-runtime": ["../node_modules/preact/jsx-runtime"],
       "react-dom": ["../node_modules/preact/compat"]

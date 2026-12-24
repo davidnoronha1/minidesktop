@@ -38,7 +38,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "ui" / "pwa"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "pwa"))
 from cdp import Cdp, free_port  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -298,12 +298,12 @@ def toast(ws):
 
 
 def modal_title(ws):
-    return ws.evaluate("(() => { const h = document.querySelector('.ui-modal h3'); return h ? h.textContent : ''; })()") or ""
+    return ws.evaluate("(() => { const h = document.querySelector('[role=dialog] h2'); return h ? h.textContent : ''; })()") or ""
 
 
 def click_modal(ws, label):
     return ws.evaluate(
-        "(() => { const b = [...document.querySelectorAll('.ui-modal .ui-btn')]"
+        "(() => { const b = [...document.querySelectorAll('[role=dialog] button')]"
         f".find(x => x.textContent.startsWith({json.dumps(label)})); if (!b) return false; b.click(); return true; }})()"
     )
 

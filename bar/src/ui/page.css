@@ -1,3 +1,7 @@
+/* The page under the bar's components: fonts, reset and key colours. */
+@import "@aerogel/ui/tokens.css";
+@import "./fonts.css";
+
 * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
 /* The two key colours md-layer-proxy rewrites (proxy_cfg.zig): the first becomes fully
    transparent, the second the panel background. Nothing else may use them.
@@ -5,13 +9,3 @@
 :root, :root:not([data-theme="light"]), :root[data-theme="dark"] { --clear: #010302; --surface: #1d1e2f; }
 html, body { overflow: hidden; background: var(--clear); color: #cdd6f4; font: 14px "Gohu", "Siji", monospace; }
 #app { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 34px; padding: 0 6px; white-space: pre; background: var(--surface); }
-nav { display: flex; gap: 4px; }
-#app > nav:last-of-type { justify-content: flex-end; }
-button { display: flex; align-items: center; height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; }
-button:hover { background: var(--surface-hover); }
-button.active { background: var(--accent); color: var(--accent-text); }
-img { width: 18px; height: 18px; }
-.device { margin-left: 8px; }
-.stat b { display: inline-block; min-width: 4ch; font-weight: normal; text-align: right; font-variant-numeric: tabular-nums; }
-.warning { color: var(--warn); }
-.critical { color: var(--danger); }

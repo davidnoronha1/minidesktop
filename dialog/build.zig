@@ -34,7 +34,7 @@ fn dialogModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarge
     const aerogel = b.dependency("aerogel", .{ .target = target, .optimize = optimize });
     module.addImport("aerogel", aerogel.module("aerogel"));
 
-    // Vite builds the frontend (TSX + @md/ui) into dist/; Zig stays pure and embeds those 3 files.
+    // Vite builds the frontend (TSX + @aerogel/ui) into dist/; Zig stays pure and embeds those 3 files.
     const dist_ui = [_][2][]const u8{
         .{ "dialog_html", "dist/index.html" },
         .{ "dialog_js", "dist/app.js" },

@@ -1,6 +1,6 @@
 // What the bar and its panels share: the state pushed by md-bar, and the calls back to it.
 
-import { batch, signal } from "@md/ui/signals";
+import { batch, signal } from "@aerogel/ui/signals";
 
 const tokenMeta = document.querySelector('meta[name="md-bar-token"]');
 const rpcToken = tokenMeta?.getAttribute("content") || "";

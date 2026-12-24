@@ -24,12 +24,12 @@ Files are read with `File.slice()`, so large PDFs load by range.
 
 | Part | Where |
 |---|---|
-| Web app (pdf.js viewer plus md-pdf glue) | `web/md-pdf.js`, `web/md-pdf.css`, `web/manifest.json`, `web/icon.svg` |
-| Shared title bar, buttons, modal and toast (Preact + htm, vendored) | [`../ui`](../ui) |
-| Service worker template (precaches every asset, offline) | `../ui/pwa/sw.js` |
+| Web app (pdf.js viewer plus md-pdf glue) | `src/main.tsx`, `src/md-pdf.module.css`, `web/manifest.json`, `web/icon.svg` |
+| Shared title bar, buttons, modal and toast (Preact) | `@aerogel/ui`, in [`../aerogel/ui`](../aerogel/ui) |
+| Service worker template (precaches every asset, offline) | `../pwa/sw.js` |
 | Assembled app | `dist/` (from `scripts/build_dist.sh`: POSIX sh and awk, no compiler) |
-| Launcher script template | `../ui/pwa/launcher.in` (sh; becomes `$PREFIX/bin/md-pdf`) |
-| Run, install and uninstall targets (shared with md-wallpaper) | `../ui/pwa/webapp.mk` |
+| Launcher script template | `../pwa/launcher.in` (sh; becomes `$PREFIX/bin/md-pdf`) |
+| Run, install and uninstall targets (shared with md-wallpaper) | `../pwa/webapp.mk` |
 | Desktop entry | `md-pdf.desktop` |
 
 Vendored pdf.js version and SHA-256: [vendor/README](vendor/README).

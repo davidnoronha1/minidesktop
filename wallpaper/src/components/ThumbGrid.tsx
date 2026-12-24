@@ -5,6 +5,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { computePlacement } from "/swaybg-math.js";
 import { formatBytes, probeImage } from "/imageinfo.js";
 import { decodeBitmap, isTiff, tiffInfo } from "/tiff.js";
+import { View } from "./View";
+import styles from "./ThumbGrid.module.css";
 
 const THUMB_CSS_W = 240;
 const ASPECT = 10 / 16; // thumbnail box is 16:10
@@ -81,17 +83,17 @@ function ThumbCard({ item, observe, onOpen }: any) {
   }, [visible, item]);
 
   return (
-    <button ref={card} type="button" class="thumb-card" title={item.relPath} onClick={onOpen}>
-      <div class="thumb-box">
-        <span class="thumb-ph" hidden={status === "ready"}>
+    <button ref={card} type="button" class={styles.card} data-testid="thumb" title={item.relPath} onClick={onOpen}>
+      <div class={styles.box}>
+        <span class={styles.placeholder} data-testid="thumb-placeholder" hidden={status === "ready"}>
           {status === "failed" ? "Cannot preview" : (item.format || "img").toUpperCase()}
         </span>
         <canvas ref={canvas} hidden={status !== "ready"} />
       </div>
-      <div class="thumb-info">
-        <div class="thumb-name">{item.relPath}</div>
-        <div class="thumb-meta">
-          <span class="thumb-dims">
+      <div class={styles.info}>
+        <div class={styles.name} data-testid="thumb-name">{item.relPath}</div>
+        <div class={styles.meta}>
+          <span data-testid="thumb-dims">
             {status === "ready" ? (item.dims ? `${item.dims.width}×${item.dims.height}` : "—") : ""}
           </span>
           <span>{status === "ready" ? formatBytes(item.size) : ""}</span>
@@ -121,11 +123,11 @@ export function ThumbGrid({ visible, items, status, onOpen }: any) {
   });
 
   return (
-    <main id="view-grid" class="view" ref={scroller} hidden={!visible}>
-      <div id="grid-status" class="status-msg" hidden={!status}>
+    <View id="view-grid" class={styles.scroller} ref={scroller} active={visible}>
+      <div id="grid-status" class={styles.status} hidden={!status}>
         {status}
       </div>
-      <div id="thumb-grid" class="thumb-grid">
+      <div id="thumb-grid" class={styles.grid}>
         {items.map((item: any, i: number) => (
           <ThumbCard
             key={`${i}:${item.folderName}/${item.relPath}`}
@@ -135,6 +137,6 @@ export function ThumbGrid({ visible, items, status, onOpen }: any) {
           />
         ))}
       </div>
-    </main>
+    </View>
   );
 }

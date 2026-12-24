@@ -79,7 +79,7 @@ fn addProxySchema(b: *std.Build, module: *std.Build.Module) void {
     module.addAnonymousImport("proxy_schema", .{ .root_source_file = b.path("../wlproxy/src/schema.zig") });
 }
 
-/// Vite builds the frontend (TSX + @md/ui + signals) into dist/; Zig stays pure and embeds those files.
+/// Vite builds the frontend (TSX + @aerogel/ui + signals) into dist/; Zig stays pure and embeds those files.
 fn addSharedUi(b: *std.Build, module: *std.Build.Module) void {
     const files = [_][2][]const u8{
         .{ "bar_html", "dist/index.html" },

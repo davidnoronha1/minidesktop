@@ -1,13 +1,9 @@
 // md-wallpaper: an image viewer with a wallpaper layout previewer.
 // Views: start, grid (a folder or files), viewer (one image), wallpaper (layouts).
 
-import "@md/ui/tokens.css";
-import "@md/ui/base.css";
-import "@md/ui/ui.css";
-import "./md-wallpaper.css";
-
-import { useEvent } from "@md/ui";
-import { ensurePermission } from "@md/ui/storage";
+import "@aerogel/ui/base.css";
+import { useEvent } from "@aerogel/ui";
+import { ensurePermission } from "@aerogel/ui/storage";
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
@@ -24,6 +20,7 @@ import { StartView } from "./components/StartView";
 import { ThumbGrid } from "./components/ThumbGrid";
 import { ViewerView } from "./components/ViewerView";
 import { WallpaperView } from "./components/WallpaperView";
+import styles from "./App.module.css";
 
 const IMAGE_ACCEPT = { "image/*": IMAGE_EXTENSIONS.map((ext: string) => `.${ext}`) };
 const NO_ITEMS: any[] = [];
@@ -241,7 +238,7 @@ function App() {
         onOpenRecent={(r: any) => openRecent(r, { ask: true })}
         onInputFolder={useInputFolder}
       />
-      <div id="drop-hint" class="drop-hint" hidden={!dropHint}>
+      <div id="drop-hint" class={styles.dropHint} hidden={!dropHint}>
         Drop to open
       </div>
       <ThumbGrid

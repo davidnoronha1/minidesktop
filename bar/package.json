@@ -8,6 +8,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@md/ui": "workspace:*"
+    "@aerogel/ui": "workspace:*"
   }
 }

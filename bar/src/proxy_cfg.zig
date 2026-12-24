@@ -33,7 +33,7 @@ pub const default_browser_args = "--disable-gpu --in-process-gpu" ++
 ///
 /// `control` lets the page, through md-bar, grow the surface below the bar to show a popout panel (the
 /// reserved space stays the bar's height). The page can't be transparent in Chromium, so the
-/// proxy rewrites two key colours used in bar.css: one disappears, one becomes the
+/// proxy rewrites two key colours used in page.css: one disappears, one becomes the
 /// background, which is see-through if `background_alpha` is below ff.
 pub fn formatWidgetConfig(allocator: std.mem.Allocator, app_id: []const u8, control_path: []const u8) ![]u8 {
     const file: schema.File = .{ .widgets = &.{.{
@@ -50,7 +50,7 @@ pub fn formatWidgetConfig(allocator: std.mem.Allocator, app_id: []const u8, cont
     return std.json.Stringify.valueAlloc(allocator, file, .{ .whitespace = .indent_2, .emit_null_optional_fields = false });
 }
 
-/// The key colours and what `key_background` turns into; bar.css paints with the keys.
+/// The key colours and what `key_background` turns into; page.css paints with the keys.
 pub const key_clear = "010302";
 pub const key_background = "1d1e2f";
 const background = "1e1e2e";

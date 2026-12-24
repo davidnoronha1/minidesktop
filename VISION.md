@@ -31,7 +31,8 @@ native tools that are already good (Thunar, foot, niri) instead of trying to rep
 ```
 minidesktop/
   VISION.md
-  ui/        @md/ui: shared Preact + Radix UI TSX components, design tokens (tokens.css) and PWA helpers
+  aerogel/   submodule: the native host, and aerogel/ui (@aerogel/ui), the Preact components and design tokens every page uses
+  pwa/       build, install and test helpers shared by the installed web apps
   archive/   md-archive: streaming archive library + FUSE mounts + Thunar integration (no aerogel)
   dialog/    md-dialog: tiny zenity-compatible dialogs (aerogel daemon windows)
   bar/       md-bar: waybar replacement (niri, Linux only)

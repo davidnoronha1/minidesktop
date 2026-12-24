@@ -12,7 +12,7 @@
 
 import { assumedImagePath } from "/backends.js";
 import { extensionOf, isImageName } from "/imageinfo.js";
-import { ensurePermission, idbStore } from "@md/ui/storage";
+import { ensurePermission, idbStore } from "@aerogel/ui/storage";
 
 const dbRun = idbStore("md-wallpaper", "recent-folders", { keyPath: "id", autoIncrement: true });
 const MAX_RECENT = 8;

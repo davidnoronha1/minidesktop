@@ -23,7 +23,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT.parent / "ui" / "pwa"))
+sys.path.insert(0, str(ROOT.parent / "pwa"))
 from cdp import Cdp  # noqa: E402
 
 BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "zig-out/bin/md-dialog").resolve()
@@ -94,7 +94,7 @@ class Dialog:
                                      stderr=subprocess.PIPE, env={**env, **(extra_env or {})}, cwd=tmp)
         self.cdp = None
 
-    def page(self, ready="document.querySelector('.buttons')"):
+    def page(self, ready="document.querySelector('[data-testid=buttons]')"):
         target = wait_until(lambda: next((t for t in targets() if t["id"] not in Dialog.seen), None), "the window")
         Dialog.seen.add(target["id"])
         self.id, self.url = target["id"], target["url"]
@@ -130,7 +130,7 @@ class Dialog:
         if SHOTS:
             Path(SHOTS).mkdir(parents=True, exist_ok=True)
             # The default window sizes, which md-dialog asks for with window.resizeTo().
-            mode = self.js("document.querySelector('.fb-list') ? 'file' : document.querySelector('.form-grid') ? 'forms' : ''")
+            mode = self.js("document.querySelector('[data-testid=files]') ? 'file' : document.querySelector('[data-testid=form]') ? 'forms' : ''")
             width, height = {"file": (680, 520), "forms": (440, 320)}.get(mode, (400, 205))
             self.cdp.call("Emulation.setDeviceMetricsOverride",
                           {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
@@ -243,8 +243,8 @@ def progress_dialogs():
         d.proc.stdin.write(text.encode())
         d.proc.stdin.flush()
 
-    width = "document.querySelector('.progress-fill').style.width"
-    label = "document.querySelector('.label').textContent"
+    width = "document.querySelector('[role=progressbar] > div').style.width"
+    label = "document.querySelector('[data-testid=progress-text]').textContent"
 
     def ok_disabled(d):
         return d.js("[...document.querySelectorAll('button')].find(b => b.textContent === 'OK').disabled")
@@ -269,7 +269,7 @@ def progress_dialogs():
     d.result("progress then OK", 0)
 
     d = Dialog("--progress", "--pulsate", "--text", "Working", stdin=subprocess.PIPE).page()
-    check("progress --pulsate", d.js("Boolean(document.querySelector('.progress-track.pulsate'))"))
+    check("progress --pulsate", d.js("!document.querySelector('[role=progressbar]').hasAttribute('aria-valuenow')"))
     d.click("Cancel")
     d.result("progress cancel", 1)
 
@@ -287,8 +287,8 @@ def file_dialogs():
     (files / "sub").mkdir(parents=True)
     for name in ("a.txt", "b.txt", ".hidden"):
         (files / name).write_text(name)
-    row = "[...document.querySelectorAll('.fb-row')].find(r => r.querySelector('.fb-name').textContent === '{}')"
-    ready = "document.querySelector('.fb-row')"
+    row = "[...document.querySelectorAll('[data-testid=file]')].find(r => r.querySelector('[data-testid=file-name]').textContent === '{}')"
+    ready = "document.querySelector('[data-testid=file]')"
 
     def choose(d, name, event="click", extra=""):
         d.wait(row.format(name), name)
@@ -296,7 +296,7 @@ def file_dialogs():
 
     # A relative --filename, resolved against the working directory.
     d = Dialog("--file-selection", "--filename", "files").page(ready)
-    names = d.js("[...document.querySelectorAll('.fb-name')].map(e => e.textContent)")
+    names = d.js("[...document.querySelectorAll('[data-testid=file-name]')].map(e => e.textContent)")
     check("file list: folders first, hidden left out", names == ["sub", "a.txt", "b.txt"], names)
     choose(d, "a.txt")
     d.shot("file-selection")
@@ -316,7 +316,7 @@ def file_dialogs():
 
     d = Dialog("--file-selection", "--save", "--confirm-overwrite", "--filename", f"{files}/a.txt").page(ready)
     d.click("Save")
-    d.wait("document.querySelector('.confirm-bar')", "the overwrite question")
+    d.wait("document.querySelector('[data-testid=confirm]')", "the overwrite question")
     d.shot("file-save-overwrite")
     d.click("Overwrite")
     d.result("file-selection --save over a file", 0, f"{files}/a.txt\n")

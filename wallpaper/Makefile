@@ -15,7 +15,7 @@ all: build
 
 build: dist
 
-# dist/ is the whole app. Vite builds the Preact/TSX UI and shared @md/ui tokens; static pure-JS
+# dist/ is the whole app. Vite builds the Preact/TSX UI and shared @aerogel/ui tokens; static pure-JS
 # helpers/worker are copied alongside so workers and unit_test.py resolve them directly.
 dist:
 	bun run build
@@ -25,13 +25,13 @@ dist:
 	files=$$(find . -type f | LC_ALL=C sort | sed 's|^\./||') && \
 	cache="md-wallpaper-$$(for f in $$files; do printf '%s\n' "$$f"; cat "$$f"; done | sha256sum | cut -c1-16)" && \
 	assets=$$(printf '%s\n' "/" $$(printf '%s\n' $$files | sed 's|^|/|') | awk 'BEGIN{printf "["} {printf "%s\"%s\"", (NR>1?",":""), $$0} END{print "]"}') && \
-	sed -e "s|__MANIFEST__|{\"cache\":\"$$cache\",\"assets\":$$assets}|" ../../ui/pwa/sw.js > sw.js && \
+	sed -e "s|__MANIFEST__|{\"cache\":\"$$cache\",\"assets\":$$assets}|" ../../pwa/sw.js > sw.js && \
 	echo "Assembled dist/ ($$(echo $$files | wc -w) files, cache $$cache)"
 
 testdata:
 	$(PYTHON) scripts/make_testdata.py testdata
 
-include $(CURDIR)/../ui/pwa/webapp.mk
+include $(CURDIR)/../pwa/webapp.mk
 
 # JS unit tests (placement math, shell/KDL quoting, header parsing) in headless Chromium.
 test: build

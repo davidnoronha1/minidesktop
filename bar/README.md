@@ -43,7 +43,7 @@ reserved for the bar stays 34px, so tiled windows don't move, and clicks beside 
 to the window underneath. A title change would avoid md-bar's part, but Chromium holds title
 changes back for 200 ms.
 
-Chromium windows aren't transparent, so `bar.css` paints in two key colours that the proxy
+Chromium windows aren't transparent, so `page.css` paints in two key colours that the proxy
 rewrites: nothing, and the panel background, solid unless `background_alpha` is lowered (see `src/proxy_cfg.zig`).
 
 - Nothing a page asks for waits on the system: requests return what background threads have
@@ -85,7 +85,7 @@ Environment variables:
 - Writes a persistent `md-layer-proxy` widget config (JSON, built from the types in `../wlproxy/src/schema.zig`: a 34px top bar with a control socket and two key colours) to `$XDG_DATA_HOME/aerogel/md-bar/layer-proxy.json` (or `$HOME/.local/share/aerogel/md-bar/layer-proxy.json`), since the shared daemon outlives `md-bar`.
 - Keeps its own HTTP server, bridge, and watchers (`launchBrowser=false`), serves the bar at `/md-bar.html`, and opens the window in aerogel's shared daemon Chromium via `aerogel.client.openWindow` with `md-layer-proxy` as `--browser-wrapper` and `--browser-args` that drop the GPU, extensions, background networking and extra processes, and turn off site isolation so every app shares one renderer (see `src/proxy_cfg.zig`) (they apply to every app in the daemon).
 - Exits cleanly when the daemon reports the window closed or on `SIGTERM`/`SIGINT`/`SIGHUP` (disconnecting closes only the bar window). Fails with a clear error if an aerogel daemon is already running without the matching `md-layer-proxy` wrapper.
-- Serves embedded HTML/JS/CSS assets and shared `ui/` modules (including signals).
+- Serves embedded HTML/JS/CSS assets and signals from `@aerogel/ui`.
 - Protects `/_md/state` and `/_md/action` with origin validation and a per-process `X-MD-Token` header.
 - niri workspaces and windows come from `$NIRI_SOCKET`'s `EventStream`, the tray and its menus
   from D-Bus signals (`tray.zig`), and everything else from `sysinfo` (below).
