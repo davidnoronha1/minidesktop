@@ -10,6 +10,9 @@ fn testHost(dialog_spec: spec.DialogSpec) Host {
 fn freeInput(host: *Host) void {
     host.progress_text.deinit(host.allocator);
     host.line.deinit(host.allocator);
+    for (host.step_arenas.items) |arena| arena.deinit();
+    host.step_arenas.deinit(host.allocator);
+    host.steps.deinit(host.allocator);
 }
 
 test "progress: --auto-close ends at 100, ignoring the rest" {
@@ -84,4 +87,18 @@ test "output: which values are printed" {
 
     const info = testHost(.{ .mode = .info });
     try std.testing.expect(try info.formatOutput(&values) == null);
+}
+
+test "progress: steps are added, and replaced by name" {
+    var host = testHost(.{ .mode = .progress });
+    defer freeInput(&host);
+
+    host.progressInput("{\"step\":\"a\",\"label\":\"A\"}\n{\"step\":\"b\",\"label\":\"B\"}\n{\"step\":1}\n");
+    host.progressInput("{\"step\":\"a\",\"label\":\"A\",\"state\":\"done\",\"seconds\":3}\n");
+    try std.testing.expectEqual(2, host.progress.steps.len);
+    try std.testing.expect(host.progress.steps[0].state == .done);
+    try std.testing.expectEqualStrings("B", host.progress.steps[1].label);
+    host.progressInput("50\n");
+    host.progressEnd();
+    try std.testing.expectEqual(50, host.progress.percent);
 }

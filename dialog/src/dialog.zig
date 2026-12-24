@@ -57,6 +57,9 @@ pub const Host = struct {
 
     progress: Progress = .{},
     progress_text: std.ArrayList(u8) = .empty,
+    /// The strings of the step with the same index.
+    step_arenas: std.ArrayList(std.heap.ArenaAllocator) = .empty,
+    steps: std.ArrayList(spec.Step) = .empty,
     /// Where `--progress` input comes from, until its end.
     input: ?std.posix.fd_t = null,
     /// The part of an input line read so far.
@@ -72,6 +75,7 @@ pub const Host = struct {
         text: ?[]const u8 = null,
         /// Stdin ended and the dialog waits for OK.
         done: bool = false,
+        steps: []const spec.Step = &.{},
     };
 
     pub fn init(allocator: std.mem.Allocator, io: std.Io, dialog_spec: spec.DialogSpec) Host {
@@ -166,6 +170,10 @@ pub const Host = struct {
             self.line_too_long = false;
         }
         if (self.line_too_long) return;
+        if (std.mem.startsWith(u8, self.line.items, "{")) {
+            self.setStep(self.line.items) catch return;
+            return self.pushProgress();
+        }
         switch (spec.parseProgressLine(self.line.items)) {
             .none => return,
             .text => |text| {
@@ -179,11 +187,29 @@ pub const Host = struct {
         if (self.spec.auto_close and self.progress.percent >= 100) self.finish(.{ .ok = null });
     }
 
+    fn setStep(self: *Host, json: []const u8) !void {
+        var arena: std.heap.ArenaAllocator = .init(self.allocator);
+        errdefer arena.deinit();
+        const new = try std.json.parseFromSliceLeaky(spec.Step, arena.allocator(), json, .{ .allocate = .alloc_always });
+        for (self.steps.items, self.step_arenas.items) |*old, *old_arena| {
+            if (!std.mem.eql(u8, old.step, new.step)) continue;
+            old.* = new;
+            old_arena.deinit();
+            old_arena.* = arena;
+            return;
+        }
+        try self.steps.ensureUnusedCapacity(self.allocator, 1);
+        try self.step_arenas.append(self.allocator, arena);
+        self.steps.appendAssumeCapacity(new);
+        self.progress.steps = self.steps.items;
+    }
+
     /// The `--progress` input has ended.
     pub fn progressEnd(self: *Host) void {
         self.progressLine();
         if (self.spec.auto_close) return self.finish(.{ .ok = null });
-        self.progress.percent = 100;
+        // With steps, some may have failed or been skipped.
+        if (self.steps.items.len == 0) self.progress.percent = 100;
         self.progress.done = true;
         self.pushProgress();
     }

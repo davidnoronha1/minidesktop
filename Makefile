@@ -8,8 +8,12 @@ PREFIX ?= $(HOME)/.local
 
 all: build
 
-build test install: node_modules
+build test: node_modules
 	@for tool in $(TOOLS); do $(MAKE) -C $$tool $@ || exit; done
+
+# In a window. TOOLS=bar for only that one.
+install: node_modules
+	@./install.sh $(TOOLS)
 
 clean:
 	@for tool in $(TOOLS); do $(MAKE) -C $$tool $@ || exit; done

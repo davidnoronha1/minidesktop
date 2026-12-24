@@ -22,11 +22,23 @@ Modes (exactly one required):
 - `--entry [--text T] [--entry-text DEFAULT] [--hide-text]` — single-line text input (`--hide-text` masks and zeroes output).
 - `--question [--text T] [--ok-label L] [--cancel-label L]` — yes/no dialog (defaults: `_Yes` / `_No`).
 - `--info | --warning | --error [--text T]` — message dialog with `_OK`.
-- `--progress [--text T] [--percentage N] [--pulsate] [--auto-close] [--no-cancel]` — reads stdin lines (numeric percent clamped 0–100, `# text` updates the label; at EOF the bar fills and OK is enabled, or with `--auto-close` the dialog closes). Cancel exits `1` immediately.
+- `--progress [--text T] [--percentage N] [--pulsate] [--auto-close] [--no-cancel]` — reads stdin lines (numeric percent clamped 0–100, `# text` updates the label; at EOF the bar fills and OK is enabled, or with `--auto-close` the dialog closes). Cancel exits `1` immediately. Beyond zenity, [steps](#progress-with-steps) can be listed.
 - `--file-selection [--directory] [--save] [--multiple] [--separator S] [--filename PATH] [--confirm-overwrite]` — a file browser in the page, backed by aerogel's [`builtinFs`](../aerogel/docs/builtin_fs.md) functions. Default separator is `|`.
 - `--forms [--text T] --add-entry LABEL --add-password LABEL --add-combo LABEL --combo-values 'a|b|c' [--separator S]` — repeatable fields rendered in order; `--combo-values` pairs sequentially with `--add-combo`. Outputs values in field order joined with `--separator` (default `|`). Any `--add-password` field marks the output sensitive so it is zeroed after writing.
 
 Unknown options, conflicting mode flags, and mode-mismatched options print an error naming the option to stderr and exit `255`.
+
+## Progress with steps
+
+A line of `--progress` input that is a JSON object adds a step to a list under the bar, or replaces
+the step with the same `step`. A line can be 4095 bytes long. [install.sh](../install.sh) uses it.
+
+```json
+{"step":"bar","label":"md-bar","state":"running","detail":"Compiling md-bar","seconds":12}
+```
+
+`state` is `waiting`, `running`, `done`, `warning` or `failed`. `detail` and `seconds` are optional,
+as is `log`, text shown below the step. Give the window room with `--width` and `--height`.
 
 ## Exit codes
 

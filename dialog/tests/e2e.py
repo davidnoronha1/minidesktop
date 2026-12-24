@@ -229,6 +229,16 @@ def progress_dialogs():
     d.click("Cancel")
     d.result("progress in pieces", 1)
 
+    states = "[...document.querySelectorAll('[data-testid=step]')].map(s => s.dataset.state).join()"
+    d = Dialog("--progress", "--text", "Installing", stdin=subprocess.PIPE).page()
+    feed(d, '{"step":"a","label":"md-bar","state":"running","detail":"Compiling","seconds":4}\n{"step":"b","label":"md-pdf"}\n{"bad\n')
+    d.wait(f"{states} === 'running,waiting'", "two steps")
+    feed(d, '{"step":"a","label":"md-bar","state":"failed","log":"error: <b>no</b>"}\n50\n')
+    d.wait(f"{states} === 'failed,waiting' && {percent} === '50'", "the step to change")
+    check("a step's log is text", "error: <b>no</b>" in d.js("document.body.innerText"))
+    d.click("Cancel")
+    d.result("progress with steps", 1)
+
     lines = tmp / "progress.txt"
     lines.write_text("# Reading\n" * 1000 + "30\n# Last line")
     with lines.open() as file:

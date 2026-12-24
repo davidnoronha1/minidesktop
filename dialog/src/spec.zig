@@ -60,6 +60,19 @@ pub const FormField = struct {
     combo_values: []const []const u8 = &.{},
 };
 
+/// A line like `{"step":"bar","label":"md-bar","state":"running"}` in `--progress` input: adds a
+/// step to the list under the bar, or replaces the one with the same `step`.
+pub const Step = struct {
+    step: []const u8,
+    label: []const u8,
+    state: enum { waiting, running, done, warning, failed } = .waiting,
+    /// What it is doing, or how it went.
+    detail: ?[]const u8 = null,
+    seconds: ?u32 = null,
+    /// Shown below the step, like the end of a failed command's output.
+    log: ?[]const u8 = null,
+};
+
 pub const DialogSpec = struct {
     mode: Mode,
 

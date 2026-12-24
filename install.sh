@@ -1,0 +1,43 @@
+#!/bin/sh
+# Runs `make install` for each tool and shows how it goes in an md-dialog window.
+#   ./install.sh            all of them
+#   ./install.sh bar pdf    only these
+cd "$(dirname "$0")" || exit
+[ $# -gt 0 ] || set -- dialog launch bar archive pdf wallpaper
+
+dialog=dialog/zig-out/bin/md-dialog
+[ -x "$dialog" ] || make -C dialog build || exit
+bin=$PWD/aerogel/zig-out/bin
+export AEROGEL_DAEMON="${AEROGEL_DAEMON:-$bin/aerogel-prod}" AEROGEL_LAYER_PROXY="${AEROGEL_LAYER_PROXY:-$bin/md-layer-proxy}"
+tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT
+
+# row TOOL STATE [SECONDS]: the tool's line in the window. A failed one has the end of its output.
+row() {
+    log=
+    [ "$2" != failed ] || log=$(tail -n 15 "$tmp/log" | LC_ALL=C tr -cd '\n -~' | cut -c1-200 | sed 's/[\\"]/\\&/g' | awk '{ printf "%s\\n", $0 }')
+    printf '{"step":"%s","label":"md-%s","state":"%s","seconds":%s,"log":%s}\n' "$1" "$1" "$2" "${3:-null}" "${log:+\"}${log:-null}${log:+\"}"
+}
+
+for tool; do row "$tool" waiting; done >"$tmp/rows"
+{
+    cat "$tmp/rows"
+    n=0
+    for tool; do
+        row "$tool" running
+        start=$(date +%s) state=done
+        make -C "$tool" install >"$tmp/log" 2>&1 || { state=failed; echo "$tool" >>"$tmp/failed"; }
+        row "$tool" $state $(($(date +%s) - start))
+        n=$((n + 1))
+        echo $((100 * n / $#))
+    done
+    if [ -e "$tmp/failed" ]; then echo "# Some tools were not installed."; else echo "# Installed."; fi
+} | "$dialog" --progress --title "Install minidesktop" --text "Installing..." --width 480 --height $((190 + 33 * $#)) 2>"$tmp/dialog"
+code=$?
+
+# No window, for example without a display: the same in the terminal.
+if [ $code = 255 ]; then
+    tail -n 2 "$tmp/dialog" >&2
+    for tool; do make -C "$tool" install || exit; done
+    exit
+fi
+[ $code = 0 ] && [ ! -e "$tmp/failed" ]

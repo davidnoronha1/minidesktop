@@ -4,7 +4,7 @@
 import { batch, signal } from "@aerogel/ui/signals";
 
 export const spec = signal<any>(null);
-export const progress = signal<{ percent: number; text: string | null; done: boolean }>(null);
+export const progress = signal<{ percent: number; text: string | null; done: boolean; steps: any[] }>(null);
 
 const token = new URLSearchParams(location.search).get("k") || "";
 let settled = false;
