@@ -1,9 +1,6 @@
 # md-layer-proxy: design
 
-**Status:** 2026-12-22. Steps 1 and 2 of the plan, plus popups, decorations and keyboard focus, work in a
-nested niri (`wlproxy/`). The control socket only resizes (see [Popouts and transparency](#popouts-and-transparency)). aerogel has the two hooks this needs
-(`--browser-wrapper` and `windowIdentity`). [What is verified](#what-is-verified-and-what-is-not)
-separates checked facts from assumptions.
+These are the original design notes. The current [control protocol](wlproxy/README.md) also supports runtime registration and targeted updates. See [Desktop windows](aerogel/docs/desktop.md) for the app API.
 
 ## Problem
 

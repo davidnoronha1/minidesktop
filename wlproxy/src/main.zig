@@ -1,6 +1,6 @@
 //! md-layer-proxy entry point.
 //!
-//! Usage: md-layer-proxy [--config FILE] [--log] -- COMMAND ARGS...
+//! Usage: md-layer-proxy [--config FILE | --control PATH] [--log] -- COMMAND ARGS...
 //!
 //! Forks the proxy loop into a child process and execs COMMAND in the original
 //! process so COMMAND keeps the caller's PID, signals, exit status, and all
@@ -14,10 +14,11 @@ const config_mod = @import("config.zig");
 const io = @import("io.zig");
 
 const usage =
-    \\Usage: md-layer-proxy [--config FILE] [--log] -- COMMAND ARGS...
+    \\Usage: md-layer-proxy [--config FILE | --control PATH] [--log] -- COMMAND ARGS...
     \\
     \\Options:
     \\  --config FILE   Widget rules (JSON, see README.md)
+    \\  --control PATH  Register widgets and dialogs at runtime via a datagram socket
     \\  --log           Log proxy activity and translations to stderr
     \\  -h, --help      Show this help
     \\
@@ -100,7 +101,7 @@ fn redirectFdToDevNull(target_fd: linux.fd_t) void {
 }
 
 /// Close every open file descriptor >= 3 except those listed in `keep` (-1 entries are ignored).
-fn closeUnownedFds(keep: *[3]linux.fd_t) void {
+fn closeUnownedFds(keep: []linux.fd_t) void {
     std.mem.sort(linux.fd_t, keep, {}, std.sort.asc(linux.fd_t));
 
     const max_fd: linux.fd_t = std.math.maxInt(i32);
@@ -123,6 +124,7 @@ pub fn main(init: std.process.Init.Minimal) void {
 
     const argv_vec = init.args.vector;
 
+    var control_path: ?[]const u8 = null;
     var config_path: ?[]const u8 = null;
     var log_enabled = false;
     var record_dir: ?[]const u8 = null;
@@ -139,6 +141,13 @@ pub fn main(init: std.process.Init.Minimal) void {
             linux.exit(0);
         } else if (std.mem.eql(u8, arg, "--log")) {
             log_enabled = true;
+        } else if (std.mem.eql(u8, arg, "--control")) {
+            i += 1;
+            if (i >= argv_vec.len or control_path != null) {
+                io.logStderr("--control requires one path");
+                linux.exit(2);
+            }
+            control_path = std.mem.span(argv_vec[i]);
         } else if (std.mem.eql(u8, arg, "--config")) {
             i += 1;
             if (i >= argv_vec.len) {
@@ -188,6 +197,10 @@ pub fn main(init: std.process.Init.Minimal) void {
             linux.exit(1);
         };
 
+    if (control_path != null and config_path != null) {
+        io.logStderr("choose --control or --config");
+        linux.exit(2);
+    }
     var cfg = if (config_path) |cp| blk: {
         const text = readWholeFile(alloc, cp) catch |err| {
             io.logStderrFmt("failed to read config '{s}': {s}", .{ cp, @errorName(err) });
@@ -203,13 +216,22 @@ pub fn main(init: std.process.Init.Minimal) void {
             }
             linux.exit(1);
         };
-    } else config_mod.Config.empty(alloc);
+    } else if (control_path) |path| config_mod.Config.dynamic(alloc, path) else config_mod.Config.empty(alloc);
     defer cfg.deinit();
 
     const listen = io.createListenSocket(runtime_dir) catch |err| {
         io.logStderrFmt("failed to create listening socket in '{s}': {s}", .{ runtime_dir, @errorName(err) });
         linux.exit(1);
     };
+
+    // Bind before exec so the first registration can be sent immediately.
+    const control_fd = if (cfg.controlPath()) |path| io.createControlSocket(path) catch |err| blk: {
+        io.logStderrFmt("control socket '{s}': {s}", .{ path, @errorName(err) });
+        if (control_path == null) break :blk @as(linux.fd_t, -1);
+        listen.cleanupFiles();
+        listen.close();
+        linux.exit(1);
+    } else -1;
 
     const cmd_pid: linux.pid_t = linux.getpid();
     var pidfd: linux.fd_t = -1;
@@ -224,6 +246,7 @@ pub fn main(init: std.process.Init.Minimal) void {
         io.logStderrFmt("fork failed: {s}", .{@tagName(fork_e)});
         listen.cleanupFiles();
         listen.close();
+        if (control_fd >= 0) io.closeControlSocket(control_fd, cfg.controlPath().?);
         if (pidfd >= 0) _ = linux.close(pidfd);
         linux.exit(1);
     }
@@ -235,13 +258,14 @@ pub fn main(init: std.process.Init.Minimal) void {
         // Do not hold stdin/stdout (or any extra inherited FDs like 3 & 4) open.
         redirectFdToDevNull(0);
         redirectFdToDevNull(1);
-        var keep = [_]linux.fd_t{ listen.listen_fd, listen.lock_fd, pidfd };
+        var keep = [_]linux.fd_t{ listen.listen_fd, listen.lock_fd, pidfd, control_fd };
         closeUnownedFds(&keep);
 
         io.runProxy(alloc, .{
             .listen = &listen,
             .upstream_path = upstream_path,
             .config = &cfg,
+            .control_fd = control_fd,
             .pidfd = pidfd,
             .cmd_pid = cmd_pid,
             .log = log_enabled,
@@ -250,6 +274,7 @@ pub fn main(init: std.process.Init.Minimal) void {
         linux.exit(0);
     }
 
+    if (control_fd >= 0) _ = linux.close(control_fd);
     // Parent: keep original PID and all inherited FDs, update WAYLAND_DISPLAY, exec COMMAND.
     listen.close();
     if (pidfd >= 0) _ = linux.close(pidfd);

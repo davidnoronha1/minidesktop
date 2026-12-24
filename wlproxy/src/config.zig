@@ -31,6 +31,7 @@ fn parseKey(key: schema.Key) !Key {
 }
 
 pub const Rule = struct {
+    registration: ?*Registration = null,
     pattern: []const u8,
     is_prefix: bool,
     layer: Layer,
@@ -68,7 +69,39 @@ pub const Rule = struct {
 
 pub const DialogSize = struct { width: u31, height: u31 };
 
+pub const max_datagram = 8192;
+const max_registrations = 256;
+
+const Command = struct {
+    op: enum { register, unregister },
+    id: []const u8,
+    widget: ?schema.Widget = null,
+    dialog: ?struct { app_id: []const u8, width: u31, height: u31 } = null,
+};
+
+/// The registry owns one reference. Each converted widget holds another until
+/// Wayland releases its final object, even if its launch was unregistered.
+pub const Registration = struct {
+    id: []const u8,
+    app_id: []const u8,
+    request: []const u8,
+    role: union(enum) { widget: Rule, dialog: DialogSize },
+    arena: std.heap.ArenaAllocator,
+    active: bool = true,
+    refs: usize = 1,
+
+    pub fn release(self: *Registration) void {
+        self.refs -= 1;
+        if (self.refs == 0) {
+            var arena = self.arena;
+            arena.deinit();
+        }
+    }
+};
+
 pub const Config = struct {
+    control_path: ?[]const u8 = null,
+    registrations: std.ArrayList(*Registration) = .empty,
     rules: []Rule,
     /// See schema.File.dialogs.
     dialogs: []const []const u8 = (schema.File{}).dialogs,
@@ -82,10 +115,74 @@ pub const Config = struct {
     }
 
     pub fn deinit(self: *Config) void {
+        for (self.registrations.items) |reg| reg.release();
+        self.registrations.deinit(self.arena.child_allocator);
         self.arena.deinit();
     }
 
+    pub fn dynamic(alloc: std.mem.Allocator, path: []const u8) Config {
+        var cfg = empty(alloc);
+        cfg.control_path = path;
+        cfg.dialogs = &.{};
+        return cfg;
+    }
+
+    /// Returns true when the sender needs an acknowledgement. Anonymous
+    /// senders can only unregister, as a launch must wait for its reply.
+    pub fn command(self: *Config, text: []const u8, can_reply: bool) !bool {
+        if (self.control_path == null or text.len > max_datagram) return error.InvalidCommand;
+        var arena = std.heap.ArenaAllocator.init(self.arena.child_allocator);
+        var transferred = false;
+        defer if (!transferred) arena.deinit();
+        const aa = arena.allocator();
+        const request = try aa.dupe(u8, text);
+        const cmd = try std.json.parseFromSliceLeaky(Command, aa, request, .{});
+        if (cmd.id.len == 0 or cmd.id.len > 128) return error.InvalidId;
+        for (cmd.id) |c| if (c < 33 or c > 126) return error.InvalidId;
+
+        if (cmd.op == .unregister) {
+            if (cmd.widget != null or cmd.dialog != null) return error.InvalidCommand;
+            for (self.registrations.items, 0..) |reg, i| {
+                if (!std.mem.eql(u8, reg.id, cmd.id)) continue;
+                _ = self.registrations.swapRemove(i);
+                reg.active = false;
+                reg.release();
+                break;
+            }
+            return false;
+        }
+
+        if (!can_reply or (cmd.widget == null) == (cmd.dialog == null)) return error.InvalidCommand;
+        const app_id = if (cmd.widget) |w| w.app_id else cmd.dialog.?.app_id;
+        if (app_id.len == 0 or app_id.len > 255 or std.mem.findAny(u8, app_id, "*\x00") != null)
+            return error.InvalidAppId;
+        for (self.registrations.items) |reg| {
+            if (std.mem.eql(u8, reg.request, request)) return true;
+            if (std.mem.eql(u8, reg.id, cmd.id) or std.mem.eql(u8, reg.app_id, app_id))
+                return error.ConflictingRegistration;
+        }
+        if (self.registrations.items.len >= max_registrations) return error.TooManyRegistrations;
+
+        const reg = try aa.create(Registration);
+        const role = if (cmd.widget) |w| blk: {
+            if (w.size.width > std.math.maxInt(i32) or w.size.height > std.math.maxInt(i32)) return error.InvalidSize;
+            var rule = try compile(aa, w, 0, null);
+            rule.registration = reg;
+            break :blk @TypeOf(reg.role){ .widget = rule };
+        } else blk: {
+            const d = cmd.dialog.?;
+            if (d.width == 0 or d.height == 0) return error.InvalidSize;
+            break :blk @TypeOf(reg.role){ .dialog = .{ .width = d.width, .height = d.height } };
+        };
+        reg.* = .{ .id = cmd.id, .app_id = app_id, .request = request, .role = role, .arena = arena };
+        try self.registrations.append(self.arena.child_allocator, reg);
+        transferred = true;
+        return true;
+    }
+
     pub fn hasKeys(self: *const Config) bool {
+        // A keyed widget might register after Chromium has bound wl_shm.
+        if (self.control_path != null) return true;
         for (self.rules) |r| {
             if (r.keys.len > 0) return true;
         }
@@ -94,13 +191,27 @@ pub const Config = struct {
 
     /// The control socket to create. All rules that have one share it.
     pub fn controlPath(self: *const Config) ?[]const u8 {
+        if (self.control_path) |path| return path;
         for (self.rules) |r| {
             if (r.control) |path| return path;
         }
         return null;
     }
 
+    /// One dynamic registration names one live surface. The registry owns
+    /// the only reference while the widget is waiting for that surface.
+    pub fn expectsWidget(self: *const Config) bool {
+        if (self.rules.len != 0) return true;
+        for (self.registrations.items) |reg| {
+            if (reg.role == .widget and reg.refs == 1) return true;
+        }
+        return false;
+    }
+
     pub fn match(self: *const Config, app_id: []const u8) ?*const Rule {
+        for (self.registrations.items) |reg| {
+            if (reg.role == .widget and reg.refs == 1 and std.mem.eql(u8, reg.app_id, app_id)) return &reg.role.widget;
+        }
         for (self.rules) |*r| {
             if (r.matches(app_id)) return r;
         }
@@ -109,6 +220,9 @@ pub const Config = struct {
 
     /// The size to hold a dialog window at, or null if `app_id` names no dialog.
     pub fn dialogSize(self: *const Config, app_id: []const u8) ?DialogSize {
+        for (self.registrations.items) |reg| {
+            if (reg.role == .dialog and std.mem.eql(u8, reg.app_id, app_id)) return reg.role.dialog;
+        }
         for (self.dialogs) |prefix| {
             const rest = std.mem.cutPrefix(u8, app_id, prefix) orelse continue;
             const size = rest[0 .. std.mem.findScalar(u8, rest, '-') orelse rest.len];
@@ -151,6 +265,12 @@ pub const Config = struct {
 
         const rules = try aa.alloc(Rule, file.widgets.len);
         for (rules, file.widgets, 0..) |*rule, widget, i| {
+            // Preserve file validation. Runtime callers can explicitly request
+            // an unanchored, centered layer surface with a fixed size.
+            if (widget.anchor.len == 0) {
+                if (err_out) |eb| eb.set("widgets[{d}]: anchor cannot be empty", .{i});
+                return error.InvalidConfig;
+            }
             rule.* = try compile(aa, widget, i, err_out);
         }
         return .{ .rules = rules, .dialogs = file.dialogs, .arena = arena };
@@ -185,7 +305,6 @@ pub const Config = struct {
         }.fail;
 
         if (w.app_id.len == 0) return fail(err_out, index, "app_id cannot be empty", error.InvalidConfig);
-        if (w.anchor.len == 0) return fail(err_out, index, "anchor cannot be empty", error.InvalidConfig);
         if (w.output) |o| {
             if (o.len == 0) return fail(err_out, index, "output cannot be empty", error.InvalidConfig);
         }

@@ -125,7 +125,11 @@ def probe(runtime_dir, display):
 
 
 def click(runtime_dir, display, x, y):
-    """Move virtual pointer to absolute (x, y) in logical output coords and click."""
+    return move(runtime_dir, display, x, y, click_button=True)
+
+
+def move(runtime_dir, display, x, y, click_button=False):
+    """Move in logical output coordinates and optionally click."""
     c = _WlConn(runtime_dir, display)
     try:
         if "zwlr_virtual_pointer_manager_v1" not in c.globals:
@@ -150,18 +154,19 @@ def click(runtime_dir, display, x, y):
         c.roundtrip()
         time.sleep(0.05)
 
-        t_down = int(time.monotonic() * 1000) & 0xFFFFFFFF
-        # button(time, button, state=1 pressed) -> opcode 2
-        c.sock.sendall(_msg(vp_id, 2, struct.pack("<III", t_down, BTN_LEFT, 1)))
-        c.sock.sendall(_msg(vp_id, 4))  # frame
-        c.roundtrip()
-        time.sleep(0.05)
+        if click_button:
+            t_down = int(time.monotonic() * 1000) & 0xFFFFFFFF
+            # button(time, button, state=1 pressed) -> opcode 2
+            c.sock.sendall(_msg(vp_id, 2, struct.pack("<III", t_down, BTN_LEFT, 1)))
+            c.sock.sendall(_msg(vp_id, 4))  # frame
+            c.roundtrip()
+            time.sleep(0.05)
 
-        t_up = int(time.monotonic() * 1000) & 0xFFFFFFFF
-        # button(time, button, state=0 released) -> opcode 2
-        c.sock.sendall(_msg(vp_id, 2, struct.pack("<III", t_up, BTN_LEFT, 0)))
-        c.sock.sendall(_msg(vp_id, 4))  # frame
-        c.roundtrip()
+            t_up = int(time.monotonic() * 1000) & 0xFFFFFFFF
+            # button(time, button, state=0 released) -> opcode 2
+            c.sock.sendall(_msg(vp_id, 2, struct.pack("<III", t_up, BTN_LEFT, 0)))
+            c.sock.sendall(_msg(vp_id, 4))  # frame
+            c.roundtrip()
 
         c.sock.sendall(_msg(vp_id, 8))  # destroy
         c.sock.sendall(_msg(mgr_id, 1))  # destroy

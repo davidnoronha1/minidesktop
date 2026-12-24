@@ -138,7 +138,7 @@ class Session:
             "GOOGLE_DEFAULT_CLIENT_SECRET": "no",
         }
 
-    def start(self, launch_wait=3.0):
+    def start_niri(self):
         niri_cfg = os.path.join(self.tmp, "n.kdl")
         with open(niri_cfg, "w") as f:
             f.write('prefer-no-csd\nhotkey-overlay { skip-at-startup; }\nlayout { gaps 4; background-color "#204020"; }\n')
@@ -162,6 +162,8 @@ class Session:
         if not (self.wl and self.niri_sock):
             raise RuntimeError("nested niri sockets did not appear")
 
+    def start(self, launch_wait=3.0):
+        self.start_niri()
         conf_path = os.path.join(self.tmp, "w.json")
         with open(conf_path, "w") as f:
             json.dump({"widgets": [self.widget]}, f)

@@ -1,5 +1,5 @@
 //! The md-layer-proxy config file (JSON), as typed structs. A missing field takes the default
-//! here; an unknown one is an error. md-bar imports this file to write its config.
+//! here; an unknown one is an error. Aerogel uses the same Widget schema at runtime.
 
 /// Key colours a widget can have.
 pub const max_keys = 4;
@@ -32,7 +32,7 @@ pub const Widget = struct {
     keyboard: Keyboard = .none,
     /// `wl_output` name; the compositor chooses when null.
     output: ?[]const u8 = null,
-    /// Datagram socket the proxy creates to set height, keyboard and input area.
+    /// Static socket path. In dynamic mode any nonempty value enables popout input regions.
     control: ?[]const u8 = null,
     keys: []const Key = &.{},
 };

@@ -1119,3 +1119,134 @@ test "recorded Chromium fixture replay split at every byte offset" {
         try std.testing.expectEqualSlices(u8, ref_s2c.items, s2c.items);
     }
 }
+
+test "dynamic exact registration rejects conflicts, anonymous registration and bad sizes" {
+    var cfg = config_mod.Config.dynamic(std.testing.allocator, "control");
+    defer cfg.deinit();
+    try std.testing.expect(cfg.dialogSize("chrome-localhost__md-dialog-400x205-Default") == null);
+    const dialog =
+        \\{"op":"register","id":"d","dialog":{"app_id":"file","width":300,"height":200}}
+    ;
+    try std.testing.expectError(error.InvalidCommand, cfg.command(dialog, false));
+    try std.testing.expect(try cfg.command(dialog, true));
+    try std.testing.expect(try cfg.command(dialog, true));
+    try std.testing.expectEqual(1, cfg.registrations.items.len);
+    try std.testing.expectEqual(config_mod.DialogSize{ .width = 300, .height = 200 }, cfg.dialogSize("file").?);
+    try std.testing.expect(cfg.dialogSize("file-other") == null);
+    try std.testing.expectError(error.ConflictingRegistration, cfg.command(
+        \\{"op":"register","id":"d","widget":{"app_id":"another"}}
+    , true));
+    try std.testing.expectError(error.ConflictingRegistration, cfg.command(
+        \\{"op":"register","id":"other","widget":{"app_id":"file"}}
+    , true));
+    try std.testing.expectError(error.InvalidAppId, cfg.command(
+        \\{"op":"register","id":"a","widget":{"app_id":"file*"}}
+    , true));
+    try std.testing.expectError(error.InvalidSize, cfg.command(
+        \\{"op":"register","id":"a","dialog":{"app_id":"other","width":0,"height":200}}
+    , true));
+    try std.testing.expect(!try cfg.command(
+        \\{"op":"unregister","id":"d"}
+    , false));
+    try std.testing.expect(cfg.dialogSize("file") == null);
+}
+
+test "late widget registrations isolate updates and unregister safely with live surfaces" {
+    const alloc = std.testing.allocator;
+    var cfg = config_mod.Config.dynamic(alloc, "control");
+    defer cfg.deinit();
+    var t = translator_mod.Translator.init(alloc, &cfg);
+    defer t.deinit();
+    try setupGlobals(&t, alloc, true);
+    try std.testing.expect(cfg.hasKeys());
+
+    const first =
+        \\{"op":"register","id":"one","widget":{"app_id":"bar","control":"popout","keys":[{"from":"010302","to":"00000000"}]}}
+    ;
+    try std.testing.expect(try cfg.command(first, true));
+    try std.testing.expect(try cfg.command(
+        \\{"op":"register","id":"two","widget":{"app_id":"panel","anchor":[],"control":"popout"}}
+    , true));
+    try std.testing.expectEqual(0, cfg.match("panel").?.anchor);
+    var req: std.ArrayList(u8) = .empty;
+    defer req.deinit(alloc);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(alloc);
+    var events: std.ArrayList(u8) = .empty;
+    defer events.deinit(alloc);
+    for ([_]u32{ 45, 55 }, [_][]const u8{ "bar", "panel" }) |tid, name| {
+        try appendGetXdgSurface(&req, alloc, 6, tid - 1, tid - 2);
+        try appendGetToplevel(&req, alloc, tid - 1, tid);
+        try appendGetToplevelDecoration(&req, alloc, 7, tid + 1, tid);
+        try appendSetAppId(&req, alloc, tid, name);
+    }
+    try t.feedClient(req.items, 0, &out, &events);
+    out.clearRetainingCapacity();
+    try t.control("400 1", &out);
+    try t.control("@one 400 2", &out);
+    try t.control("@one 400 1 0 0 -1 2", &out);
+    try std.testing.expectEqual(0, out.items.len);
+    try t.control("@one 400 1 20 300 200 100", &out);
+    var buf: [16]u16 = undefined;
+    const msgs = try parseAll(alloc, out.items);
+    defer alloc.free(msgs);
+    try std.testing.expectEqual(2, opcodesFor(msgs, 45, &buf).len);
+    try std.testing.expectEqual(0, opcodesFor(msgs, 55, &buf).len);
+
+    try std.testing.expect(!try cfg.command(
+        \\{"op":"unregister","id":"one"}
+    , false));
+    try std.testing.expect(cfg.match("bar") == null);
+    try std.testing.expect(try cfg.command(first, true));
+    out.clearRetainingCapacity();
+    try t.control("@one 400 1", &out);
+    try std.testing.expectEqual(0, out.items.len);
+    try t.control("@two 400 1", &out);
+    try std.testing.expect(out.items.len > 0);
+}
+
+test "only unclaimed widgets need a hold and unrelated windows cannot consume one" {
+    const alloc = std.testing.allocator;
+    var cfg = config_mod.Config.dynamic(alloc, "control");
+    defer cfg.deinit();
+    var t = translator_mod.Translator.init(alloc, &cfg);
+    defer t.deinit();
+    try setupGlobals(&t, alloc, true);
+    var req: std.ArrayList(u8) = .empty;
+    defer req.deinit(alloc);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(alloc);
+    var events: std.ArrayList(u8) = .empty;
+    defer events.deinit(alloc);
+
+    _ = try cfg.command(
+        \\{"op":"register","id":"dialog","dialog":{"app_id":"ask","width":400,"height":205}}
+    , true);
+    try appendGetXdgSurface(&req, alloc, 6, 44, 43);
+    try t.feedClient(req.items, 0, &out, &events);
+    try std.testing.expect(t.hold == null);
+    try std.testing.expectEqualSlices(u8, req.items, out.items);
+
+    _ = try cfg.command(
+        \\{"op":"register","id":"one","widget":{"app_id":"bar"}}
+    , true);
+    for ([_]u32{ 55, 65 }, [_][]const u8{ "other", "bar" }) |tid, id| {
+        req.clearRetainingCapacity();
+        try appendGetXdgSurface(&req, alloc, 6, tid - 1, tid - 2);
+        try appendGetToplevel(&req, alloc, tid - 1, tid);
+        try t.feedClient(req.items, 1, &out, &events);
+        try std.testing.expect(t.hold != null);
+        req.clearRetainingCapacity();
+        try appendSetAppId(&req, alloc, tid, id);
+        try t.feedClient(req.items, 2, &out, &events);
+        try std.testing.expect(t.hold == null);
+    }
+    try std.testing.expect(!cfg.expectsWidget());
+    try std.testing.expect(cfg.match("bar") == null);
+    req.clearRetainingCapacity();
+    out.clearRetainingCapacity();
+    try appendGetXdgSurface(&req, alloc, 6, 74, 73);
+    try t.feedClient(req.items, 3, &out, &events);
+    try std.testing.expect(t.hold == null);
+    try std.testing.expectEqualSlices(u8, req.items, out.items);
+}

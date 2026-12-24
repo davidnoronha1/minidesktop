@@ -8,7 +8,7 @@ protocols untouched.
 See `../WL_PROXY_DESIGN.md` for the full design. This directory implements
 steps 1 and 2 (pass-through with `SCM_RIGHTS` forwarding, and widget
 conversion with config file, popups, decorations, synthetic configures, and
-`delete_id` tracking). Of the control socket, only resizing exists (`control` below).
+`delete_id` tracking). Aerogel registers widgets and fixed-size dialogs at runtime.
 
 ## Build and test
 
@@ -26,7 +26,7 @@ make uninstall
 ## Usage
 
 ```sh
-md-layer-proxy [--config FILE] [--log] -- COMMAND ARGS...
+md-layer-proxy [--config FILE | --control PATH] [--log] -- COMMAND ARGS...
 ```
 
 - Creates a listening socket `wayland-md-N` (mode `0600`) in
@@ -40,7 +40,46 @@ md-layer-proxy [--config FILE] [--log] -- COMMAND ARGS...
   when `COMMAND` exits.
 - Exits and removes its socket once `COMMAND` has exited and no client remains.
 
-## Config format
+## Runtime registration
+
+Aerogel apps can use [runDesktopWindow](../aerogel/docs/desktop.md) directly. Each dynamic widget registration matches one live surface. The proxy only buffers new surface requests while a widget is waiting. It checks the exact app ID so a browser prompt arriving first cannot take the widget role. Dialog sizing works on ordinary toplevels without buffering.
+
+Use `--control "$XDG_RUNTIME_DIR/my-app.sock"` for one shared browser. The proxy
+binds a private Linux UNIX datagram socket (mode `0600`) before executing the
+browser. In this mode the proxy starts with an empty registry, including no
+default dialog prefixes. It tracks shared memory from the first connection
+so even a later launch can request transparency.
+
+1. Bind a datagram client socket, for example with Linux abstract autobind.
+   Send one JSON object per launch. Wait for `ok` before opening the window.
+   An `error` reply means the proxy rejected the registration.
+
+   ```json
+   {"op":"register","id":"bar1","widget":{"app_id":"chrome-bar-Default","size":{"height":34},"control":"popout"}}
+   ```
+
+   ```json
+   {"op":"register","id":"choice1","dialog":{"app_id":"chrome-choice-Default","width":400,"height":200}}
+   ```
+
+2. Send `@bar1 400 1 20 34 300 366` to expand that widget and enable its
+   keyboard, then `@bar1 34 0` to collapse it. The format is
+   `@id HEIGHT KEYBOARD [X Y WIDTH HEIGHT]`. Set `control` to `"popout"`
+   to let clicks through outside the base strip and optional rectangle.
+   Omit it to keep the whole widget interactive. All updates use the same socket.
+3. Send `{"op":"unregister","id":"bar1"}` on close or failed launch. Updates
+   and unregister need no return address and receive no reply. Unregister
+   immediately stops matching new windows and applying updates. Existing
+   surfaces retain their Wayland roles until destruction.
+
+Use a unique launch ID of 1–128 printable ASCII bytes without spaces and an
+exact app ID of 1–255 bytes without wildcards. Each must be unique among
+active registrations. Retrying an identical datagram is safe. The proxy accepts
+up to 256 active registrations and 8192 bytes per datagram. Widgets use the
+fields below. At runtime a fixed-size widget can also use `"anchor":[]` to
+center the window. Dialogs require positive width and height.
+
+## Static config format
 
 A JSON file, typed by [`src/schema.zig`](src/schema.zig). An unknown field or value is an error,
 reported with its line and column; no comments or trailing commas.
@@ -78,7 +117,7 @@ Fields of a widget (only `app_id` is required):
   as `to` in the client's shm buffers, for see-through widgets. Frames stay blank until one
   contains a key.
 
-## Dialogs
+### Static dialogs
 
 Beside `widgets`, `dialogs` lists app_id prefixes of windows to keep at one size, so niri and sway
 float them as dialogs. The size follows the prefix: `<prefix><width>x<height>`, then nothing or

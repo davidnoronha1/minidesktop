@@ -28,15 +28,21 @@ const Request = struct {
 
     fn parse(text: []const u8) ?Request {
         var it = std.mem.tokenizeAny(u8, text, " \n");
+        const height = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null;
+        const keyboard = it.next() orelse return null;
+        if (keyboard.len != 1 or (keyboard[0] != '1' and keyboard[0] != '0')) return null;
         var out: Request = .{
-            .height = std.fmt.parseInt(u32, it.next() orelse return null, 10) catch return null,
-            .keyboard = std.mem.eql(u8, it.next() orelse return null, "1"),
+            .height = height,
+            .keyboard = keyboard[0] == '1',
         };
         var nums: [4]i32 = undefined;
         for (&nums, 0..) |*n, i| {
             const tok = it.next() orelse return if (i == 0) out else null;
             n.* = std.fmt.parseInt(i32, tok, 10) catch return null;
         }
+        if (it.next() != null or nums[2] <= 0 or nums[3] <= 0) return null;
+        _ = std.math.add(i32, nums[0], nums[2]) catch return null;
+        _ = std.math.add(i32, nums[1], nums[3]) catch return null;
         out.area = .{ .x = nums[0], .y = nums[1], .w = nums[2], .h = nums[3] };
         return out;
     }
@@ -150,7 +156,7 @@ pub const Translator = struct {
     // Synthetic configure serial generator.
     next_synth_serial: u32 = synth_serial_base,
 
-    /// Only fed when a rule has key colours.
+    /// Fed from startup in dynamic mode because a later widget can request key colours.
     keyer: Keyer,
 
     pub fn init(alloc: std.mem.Allocator, config: *const config_mod.Config) Translator {
@@ -191,6 +197,7 @@ pub const Translator = struct {
         };
         ws.ref_count -= 1;
         if (ws.ref_count == 0) {
+            if (ws.rule.registration) |reg| reg.release();
             self.alloc.destroy(ws);
         }
     }
@@ -351,15 +358,14 @@ pub const Translator = struct {
     }
 
     fn canConvertWidgets(self: *const Translator) bool {
-        return self.config.rules.len > 0 and
-            self.layer_shell_global != null and
+        return self.layer_shell_global != null and
             self.wl_registry_id != null;
     }
 
     fn maybeStartHold(self: *Translator, msg: []const u8, hdr: wire.Header, now_ms: u64) Error!bool {
-        if (!self.canConvertWidgets()) return false;
+        if (hdr.opcode != wire.xdg_wm_base.req_get_xdg_surface) return false;
         const obj = self.objects.get(hdr.object_id) orelse return false;
-        if (obj != .xdg_wm_base or hdr.opcode != wire.xdg_wm_base.req_get_xdg_surface) return false;
+        if (obj != .xdg_wm_base or !self.canConvertWidgets() or !self.config.expectsWidget()) return false;
 
         var r = try wire.Reader.init(msg);
         const xdg_surface_id = try r.readU32();
@@ -460,6 +466,7 @@ pub const Translator = struct {
                 var owns_ws = true;
                 errdefer if (owns_ws) self.alloc.destroy(ws);
                 try self.putObject(h.xdg_surface_id, .{ .layer_shell = ws });
+                if (rule.registration) |reg| reg.refs += 1;
                 ws.ref_count = 1;
                 owns_ws = false;
                 try self.putObject(tid, .{ .layer_surface = ws });
@@ -538,12 +545,19 @@ pub const Translator = struct {
 
     /// Handle a datagram from the control socket, for every controlled widget of this client.
     pub fn control(self: *Translator, text: []const u8, c2s_out: *std.ArrayList(u8)) Error!void {
-        const req = Request.parse(text) orelse return;
+        const target, const payload = if (std.mem.cutPrefix(u8, text, "@")) |body|
+            std.mem.cutScalar(u8, body, ' ') orelse return
+        else
+            .{ "", text };
+        const req = Request.parse(payload) orelse return;
         var it = self.objects.valueIterator();
         while (it.next()) |info| {
-            if (info.* == .layer_surface and info.layer_surface.rule.control != null) {
-                try self.applyRequest(info.layer_surface, req, c2s_out);
-            }
+            if (info.* != .layer_surface) continue;
+            const rule = info.layer_surface.rule;
+            if (rule.registration) |reg| {
+                if (!reg.active or !std.mem.eql(u8, target, reg.id)) continue;
+            } else if (rule.control == null or target.len != 0) continue;
+            try self.applyRequest(info.layer_surface, req, c2s_out);
         }
     }
 

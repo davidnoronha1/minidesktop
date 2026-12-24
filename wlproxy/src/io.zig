@@ -201,17 +201,37 @@ fn connectUpstream(path: []const u8) !linux.fd_t {
 }
 
 /// Bind the widgets' control socket (datagrams, mode 0600), replacing a stale one.
-fn createControlSocket(path: []const u8) !linux.fd_t {
+pub fn createControlSocket(path: []const u8) !linux.fd_t {
     const sa = try makeSockaddrUn(path);
     const rc = linux.socket(linux.AF.UNIX, linux.SOCK.DGRAM | linux.SOCK.CLOEXEC | linux.SOCK.NONBLOCK, 0);
     if (linux.errno(rc) != .SUCCESS) return error.SocketFailed;
     const fd: linux.fd_t = @intCast(rc);
     errdefer _ = linux.close(fd);
-    _ = linux.unlink(@ptrCast(&sa.addr.path));
     const old_umask = setUmask(0o177);
     defer _ = setUmask(old_umask);
-    if (linux.errno(linux.bind(fd, @ptrCast(&sa.addr), sa.len)) != .SUCCESS) return error.BindFailed;
-    return fd;
+    switch (linux.errno(linux.bind(fd, @ptrCast(&sa.addr), sa.len))) {
+        .SUCCESS => return fd,
+        .ADDRINUSE => {
+            // Recover from crashes without stealing another proxy's socket or
+            // removing unrelated files at a misconfigured path.
+            const name: [*:0]const u8 = @ptrCast(&sa.addr.path);
+            var stat: linux.Statx = undefined;
+            if (linux.errno(linux.statx(linux.AT.FDCWD, name, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true }, &stat)) != .SUCCESS or
+                !stat.mask.TYPE or !linux.S.ISSOCK(stat.mode) or
+                linux.errno(linux.connect(fd, @ptrCast(&sa.addr), sa.len)) != .CONNREFUSED)
+                return error.AddressInUse;
+            if (linux.errno(linux.unlink(name)) != .SUCCESS or
+                linux.errno(linux.bind(fd, @ptrCast(&sa.addr), sa.len)) != .SUCCESS) return error.BindFailed;
+            return fd;
+        },
+        else => return error.BindFailed,
+    }
+}
+
+pub fn closeControlSocket(fd: linux.fd_t, path: []const u8) void {
+    defer _ = linux.close(fd);
+    const sa = makeSockaddrUn(path) catch unreachable;
+    _ = linux.unlink(@ptrCast(&sa.addr.path));
 }
 
 /// A contiguous FIFO: consumed items are reclaimed once at least `compact_at` of them make up
@@ -449,7 +469,8 @@ fn handleSigTerm(_: linux.SIG) callconv(.c) void {
 pub const ProxyOptions = struct {
     listen: *const ListenSocket,
     upstream_path: []const u8,
-    config: *const config_mod.Config,
+    config: *config_mod.Config,
+    control_fd: linux.fd_t,
     pidfd: linux.fd_t, // -1 if unavailable
     cmd_pid: linux.pid_t,
     log: bool,
@@ -478,16 +499,8 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
         _ = linux.close(opts.pidfd);
     };
 
-    var control_fd: linux.fd_t = -1;
-    if (opts.config.controlPath()) |path| {
-        control_fd = createControlSocket(path) catch |err| blk: {
-            logStderrFmt("control socket '{s}': {s}", .{ path, @errorName(err) });
-            break :blk -1;
-        };
-    }
-    defer if (control_fd >= 0) {
-        _ = linux.close(control_fd);
-    };
+    const control_fd = opts.control_fd;
+    defer if (control_fd >= 0) closeControlSocket(control_fd, opts.config.controlPath().?);
 
     var clients: std.ArrayList(*Client) = .empty;
     defer {
@@ -607,13 +620,28 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
 
         if (control_idx) |i| {
             if ((pfds.items[i].revents & linux.POLL.IN) != 0) {
-                var datagram: [128]u8 = undefined;
-                while (true) {
-                    const rc = linux.read(control_fd, &datagram, datagram.len);
+                var datagram: [config_mod.max_datagram]u8 = undefined;
+                for (0..64) |_| {
+                    var addr: linux.sockaddr.un = undefined;
+                    var len: linux.socklen_t = @sizeOf(linux.sockaddr.un);
+                    const rc = linux.recvfrom(control_fd, &datagram, datagram.len, linux.MSG.TRUNC, @ptrCast(&addr), &len);
                     if (linux.errno(rc) != .SUCCESS) break;
+                    const text = datagram[0..@min(rc, datagram.len)];
+                    if (opts.config.control_path != null and !std.mem.startsWith(u8, text, "@")) {
+                        const can_reply = len > @offsetOf(linux.sockaddr.un, "path") and len <= @sizeOf(linux.sockaddr.un);
+                        const response: []const u8 = if (rc > datagram.len) "error" else blk: {
+                            const ack = opts.config.command(text, can_reply) catch break :blk "error";
+                            if (!ack) continue;
+                            break :blk "ok";
+                        };
+                        if (can_reply) _ = linux.sendto(control_fd, response.ptr, response.len, 0, @ptrCast(&addr), len);
+                        continue;
+                    }
+                    if (rc > datagram.len) continue;
                     // Flushed with the rest of each client's requests below.
                     for (clients.items) |c| {
-                        c.translator.control(datagram[0..rc], &c.c2s_out.buf) catch {
+                        if (c.c2s_out.len() >= max_queue_bytes) continue;
+                        c.translator.control(text, &c.c2s_out.buf) catch {
                             c.dead = true;
                         };
                     }
