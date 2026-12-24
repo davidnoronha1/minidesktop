@@ -8,7 +8,8 @@ const safety = @import("safety.zig");
 
 const c = @import("c");
 
-fn runtimeBaseDir(allocator: std.mem.Allocator) ![]u8 {
+/// The folder for mounts and for data that must not reach a disk. In memory.
+pub fn runtimeBaseDir(allocator: std.mem.Allocator) ![]u8 {
     if (c.getenv("XDG_RUNTIME_DIR")) |p| {
         const s = std.mem.span(p);
         if (s.len > 0) return std.fmt.allocPrint(allocator, "{s}/minidesktop", .{s});
@@ -79,6 +80,13 @@ pub fn unmount(allocator: std.mem.Allocator, mountpoint: []const u8, lazy: bool)
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);
     if (result.term != .exited or result.term.exited != 0) return error.UnmountFailed;
+}
+
+/// Held by the daemon that serves `mountpoint` until it has saved everything and is gone.
+pub fn openLock(allocator: std.mem.Allocator, mountpoint: []const u8) !std.Io.File {
+    const path = try std.mem.concat(allocator, u8, &.{ mountpoint, ".lock" });
+    defer allocator.free(path);
+    return std.Io.Dir.cwd().createFile(zutil.io, path, .{ .read = true, .truncate = false, .permissions = .fromMode(0o600) });
 }
 
 /// Cleans up a stale ENOTCONN mountpoint and ensures the directory exists.

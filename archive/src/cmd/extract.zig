@@ -120,6 +120,7 @@ fn extractArchive(allocator: Alloc, arc: *sz.Archive, dest_dir: []const u8, mode
         .cancel_flag = &cancel_flag,
     };
     defer sink.closeCurrent();
+    defer sink.link.deinit(allocator);
 
     if (!no_dialog) sink.progress = dialog.Progress.start(allocator, "Extracting", zutil.basename(pw.archive_path));
     defer if (sink.progress) |p| p.finish();
@@ -244,6 +245,8 @@ const Sink = struct {
     dest_paths: []const ?[]const u8,
     current_idx: ?u32 = null,
     current: ?std.Io.File = null,
+    /// The target of the symlink being decoded, for formats that keep it as the entry's data.
+    link: std.ArrayList(u8) = .empty,
     failed: bool = false,
     wrong_password: bool = false,
     bytes_written: u64 = 0,
@@ -262,6 +265,19 @@ const Sink = struct {
         return false;
     }
 
+    fn isLinkData(self: *const Sink, index: u32) bool {
+        if (index >= self.entries.len or self.dest_paths[index] == null) return false;
+        const entry = &self.entries[index];
+        return entry.is_symlink and !entry.is_dir and entry.symlink_target.len == 0;
+    }
+
+    fn createLink(self: *Sink, rel: []const u8) void {
+        defer self.link.clearRetainingCapacity();
+        if (!safeSymlinkTarget(rel, self.link.items)) return;
+        safety.ensureDirBeneath(self.root, std.fs.path.dirname(rel) orelse "") catch return;
+        self.root.symLink(zutil.io, self.link.items, rel, .{}) catch {};
+    }
+
     /// Where the entry's data goes, or null if it is not a file to extract.
     fn filePath(self: *const Sink, index: u32) ?[]const u8 {
         if (index >= self.entries.len) return null;
@@ -272,6 +288,11 @@ const Sink = struct {
     fn onData(ctx: ?*anyopaque, index: u32, data: []const u8) bool {
         const self: *Sink = @ptrCast(@alignCast(ctx.?));
         if (self.failed) return false;
+        if (self.isLinkData(index)) {
+            if (self.link.items.len + data.len > std.fs.max_path_bytes) return self.fail();
+            self.link.appendSlice(self.allocator, data) catch return self.fail();
+            return true;
+        }
         const rel = self.filePath(index) orelse return true;
 
         if (self.current_idx != index) {
@@ -299,6 +320,10 @@ const Sink = struct {
         }
         if (self.failed) return false;
         if (had_stream) return true;
+        if (self.isLinkData(index)) {
+            self.createLink(self.dest_paths[index].?);
+            return true;
+        }
         // Zero-length files get no data, so create them here.
         const rel = self.filePath(index) orelse return true;
         const file = safety.createFileBeneath(self.allocator, self.root, rel) catch return self.fail();

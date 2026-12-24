@@ -33,6 +33,7 @@ const EntrySlot = struct {
     active_readers: u32 = 0,
     err_code: ?sz.ExtractError = null,
     is_solid: bool = false,
+    is_encrypted: bool = false,
     block_index: u32 = 0,
 };
 
@@ -64,6 +65,8 @@ pub const CacheManager = struct {
     pub fn init(
         allocator: std.mem.Allocator,
         archive: *const sz.Archive,
+        /// Where to read it from, which need not be the path it was opened with.
+        archive_path: []const u8,
         cache_dir: []const u8,
         cache_cap: u64,
         initial_password: ?[]const u8,
@@ -80,11 +83,12 @@ pub const CacheManager = struct {
         for (entries, 0..) |e, i| {
             slots[i] = .{
                 .is_solid = e.is_solid or archive.is_chained_tar,
+                .is_encrypted = e.is_encrypted,
                 .block_index = if (archive.is_chained_tar) 0 else e.block_index,
             };
         }
 
-        const path_dup = try allocator.dupe(u8, archive.path);
+        const path_dup = try allocator.dupe(u8, archive_path);
         errdefer allocator.free(path_dup);
         const dir_dup = try allocator.dupe(u8, cache_dir);
         errdefer allocator.free(dir_dup);
@@ -220,6 +224,18 @@ pub const CacheManager = struct {
         }
     }
 
+    /// The password given so far. Free with zutil.freeSecret.
+    pub fn dupePassword(self: *CacheManager, allocator: std.mem.Allocator) !?[:0]u8 {
+        self.pw_mu.lockUncancelable(io.*);
+        defer self.pw_mu.unlock(io.*);
+        if (!self.has_cached_password) return null;
+        return try allocator.dupeSentinel(u8, std.mem.sliceTo(&self.cached_password, 0), 0);
+    }
+
+    pub fn passwordProvider(self: *CacheManager) sz.PasswordProvider {
+        return .{ .ctx = self, .func = passwordProviderFn };
+    }
+
     fn passwordProviderFn(ctx: ?*anyopaque, out_buf: []u8) sz.PasswordStatus {
         const self: *CacheManager = @ptrCast(@alignCast(ctx.?));
         self.pw_mu.lockUncancelable(io.*);
@@ -339,9 +355,10 @@ pub const CacheManager = struct {
         if (op_res == sz.c.MD7Z_OP_OK) {
             slot.state = .complete;
             slot.err_code = null;
-        } else if (op_res == sz.c.MD7Z_OP_WRONG_PASSWORD) {
-            slot.state = .failed;
-            slot.err_code = error.WrongPassword;
+        } else if (op_res == sz.c.MD7Z_OP_WRONG_PASSWORD or slot.is_encrypted) {
+            // 7z has no check of its own: a wrong password shows as damaged data. The entry stays
+            // in decoding, because the worker tries again with another password.
+            slot.bytes_written = 0;
             cache.pw_mu.lockUncancelable(io.*);
             cache.pw_failed_once = true;
             cache.pw_mu.unlock(io.*);
@@ -416,16 +433,6 @@ pub const CacheManager = struct {
                     cache.pw_mu.lockUncancelable(io.*);
                     cache.pw_failed_once = true;
                     cache.pw_mu.unlock(io.*);
-                    // Reset failed slots back to decoding for retry
-                    for (indices) |idx| {
-                        const s = &cache.slots[idx];
-                        s.mu.lockUncancelable(io.*);
-                        if (s.state == .failed and s.err_code != null and s.err_code.? == error.WrongPassword) {
-                            s.state = .decoding;
-                            s.err_code = null;
-                        }
-                        s.mu.unlock(io.*);
-                    }
                     continue;
                 }
                 // Mark any still-decoding slots as failed

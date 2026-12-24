@@ -1,4 +1,5 @@
 const std = @import("std");
+const Changes = @import("../Changes.zig");
 const cli = @import("../cli.zig");
 const dialog = @import("../dialog.zig");
 const fuse_fs = @import("../fuse_fs.zig");
@@ -101,20 +102,28 @@ pub fn spawnDaemon(allocator: Alloc, archive_real: []const u8, idle_timeout_sec:
     });
 }
 
-/// Waits up to 15 seconds for the daemon's mount, or until the daemon exits.
+/// Waits until the daemon has mounted the archive, which may first ask for a password or wait
+/// for an earlier daemon to finish saving. False if it exits instead.
 pub fn waitUntilReady(allocator: Alloc, mountpoint: []const u8, daemon: std.process.Child) bool {
     var child = daemon;
-    const deadline = zutil.nowMs() + 15000;
-    while (zutil.nowMs() < deadline) {
-        if (fuse_mount.checkMountStatus(allocator, mountpoint) == .mounted_alive) return true;
+    while (fuse_mount.checkMountStatus(allocator, mountpoint) != .mounted_alive) {
         if (zutil.exitCode(&child) != null) break;
-        zutil.sleepMs(50);
+        zutil.sleepMs(20);
     }
     return fuse_mount.checkMountStatus(allocator, mountpoint) == .mounted_alive;
 }
 
 /// Mounts the archive and serves it until it is unmounted or idle.
 fn serve(allocator: Alloc, archive_real: []const u8, mountpoint: []const u8, idle_timeout_sec: u64, cache_cap_mb: u64) !u8 {
+    const lock = try fuse_mount.openLock(allocator, mountpoint);
+    defer lock.close(zutil.io);
+    while (!try lock.tryLock(zutil.io, .exclusive)) {
+        // Another daemon is still saving, or has just been started for the same archive.
+        if (fuse_mount.checkMountStatus(allocator, mountpoint) == .mounted_alive) return 0;
+        zutil.sleepMs(20);
+    }
+    _ = try fuse_mount.prepareMountpoint(allocator, mountpoint); // that daemon removed it
+
     var pw: cli.Password = .{ .allocator = allocator, .archive_path = archive_real };
     defer pw.deinit();
     var archive = openArchive(&pw) orelse return 1;
@@ -126,7 +135,13 @@ fn serve(allocator: Alloc, archive_real: []const u8, mountpoint: []const u8, idl
     };
     defer allocator.free(cache_dir);
 
-    var server = fuse_fs.FuseServer.init(allocator, &archive, mountpoint, cache_dir, pw.value, .{
+    var changes = Changes.init(allocator, &archive, archive_real) catch |err| blk: {
+        cli.stderrPrint("md-archive: mounting read-only: {s}\n", .{@errorName(err)});
+        break :blk null;
+    };
+    defer if (changes) |*ch| ch.deinit();
+
+    var server = fuse_fs.FuseServer.init(allocator, &archive, mountpoint, cache_dir, pw.value, if (changes) |*ch| ch else null, .{
         .idle_timeout_sec = idle_timeout_sec,
         .cache_cap = cache_cap_mb * 1024 * 1024,
     }) catch |err| {
@@ -142,10 +157,7 @@ fn serve(allocator: Alloc, archive_real: []const u8, mountpoint: []const u8, idl
     };
     server.serve();
 
-    // Unmount if still mounted; server.deinit removes the cache.
-    if (fuse_mount.checkMountStatus(allocator, mountpoint) != .not_mounted) {
-        fuse_mount.unmount(allocator, mountpoint, true) catch {};
-    }
+    server.saveAtExit();
     std.Io.Dir.cwd().deleteDir(zutil.io, mountpoint) catch {}; // only if empty
     return 0;
 }

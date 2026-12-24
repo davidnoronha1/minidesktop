@@ -8,6 +8,12 @@
 #include <stdint.h>
 #include <fuse_lowlevel.h>
 
+// The open(2) flags the file was opened with.
+int md_open_flags(const struct fuse_file_info *fi);
+
+// Replies to CREATE.
+int md_reply_create(fuse_req_t req, const struct fuse_entry_param *entry);
+
 // Replies to OPEN / OPENDIR with a file handle and the requested FOPEN-style behaviour.
 int md_reply_open(fuse_req_t req, uint64_t fh, int keep_cache, int direct_io, int cache_readdir);
 

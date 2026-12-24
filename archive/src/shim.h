@@ -81,6 +81,10 @@ typedef struct Md7zCreateItem {
     uint8_t is_dir;
     uint8_t is_symlink;
     const char *symlink_target;
+    /* For md7z_update: the entry whose data to keep, or -1 for new data. */
+    int32_t src_index;
+    /* Whether such an entry gets this path, time and mode, or keeps its own. */
+    uint8_t new_props;
 } Md7zCreateItem;
 
 /* Library init & format introspection */
@@ -109,6 +113,12 @@ int md7z_get_entry(const Md7zArchive *handle, uint32_t index, Md7zEntry *out_ent
  * all items are decoded sequentially in a single stream.
  */
 int md7z_archive_is_chained_tar(const Md7zArchive *handle);
+
+/* Whether md7z_update can write this archive's format and this archive in particular. */
+int md7z_can_update(const Md7zArchive *handle);
+
+/* Whether the file names are encrypted too (7z). */
+int md7z_has_encrypted_names(const Md7zArchive *handle);
 
 /*
  * Extract selected indices (or all if indices == NULL && count == 0).
@@ -143,6 +153,25 @@ int md7z_create(
     const char *password,
     int encrypt_headers,
     int level,
+    md7z_progress_cb on_progress,
+    void *user_ctx,
+    volatile int32_t *cancel_flag,
+    char *err_buf,
+    size_t err_cap
+);
+
+/*
+ * Write a changed copy of an archive to out_path: exactly the given items, in this order.
+ * Entries that are kept are copied without being compressed again, except in a compressed tar,
+ * which is first unpacked to scratch_path (and removed again).
+ */
+int md7z_update(
+    Md7zArchive *handle,
+    const char *out_path,
+    const char *scratch_path,
+    const Md7zCreateItem *items,
+    uint32_t item_count,
+    const char *password,
     md7z_progress_cb on_progress,
     void *user_ctx,
     volatile int32_t *cancel_flag,

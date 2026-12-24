@@ -34,15 +34,14 @@ fn umountOne(allocator: Alloc, arg: []const u8) !void {
             cli.stderrPrint("md-archive umount: failed to unmount {s}\n", .{mp});
             return e;
         };
+        cli.stderrPrint("md-archive umount: {s} is still in use; changes are saved once it is not\n", .{mp});
+        return;
     };
-    // Give the daemon a moment to exit, then remove the directory if empty.
-    for (0..20) |_| {
-        zutil.sleepMs(50);
-        if (fuse_mount.checkMountStatus(allocator, mp) == .not_mounted) {
-            std.Io.Dir.cwd().deleteDir(zutil.io, mp) catch {};
-            break;
-        }
-    }
+    // Wait for the daemon to save and exit; it removes the directory. One that crashed leaves it.
+    const lock = try fuse_mount.openLock(allocator, mp);
+    defer lock.close(zutil.io);
+    try lock.lock(zutil.io, .exclusive);
+    std.Io.Dir.cwd().deleteDir(zutil.io, mp) catch {};
 }
 
 /// `arg` itself if it is a mountpoint, otherwise where the archive `arg` gets mounted.

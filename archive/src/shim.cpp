@@ -797,6 +797,7 @@ struct EntryData {
     bool is_dir = false;
     bool is_encrypted = false;
     bool is_symlink = false;
+    bool is_hardlink = false;
     bool is_solid = false;
 };
 
@@ -815,6 +816,9 @@ static EntryData read_entry_props(IInArchive *arc, UInt32 idx, const std::string
         e.symlink_target = bstr_to_utf8(p.bstrVal);
         if (!e.symlink_target.empty()) e.is_symlink = true;
     }
+    p.Clear();
+
+    if (arc->GetProperty(idx, kpidHardLink, &p) == S_OK && p.vt == VT_BSTR) e.is_hardlink = true;
     p.Clear();
 
     if (arc->GetProperty(idx, kpidIsDir, &p) == S_OK && p.vt == VT_BOOL) {
@@ -836,8 +840,14 @@ static EntryData read_entry_props(IInArchive *arc, UInt32 idx, const std::string
     if (arc->GetProperty(idx, kpidPosixAttrib, &p) == S_OK && p.vt == VT_UI4) {
         e.posix_mode = p.ulVal;
         e.has_posix_mode = true;
-        if (S_ISLNK(e.posix_mode)) e.is_symlink = true;
+    } else {
+        p.Clear();
+        if (arc->GetProperty(idx, kpidAttrib, &p) == S_OK && p.vt == VT_UI4 && (p.ulVal & FILE_ATTRIBUTE_UNIX_EXTENSION)) {
+            e.posix_mode = p.ulVal >> 16; // 7z has no property of its own for it
+            e.has_posix_mode = true;
+        }
     }
+    if (S_ISLNK(e.posix_mode)) e.is_symlink = true;
     p.Clear();
 
     if (arc->GetProperty(idx, kpidEncrypted, &p) == S_OK && p.vt == VT_BOOL) {
@@ -903,23 +913,23 @@ public:
     Z7_COM7F_IMF(SetOperationResult(Int32)) { return S_OK; }
 };
 
-class CSinglePipeExtractCallback Z7_final :
+class CSingleExtractCallback Z7_final :
     public IArchiveExtractCallback,
     public CMyUnknownImp
 {
-    std::shared_ptr<CSeqPipe> _pipe;
+    CMyComPtr<ISequentialOutStream> _out;
 public:
     HRESULT op_hr = S_OK;
     Z7_COM_UNKNOWN_IMP_1(IArchiveExtractCallback)
 public:
-    explicit CSinglePipeExtractCallback(std::shared_ptr<CSeqPipe> p) : _pipe(std::move(p)) {}
+    explicit CSingleExtractCallback(ISequentialOutStream *out) : _out(out) {}
 
     Z7_COM7F_IMF(SetTotal(UInt64)) { return S_OK; }
     Z7_COM7F_IMF(SetCompleted(const UInt64 *)) { return S_OK; }
     Z7_COM7F_IMF(GetStream(UInt32 index, ISequentialOutStream **outStream, Int32 askMode)) {
         *outStream = nullptr;
         if (index != 0 || askMode != NArchive::NExtract::NAskMode::kExtract) return S_OK;
-        CMyComPtr<ISequentialOutStream> s = new CPipeOutStream(_pipe);
+        CMyComPtr<ISequentialOutStream> s = _out;
         *outStream = s.Detach();
         return S_OK;
     }
@@ -937,8 +947,10 @@ struct Md7zArchive {
     CMyComPtr<IInArchive> outer_arc; // Split or compressed wrapper when chained
     const FormatInfo *outer_fmt = nullptr;
     CMyComPtr<IInArchive> arc;       // Main archive (null when is_chained_tar and idle)
+    const FormatInfo *fmt = nullptr; // Of arc, or null when that is not a plain archive file
     std::vector<EntryData> entries;
     bool is_chained_tar = false;
+    bool encrypted_names = false;
 };
 
 static bool try_open_with_format(
@@ -1172,7 +1184,7 @@ static int run_chained_tar_stream(
     // Producer thread runs outer->Extract([0]) into pipe
     std::atomic<HRESULT> prod_hr{S_OK};
     std::thread producer([&]() {
-        auto *pcb = new CSinglePipeExtractCallback(pipe);
+        auto *pcb = new CSingleExtractCallback(new CPipeOutStream(pipe));
         CMyComPtr<IArchiveExtractCallback> pcb_keep = pcb;
         UInt32 idx0 = 0;
         HRESULT hr = outer_arc->Extract(&idx0, 1, 0, pcb);
@@ -1375,6 +1387,8 @@ extern "C" int md7z_open(
     }
 
     h->arc = outer_arc;
+    if (!is_split_outer) h->fmt = fmt;
+    h->encrypted_names = open_cb->pw_asked && fmt->name_lower == "7z";
 
 enumerate_direct:
     {
@@ -1412,6 +1426,32 @@ extern "C" void md7z_close(Md7zArchive *handle) {
 
 extern "C" int md7z_archive_is_chained_tar(const Md7zArchive *handle) {
     return (handle && handle->is_chained_tar) ? 1 : 0;
+}
+
+extern "C" int md7z_has_encrypted_names(const Md7zArchive *handle) {
+    return (handle && handle->encrypted_names) ? 1 : 0;
+}
+
+extern "C" int md7z_can_update(const Md7zArchive *handle) {
+    if (!handle) return 0;
+    // 7-Zip loses a hard link's target when its entry is renamed.
+    for (const EntryData &e : handle->entries) {
+        if (e.is_hardlink) return 0;
+    }
+    if (handle->is_chained_tar) {
+        const std::string &outer = handle->outer_fmt->name_lower;
+        return handle->outer_arc && handle->outer_fmt->can_update &&
+               (outer == "gzip" || outer == "xz" || outer == "bzip2");
+    }
+    if (!handle->fmt || !handle->fmt->can_update) return 0;
+    const std::string &name = handle->fmt->name_lower;
+    if (name != "zip" && name != "7z" && name != "tar") return 0;
+    for (PROPID id : {(PROPID)kpidReadOnly, (PROPID)kpidErrorFlags, (PROPID)kpidWarningFlags}) {
+        NCOM::CPropVariant p;
+        if (handle->arc->GetArchiveProperty(id, &p) != S_OK) return 0;
+        if ((p.vt == VT_BOOL && p.boolVal != VARIANT_FALSE) || (p.vt == VT_UI4 && p.ulVal != 0)) return 0;
+    }
+    return 1;
 }
 
 extern "C" uint32_t md7z_entry_count(const Md7zArchive *handle) {
@@ -1520,10 +1560,12 @@ extern "C" int md7z_extract(
 class CUpdateCallback Z7_final :
     public IArchiveUpdateCallback,
     public ICryptoGetTextPassword2,
+    public ICryptoGetTextPassword,
     public CMyUnknownImp
 {
     const Md7zCreateItem *_items;
     uint32_t _count;
+    CMyComPtr<IInArchive> _src; // The archive being updated, if any
     std::string _password;
     bool _has_password;
     md7z_progress_cb _progress;
@@ -1532,12 +1574,12 @@ class CUpdateCallback Z7_final :
     uint64_t _total = 0;
 
 public:
-    Z7_COM_UNKNOWN_IMP_2(IArchiveUpdateCallback, ICryptoGetTextPassword2)
+    Z7_COM_UNKNOWN_IMP_3(IArchiveUpdateCallback, ICryptoGetTextPassword2, ICryptoGetTextPassword)
 public:
 
-    CUpdateCallback(const Md7zCreateItem *items, uint32_t count, const char *pw,
+    CUpdateCallback(const Md7zCreateItem *items, uint32_t count, IInArchive *src, const char *pw,
                     md7z_progress_cb progress, void *ctx, volatile int32_t *cancel)
-        : _items(items), _count(count), _has_password(pw && pw[0] != '\0'),
+        : _items(items), _count(count), _src(src), _has_password(pw && pw[0] != '\0'),
           _progress(progress), _ctx(ctx), _cancel(cancel) {
         if (_has_password) _password = pw;
         for (uint32_t i = 0; i < count; i++) {
@@ -1564,10 +1606,14 @@ public:
         return S_OK;
     }
 
-    Z7_COM7F_IMF(GetUpdateItemInfo(UInt32, Int32 *newData, Int32 *newProps, UInt32 *indexInArchive)) {
-        if (newData) *newData = 1;
-        if (newProps) *newProps = 1;
-        if (indexInArchive) *indexInArchive = (UInt32)(Int32)-1;
+    bool is_kept(uint32_t index) const { return _src && _items[index].src_index >= 0; }
+
+    Z7_COM7F_IMF(GetUpdateItemInfo(UInt32 index, Int32 *newData, Int32 *newProps, UInt32 *indexInArchive)) {
+        if (index >= _count) return E_INVALIDARG;
+        const bool kept = is_kept(index);
+        if (newData) *newData = kept ? 0 : 1;
+        if (newProps) *newProps = (!kept || _items[index].new_props) ? 1 : 0;
+        if (indexInArchive) *indexInArchive = kept ? (UInt32)_items[index].src_index : (UInt32)(Int32)-1;
         return S_OK;
     }
 
@@ -1575,6 +1621,10 @@ public:
         NCOM::CPropVariant prop;
         if (index >= _count) return E_INVALIDARG;
         const Md7zCreateItem &it = _items[index];
+        if (is_kept(index)) {
+            const bool changed = propID == kpidPath || (propID == kpidMTime && it.mtime_sec != 0);
+            if (!changed) return _src->GetProperty((UInt32)it.src_index, propID, value);
+        }
         switch (propID) {
             case kpidPath:
                 prop = utf8_to_ustring(it.arc_path ? it.arc_path : "");
@@ -1583,13 +1633,14 @@ public:
                 prop = (bool)(it.is_dir != 0);
                 break;
             case kpidSize:
-                prop = (UInt64)((it.is_dir || it.is_symlink) ? 0 : it.size);
+                prop = (UInt64)(it.is_dir ? 0 : it.is_symlink ? strlen(it.symlink_target) : it.size);
                 break;
             case kpidIsAnti:
                 prop = false;
                 break;
             case kpidAttrib:
-                prop = (UInt32)(it.is_dir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL);
+                prop = (UInt32)((it.is_dir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL) |
+                                (it.posix_mode ? FILE_ATTRIBUTE_UNIX_EXTENSION | (it.posix_mode << 16) : 0));
                 break;
             case kpidPosixAttrib:
                 if (it.posix_mode != 0) prop = (UInt32)it.posix_mode;
@@ -1617,16 +1668,26 @@ public:
         if (is_cancelled(_cancel)) return E_ABORT;
         if (index >= _count) return E_INVALIDARG;
         const Md7zCreateItem &it = _items[index];
-        if (it.is_dir || it.is_symlink) return S_OK;
+        if (it.is_dir) return S_OK;
+        if (it.is_symlink) { // zip and 7z store the target as the data
+            Create_BufInStream_WithNewBuffer(it.symlink_target, strlen(it.symlink_target), inStream);
+            return S_OK;
+        }
         int err = 0;
         CFdInStream *st = CFdInStream::OpenPath(it.fs_path, &err);
-        if (!st) return S_FALSE;
+        if (!st) return _src ? E_FAIL : S_FALSE; // S_FALSE leaves the file out
         CMyComPtr<ISequentialInStream> ptr = st;
         *inStream = ptr.Detach();
         return S_OK;
     }
 
     Z7_COM7F_IMF(SetOperationResult(Int32)) { return S_OK; }
+
+    // For decoding a solid block of which only a part is kept.
+    Z7_COM7F_IMF(CryptoGetTextPassword(BSTR *password)) {
+        Int32 defined = 0;
+        return CryptoGetTextPassword2(&defined, password);
+    }
 
     Z7_COM7F_IMF(CryptoGetTextPassword2(Int32 *passwordIsDefined, BSTR *password)) {
         *password = nullptr;
@@ -1742,6 +1803,148 @@ static void set_archive_props(IOutArchive *out_arc, const std::string &fmt_lower
     }
 }
 
+/* What writes the archive: the handler that has `src` open, so that it can keep entries, or a new one. */
+static HRESULT output_handler(IInArchive *src, const FormatInfo *fmt, CMyComPtr<IOutArchive> &out) {
+    if (src) return src->QueryInterface(IID_IOutArchive, (void **)&out);
+    return CreateObject(&fmt->clsid, &IID_IOutArchive, (void **)&out);
+}
+
+/* Unpacks a compressed tar to a file of its own, which is unlinked at once, and opens that. */
+static int open_unpacked_tar(Md7zArchive *handle, const char *scratch_path, volatile int32_t *cancel_flag,
+                             CMyComPtr<IInArchive> &tar_arc) {
+    int fd = open(scratch_path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return MD7Z_ERR_IO;
+    CMyComPtr<ISequentialOutStream> out = new CFdOutStream(fd, cancel_flag);
+    auto *ecb = new CSingleExtractCallback(out);
+    CMyComPtr<IArchiveExtractCallback> ecb_keep = ecb;
+    const UInt32 first = 0;
+    const HRESULT hr = handle->outer_arc->Extract(&first, 1, 0, ecb);
+    int err = 0;
+    CFdInStream *in_spec = CFdInStream::OpenPath(scratch_path, &err);
+    CMyComPtr<IInStream> tar_in = in_spec;
+    unlink(scratch_path);
+    if (hr == E_ABORT) return MD7Z_ERR_CANCELLED;
+    if (hr != S_OK || ecb->op_hr != S_OK || !in_spec) return MD7Z_ERR_IO;
+
+    const FormatInfo *tar_fmt = find_format_by_name("tar");
+    auto *ocb = new COpenCallback(scratch_path, in_spec->Size(), nullptr, nullptr);
+    CMyComPtr<IArchiveOpenCallback> ocb_keep = ocb;
+    if (!tar_fmt || !try_open_with_format(*tar_fmt, tar_in, ocb, tar_arc)) return MD7Z_ERR_OPEN_FAILED;
+    // The entries were numbered while streaming; this must be the same list.
+    UInt32 count = 0;
+    if (tar_arc->GetNumberOfItems(&count) != S_OK || count != handle->entries.size()) return MD7Z_ERR_OPEN_FAILED;
+    return MD7Z_OK;
+}
+
+/* Writes the items as a new archive, keeping entries of `src` (may be null) where they say so. */
+static int write_archive(
+    const char *out_path,
+    const std::string &name,
+    IInArchive *src,
+    const FormatInfo *out_fmt,
+    bool is_tar_chained,
+    const Md7zCreateItem *items,
+    uint32_t item_count,
+    const char *password,
+    int encrypt_headers,
+    int level,
+    md7z_progress_cb on_progress,
+    void *user_ctx,
+    volatile int32_t *cancel_flag,
+    char *err_buf,
+    size_t err_cap
+) {
+    int fd = open(out_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        set_err(err_buf, err_cap, strerror(errno));
+        return MD7Z_ERR_IO;
+    }
+    CMyComPtr<IOutStream> file_out = new CFdOutStream(fd, cancel_flag);
+
+    if (is_tar_chained) {
+        const FormatInfo *tar_fmt = find_format_by_name("tar");
+        if (!tar_fmt || !tar_fmt->can_update) {
+            set_err(err_buf, err_cap, "tar encoder unavailable");
+            return MD7Z_ERR_UNSUPPORTED;
+        }
+        CMyComPtr<IOutArchive> tar_arc, outer_arc;
+        if (output_handler(src, tar_fmt, tar_arc) != S_OK ||
+            CreateObject(&out_fmt->clsid, &IID_IOutArchive, (void **)&outer_arc) != S_OK) {
+            set_err(err_buf, err_cap, "failed to create tar/compressor handlers");
+            return MD7Z_ERR_CREATE_FAILED;
+        }
+        set_archive_props(outer_arc, out_fmt->name_lower, false, 0, level);
+
+        UInt64 est_tar_size = 1024;
+        for (uint32_t i = 0; i < item_count; i++) {
+            est_tar_size += 512;
+            if (!items[i].is_dir && !items[i].is_symlink) {
+                est_tar_size += ((items[i].size + 511) / 512) * 512;
+            }
+        }
+
+        auto pipe = std::make_shared<CSeqPipe>(256 * 1024);
+        std::atomic<HRESULT> tar_hr{S_OK};
+        std::thread tar_thread([&]() {
+            CMyComPtr<ISequentialOutStream> p_out = new CPipeOutStream(pipe);
+            auto *ucb = new CUpdateCallback(
+                items, item_count, src, nullptr, nullptr, nullptr, cancel_flag
+            );
+            CMyComPtr<IArchiveUpdateCallback> ucb_keep = ucb;
+            HRESULT hr = tar_arc->UpdateItems(p_out, item_count, ucb);
+            tar_hr.store(hr);
+            pipe->CloseWrite(hr);
+        });
+
+        std::string inner_tar_name = strip_last_ext(name);
+        if (lower_ascii(path_ext_lower(inner_tar_name)) != "tar") {
+            inner_tar_name += ".tar";
+        }
+        auto *outer_cb = new CSinglePipeUpdateCallback(
+            inner_tar_name, est_tar_size, pipe, on_progress, user_ctx, cancel_flag
+        );
+        CMyComPtr<IArchiveUpdateCallback> outer_cb_keep = outer_cb;
+        HRESULT ohr = outer_arc->UpdateItems(file_out, 1, outer_cb);
+        pipe->Abort();
+        tar_thread.join();
+
+        if (ohr == E_ABORT || tar_hr.load() == E_ABORT) {
+            unlink(out_path);
+            return MD7Z_ERR_CANCELLED;
+        }
+        if (ohr != S_OK || tar_hr.load() != S_OK) {
+            unlink(out_path);
+            set_err(err_buf, err_cap, "failed to create compressed tar archive");
+            return MD7Z_ERR_CREATE_FAILED;
+        }
+        return MD7Z_OK;
+    }
+
+    CMyComPtr<IOutArchive> out_arc;
+    if (output_handler(src, out_fmt, out_arc) != S_OK || !out_arc) {
+        set_err(err_buf, err_cap, "failed to create output handler");
+        return MD7Z_ERR_CREATE_FAILED;
+    }
+    bool has_pw = (password && password[0] != '\0');
+    set_archive_props(out_arc, out_fmt->name_lower, has_pw, encrypt_headers, level);
+
+    auto *ucb = new CUpdateCallback(
+        items, item_count, src, password, on_progress, user_ctx, cancel_flag
+    );
+    CMyComPtr<IArchiveUpdateCallback> ucb_keep = ucb;
+    HRESULT hr = out_arc->UpdateItems(file_out, item_count, ucb);
+    if (hr == E_ABORT) {
+        unlink(out_path);
+        return MD7Z_ERR_CANCELLED;
+    }
+    if (hr != S_OK) {
+        unlink(out_path);
+        set_err(err_buf, err_cap, "archive creation failed");
+        return MD7Z_ERR_CREATE_FAILED;
+    }
+    return MD7Z_OK;
+}
+
 extern "C" int md7z_create(
     const char *out_path,
     const char *format,
@@ -1785,93 +1988,38 @@ extern "C" int md7z_create(
         return MD7Z_ERR_UNSUPPORTED;
     }
 
-    int fd = open(out_path, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) {
-        set_err(err_buf, err_cap, strerror(errno));
-        return MD7Z_ERR_IO;
+    return write_archive(out_path, path_basename(out_path), nullptr, out_fmt, is_tar_chained, items, item_count,
+                         password, encrypt_headers, level, on_progress, user_ctx, cancel_flag, err_buf, err_cap);
+}
+
+extern "C" int md7z_update(
+    Md7zArchive *handle,
+    const char *out_path,
+    const char *scratch_path,
+    const Md7zCreateItem *items,
+    uint32_t item_count,
+    const char *password,
+    md7z_progress_cb on_progress,
+    void *user_ctx,
+    volatile int32_t *cancel_flag,
+    char *err_buf,
+    size_t err_cap
+) {
+    if (!handle || !out_path || !scratch_path) return MD7Z_ERR_INVALID_ARG;
+    if (!md7z_can_update(handle)) {
+        set_err(err_buf, err_cap, "this archive cannot be changed");
+        return MD7Z_ERR_UNSUPPORTED;
     }
-    CMyComPtr<IOutStream> file_out = new CFdOutStream(fd, cancel_flag);
-
-    if (is_tar_chained) {
-        const FormatInfo *tar_fmt = find_format_by_name("tar");
-        if (!tar_fmt || !tar_fmt->can_update) {
-            set_err(err_buf, err_cap, "tar encoder unavailable");
-            return MD7Z_ERR_UNSUPPORTED;
+    CMyComPtr<IInArchive> src = handle->arc;
+    if (handle->is_chained_tar) {
+        const int trc = open_unpacked_tar(handle, scratch_path, cancel_flag, src);
+        if (trc != MD7Z_OK) {
+            set_err(err_buf, err_cap, "failed to unpack the tar archive");
+            return trc;
         }
-        CMyComPtr<IOutArchive> tar_arc, outer_arc;
-        if (CreateObject(&tar_fmt->clsid, &IID_IOutArchive, (void **)&tar_arc) != S_OK ||
-            CreateObject(&out_fmt->clsid, &IID_IOutArchive, (void **)&outer_arc) != S_OK) {
-            set_err(err_buf, err_cap, "failed to create tar/compressor handlers");
-            return MD7Z_ERR_CREATE_FAILED;
-        }
-        set_archive_props(outer_arc, outer_name, false, 0, level);
-
-        UInt64 est_tar_size = 1024;
-        for (uint32_t i = 0; i < item_count; i++) {
-            est_tar_size += 512;
-            if (!items[i].is_dir && !items[i].is_symlink) {
-                est_tar_size += ((items[i].size + 511) / 512) * 512;
-            }
-        }
-
-        auto pipe = std::make_shared<CSeqPipe>(256 * 1024);
-        std::atomic<HRESULT> tar_hr{S_OK};
-        std::thread tar_thread([&]() {
-            CMyComPtr<ISequentialOutStream> p_out = new CPipeOutStream(pipe);
-            auto *ucb = new CUpdateCallback(
-                items, item_count, nullptr, nullptr, nullptr, cancel_flag
-            );
-            CMyComPtr<IArchiveUpdateCallback> ucb_keep = ucb;
-            HRESULT hr = tar_arc->UpdateItems(p_out, item_count, ucb);
-            tar_hr.store(hr);
-            pipe->CloseWrite(hr);
-        });
-
-        std::string inner_tar_name = strip_last_ext(path_basename(out_path));
-        if (lower_ascii(path_ext_lower(inner_tar_name)) != "tar") {
-            inner_tar_name += ".tar";
-        }
-        auto *outer_cb = new CSinglePipeUpdateCallback(
-            inner_tar_name, est_tar_size, pipe, on_progress, user_ctx, cancel_flag
-        );
-        CMyComPtr<IArchiveUpdateCallback> outer_cb_keep = outer_cb;
-        HRESULT ohr = outer_arc->UpdateItems(file_out, 1, outer_cb);
-        pipe->Abort();
-        tar_thread.join();
-
-        if (ohr == E_ABORT || tar_hr.load() == E_ABORT) {
-            unlink(out_path);
-            return MD7Z_ERR_CANCELLED;
-        }
-        if (ohr != S_OK || tar_hr.load() != S_OK) {
-            unlink(out_path);
-            set_err(err_buf, err_cap, "failed to create compressed tar archive");
-            return MD7Z_ERR_CREATE_FAILED;
-        }
-        return MD7Z_OK;
     }
-
-    CMyComPtr<IOutArchive> out_arc;
-    if (CreateObject(&out_fmt->clsid, &IID_IOutArchive, (void **)&out_arc) != S_OK || !out_arc) {
-        set_err(err_buf, err_cap, "failed to create output handler");
-        return MD7Z_ERR_CREATE_FAILED;
-    }
-    bool has_pw = (password && password[0] != '\0');
-    set_archive_props(out_arc, out_fmt->name_lower, has_pw, encrypt_headers, level);
-
-    auto *ucb = new CUpdateCallback(
-        items, item_count, password, on_progress, user_ctx, cancel_flag
-    );
-    CMyComPtr<IArchiveUpdateCallback> ucb_keep = ucb;
-    HRESULT hr = out_arc->UpdateItems(file_out, item_count, ucb);
-    if (hr == E_ABORT) {
-        unlink(out_path);
-        return MD7Z_ERR_CANCELLED;
-    }
-    if (hr != S_OK) {
-        unlink(out_path);
-        set_err(err_buf, err_cap, "archive creation failed");
-        return MD7Z_ERR_CREATE_FAILED;
-    }
-    return MD7Z_OK;
+    return write_archive(out_path, path_basename(handle->path), src,
+                         handle->is_chained_tar ? handle->outer_fmt : handle->fmt, handle->is_chained_tar,
+                         items, item_count, password, handle->encrypted_names ? 1 : 0, -1,
+                         on_progress, user_ctx, cancel_flag, err_buf, err_cap);
 }

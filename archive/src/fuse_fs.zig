@@ -1,11 +1,14 @@
-// Read-only archive filesystem served through libfuse3's low-level API.
+// Archive filesystem served through libfuse3's low-level API.
 //
 // libfuse owns the kernel protocol, the fusermount3 mount, request decoding and the
 // worker threads. This file owns the archive tree and the per-operation replies.
-// The mount is read-only, so the kernel refuses every change itself.
+// What changes the tree is in fuse_write.zig. An archive that can't be changed is mounted
+// read-only, and the kernel refuses every change itself.
 
 const std = @import("std");
 const cache_mod = @import("cache.zig");
+const Changes = @import("Changes.zig");
+const fuse_write = @import("fuse_write.zig");
 const safety = @import("safety.zig");
 const sz = @import("sevenzip.zig");
 const fuse_mount = @import("fuse_mount.zig");
@@ -20,22 +23,36 @@ const S_IFLNK = std.os.linux.S.IFLNK;
 const ATTR_TIMEOUT: f64 = 60.0;
 const ENTRY_TIMEOUT: f64 = 60.0;
 
-const NodeKind = enum { dir, file, symlink };
+pub const Inode = struct {
+    pub const Kind = enum { dir, file, symlink };
 
-const Inode = struct {
     id: u64,
     parent: u64,
     name: [:0]u8, // basename, NUL-terminated for libfuse (empty for root)
-    kind: NodeKind,
+    kind: Kind,
     entry_index: ?u32 = null, // archive entry index for file/symlink
+    has_entry: bool = false,
+    created: bool = false, // since mounting
+    removed: bool = false,
+    staged: bool = false, // the contents are in Changes.dir
+    retimed: bool = false,
+    open_count: u32 = 0,
+    writer_count: u32 = 0,
     size: u64 = 0,
     has_size: bool = true,
     mtime_sec: i64 = 0,
     mtime_nsec: u32 = 0,
     mode: u32 = 0,
     symlink_target: []u8 = &.{},
-    children: std.ArrayList(u64) = .empty,
+    children: std.ArrayList(u64) = .empty, // 0 where one was removed
     child_map: std.StringHashMap(u64),
+
+    /// Sets the modification time to now.
+    pub fn touch(self: *Inode) void {
+        const now = std.Io.Timestamp.now(zutil.io, .real).nanoseconds;
+        self.mtime_sec = @intCast(@divFloor(now, std.time.ns_per_s));
+        self.mtime_nsec = @intCast(@mod(now, std.time.ns_per_s));
+    }
 };
 
 /// Per-request state shared with the libfuse interrupt callback.
@@ -59,7 +76,15 @@ pub const FuseServer = struct {
     uid: u32,
     gid: u32,
     now_sec: i64,
+    /// Guards the tree and the counts. Nodes stay allocated until the end.
+    tree_lock: std.Io.Mutex = .init,
     inodes: std.ArrayList(*Inode) = .empty,
+    /// The inode of each archive entry.
+    entry_nodes: []u64,
+    open_files: u32 = 0,
+    archive: *const sz.Archive,
+    /// Null if the archive is mounted read-only.
+    changes: ?*Changes,
     cache: *cache_mod.CacheManager,
     opts: ServerOptions,
     stopping: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -74,6 +99,7 @@ pub const FuseServer = struct {
         mountpoint: []const u8,
         cache_dir: []const u8,
         initial_password: ?[]const u8,
+        changes: ?*Changes,
         opts: ServerOptions,
     ) !*FuseServer {
         const self = try allocator.create(FuseServer);
@@ -82,6 +108,7 @@ pub const FuseServer = struct {
         const cm = try cache_mod.CacheManager.init(
             allocator,
             archive,
+            if (changes) |ch| ch.original_path else archive.path,
             cache_dir,
             opts.cache_cap,
             initial_password,
@@ -90,6 +117,9 @@ pub const FuseServer = struct {
 
         const mp_dup = try allocator.dupe(u8, mountpoint);
         errdefer allocator.free(mp_dup);
+        const entry_nodes = try allocator.alloc(u64, archive.entries.len);
+        errdefer allocator.free(entry_nodes);
+        @memset(entry_nodes, 0);
 
         self.* = .{
             .allocator = allocator,
@@ -97,34 +127,54 @@ pub const FuseServer = struct {
             .uid = @intCast(c.getuid()),
             .gid = @intCast(c.getgid()),
             .now_sec = std.Io.Timestamp.now(zutil.io, .real).toSeconds(),
+            .entry_nodes = entry_nodes,
+            .archive = archive,
+            .changes = changes,
             .cache = cm,
             .opts = opts,
         };
         self.last_activity_ms.store(zutil.nowMs(), .release);
 
         // Slot 0 unused so inode IDs == indices (root = FUSE_ROOT_ID = 1)
-        const dummy = try self.createInode(0, "", .dir, 0o555 | S_IFDIR);
+        const dir_mode = self.dirMode();
+        const dummy = try self.createInode(0, "", .dir, dir_mode);
         try self.inodes.append(allocator, dummy);
-        const root = try self.createInode(1, "", .dir, 0o555 | S_IFDIR);
+        const root = try self.createInode(1, "", .dir, dir_mode);
         root.mtime_sec = self.now_sec;
         try self.inodes.append(allocator, root);
 
         // Populate directory tree from archive entries (ignoring unsafe paths!)
         try self.buildTree(archive);
 
+        // Entries that can't be shown would be lost or duplicated by saving.
+        if (std.mem.indexOfScalar(u64, entry_nodes, 0) != null) self.changes = null;
         return self;
     }
 
-    /// Creates the libfuse session and mounts it read-only at `mountpoint`
+    fn dirMode(self: *const FuseServer) u32 {
+        return S_IFDIR | @as(u32, if (self.changes != null) 0o755 else 0o555);
+    }
+
+    pub fn lock(self: *FuseServer) void {
+        self.tree_lock.lockUncancelable(zutil.io);
+    }
+
+    pub fn unlock(self: *FuseServer) void {
+        self.tree_lock.unlock(zutil.io);
+    }
+
+    /// Creates the libfuse session and mounts it at `mountpoint`
     /// (libfuse runs fusermount3 and receives the /dev/fuse fd).
     pub fn mount(self: *FuseServer, fsname: []const u8) !void {
         var args = c.struct_fuse_args{ .argc = 0, .argv = null, .allocated = 0 };
         defer c.fuse_opt_free_args(&args);
 
+        const name = try std.mem.replaceOwned(u8, self.allocator, fsname, ",", "\\,");
+        defer self.allocator.free(name);
         const opts = try std.fmt.allocPrintSentinel(
             self.allocator,
-            "ro,nosuid,nodev,subtype=md-archive,fsname={s}",
-            .{fsname},
+            "{s}nosuid,nodev,subtype=md-archive,fsname={s}",
+            .{ if (self.changes == null) "ro," else "", name },
             0,
         );
         defer self.allocator.free(opts);
@@ -140,6 +190,8 @@ pub const FuseServer = struct {
             return error.SessionFailed;
         errdefer c.fuse_session_destroy(se);
 
+        // Logging out ends the daemon with a signal; it still saves then.
+        if (c.fuse_set_signal_handlers(se) != 0) return error.SessionFailed;
         if (c.fuse_session_mount(se, mp_z.ptr) != 0) return error.MountFailed;
         self.session = se;
     }
@@ -148,8 +200,12 @@ pub const FuseServer = struct {
         self.stopping.store(true, .release);
         // Destroy the session first: libfuse may still call the destroy op, which
         // touches the cache.
-        if (self.session) |se| c.fuse_session_destroy(se);
+        if (self.session) |se| {
+            c.fuse_remove_signal_handlers(se);
+            c.fuse_session_destroy(se);
+        }
         self.cache.deinit();
+        self.allocator.free(self.entry_nodes);
 
         for (self.inodes.items) |node| {
             self.allocator.free(node.name);
@@ -172,18 +228,25 @@ pub const FuseServer = struct {
         c.fuse_loop_cfg_set_max_threads(cfg, max_threads);
 
         var watchdog: ?std.Thread = null;
-        if (self.opts.idle_timeout_sec > 0) {
-            watchdog = std.Thread.spawn(.{}, idleWatchdog, .{self}) catch null;
+        if (self.opts.idle_timeout_sec > 0 or self.changes != null) {
+            watchdog = std.Thread.spawn(.{}, watch, .{self}) catch null;
         }
 
         _ = c.fuse_session_loop_mt(se, cfg);
+        // A signal ends the loop with the archive still mounted, and nobody to answer.
+        c.fuse_session_unmount(se);
 
         self.stopping.store(true, .release);
         self.cache.wakeAll();
         if (watchdog) |t| t.join();
     }
 
-    fn createInode(self: *FuseServer, parent: u64, name: []const u8, kind: NodeKind, mode: u32) !*Inode {
+    /// Saves what is left. The archive must be unmounted.
+    pub fn saveAtExit(self: *FuseServer) void {
+        fuse_write.saveLast(self);
+    }
+
+    pub fn createInode(self: *FuseServer, parent: u64, name: []const u8, kind: Inode.Kind, mode: u32) !*Inode {
         const node = try self.allocator.create(Inode);
         node.* = .{
             .id = self.inodes.items.len,
@@ -202,7 +265,7 @@ pub const FuseServer = struct {
         if (parent.child_map.get(name)) |existing_id| {
             return existing_id;
         }
-        const node = try self.createInode(parent_id, name, .dir, S_IFDIR | 0o555);
+        const node = try self.createInode(parent_id, name, .dir, self.dirMode());
         node.mtime_sec = mtime_sec;
         node.mtime_nsec = mtime_nsec;
         try self.inodes.append(self.allocator, node);
@@ -213,8 +276,13 @@ pub const FuseServer = struct {
     }
 
     fn buildTree(self: *FuseServer, archive: *const sz.Archive) !void {
-        for (archive.entries) |e| {
-            if (e.unsafe_path or e.path.len == 0) continue;
+        const writable = self.changes != null;
+        for (archive.entries, self.entry_nodes) |e, *entry_node| {
+            if (e.unsafe_path) continue;
+            if (e.path.len == 0) { // "./"
+                entry_node.* = c.FUSE_ROOT_ID;
+                continue;
+            }
             // Enforce bomb sanity check on advertised size
             if (e.size > safety.Limits.max_single_entry_size) continue;
 
@@ -235,27 +303,33 @@ pub const FuseServer = struct {
                 const did = try self.ensureChildDir(parent_id, prev, mt_sec, mt_nsec);
                 self.inodes.items[did].mtime_sec = mt_sec;
                 self.inodes.items[did].mtime_nsec = mt_nsec;
+                self.inodes.items[did].has_entry = true;
+                if (self.inodes.items[did].kind == .dir) entry_node.* = did;
                 continue;
             }
 
             const parent = self.inodes.items[parent_id];
             if (parent.child_map.get(prev) != null) continue; // skip duplicate path
 
-            const kind: NodeKind = if (e.is_symlink) .symlink else .file;
+            const kind: Inode.Kind = if (e.is_symlink) .symlink else .file;
             const mode: u32 = blk: {
                 if (e.is_symlink) break :blk S_IFLNK | 0o777;
                 if (e.has_posix_mode) {
+                    if (writable) break :blk S_IFREG | (e.posix_mode & 0o777);
                     // Strip write bits (read-only mount!) and keep safe exec bit
                     const perms = (e.posix_mode & 0o555) | 0o444;
                     break :blk S_IFREG | perms;
                 }
-                break :blk S_IFREG | 0o444;
+                break :blk S_IFREG | @as(u32, if (writable) 0o644 else 0o444);
             };
 
             const node = try self.createInode(parent_id, prev, kind, mode);
             node.entry_index = e.index;
-            node.size = if (e.is_symlink) e.symlink_target.len else e.size;
+            node.has_entry = true;
+            // A link whose target is stored as the entry's data has no symlink_target here.
+            node.size = if (e.symlink_target.len > 0) e.symlink_target.len else e.size;
             node.has_size = if (e.is_symlink) true else e.has_size;
+            if (parent.kind == .dir) entry_node.* = node.id;
             node.mtime_sec = mt_sec;
             node.mtime_nsec = mt_nsec;
             if (e.is_symlink and e.symlink_target.len > 0) {
@@ -277,7 +351,7 @@ pub const FuseServer = struct {
         const ts = c.struct_timespec{ .tv_sec = sec, .tv_nsec = @intCast(node.mtime_nsec) };
         st.st_ino = node.id;
         st.st_mode = node.mode;
-        st.st_nlink = if (node.kind == .dir) @intCast(2 + node.children.items.len) else 1;
+        st.st_nlink = if (node.kind == .dir) @intCast(2 + node.child_map.count()) else 1;
         st.st_uid = self.uid;
         st.st_gid = self.gid;
         st.st_size = @intCast(size);
@@ -299,7 +373,27 @@ pub const FuseServer = struct {
         };
     }
 
-    fn getInode(self: *FuseServer, nodeid: u64) ?*Inode {
+    /// What the kernel is told about `node`, for callers without the lock.
+    pub fn lockedEntry(self: *FuseServer, node: *const Inode) c.struct_fuse_entry_param {
+        self.lock();
+        defer self.unlock();
+        return self.entryParam(node);
+    }
+
+    fn hasOpenFiles(self: *FuseServer) bool {
+        self.lock();
+        defer self.unlock();
+        return self.open_files > 0;
+    }
+
+    pub fn getInode(self: *FuseServer, nodeid: u64) ?*Inode {
+        self.lock();
+        defer self.unlock();
+        return self.nodeLocked(nodeid);
+    }
+
+    /// The same for callers that hold the lock.
+    pub fn nodeLocked(self: *FuseServer, nodeid: u64) ?*Inode {
         if (nodeid == 0 or nodeid >= self.inodes.items.len) return null;
         return self.inodes.items[nodeid];
     }
@@ -334,7 +428,9 @@ pub const FuseServer = struct {
     }
 
     fn doReaddir(self: *FuseServer, req: c.fuse_req_t, ino: u64, size: usize, off: u64, plus: bool) void {
-        const dir = self.getInode(ino) orelse return replyErr(req, ENOENT);
+        self.lock();
+        defer self.unlock();
+        const dir = self.nodeLocked(ino) orelse return replyErr(req, ENOENT);
         if (dir.kind != .dir) return replyErr(req, ENOTDIR);
 
         const buf = self.allocator.alloc(u8, size) catch return replyErr(req, EIO);
@@ -354,6 +450,10 @@ pub const FuseServer = struct {
         while (idx - 2 < dir.children.items.len) {
             const child = self.inodes.items[dir.children.items[@intCast(idx - 2)]];
             const next_off = idx + 1;
+            if (child.id == 0) { // removed
+                idx = next_off;
+                continue;
+            }
             if (!self.addDirent(req, buf, &used, child, child.name.ptr, next_off, plus)) break;
             idx = next_off;
         }
@@ -362,15 +462,26 @@ pub const FuseServer = struct {
 
     fn doRead(self: *FuseServer, req: c.fuse_req_t, ino: u64, size: usize, off: u64) void {
         const node = self.getInode(ino) orelse return replyErr(req, ENOENT);
-        const entry_idx = node.entry_index orelse return replyErr(req, EINVAL);
-        if (node.has_size and off >= node.size) return replyBuf(req, &.{});
+        self.lock();
+        const staged = node.staged;
+        const node_size = node.size;
+        self.unlock();
+        if (node.has_size and off >= node_size) return replyBuf(req, &.{});
 
         const want: usize = if (node.has_size)
-            @intCast(@min(@as(u64, size), node.size - off))
+            @intCast(@min(@as(u64, size), node_size - off))
         else
             size;
         const buf = self.allocator.alloc(u8, want) catch return replyErr(req, EIO);
         defer self.allocator.free(buf);
+
+        if (staged) {
+            const file = self.changes.?.dir.openFile(zutil.io, Changes.fileName(node.id).slice(), .{}) catch return replyErr(req, EIO);
+            defer file.close(zutil.io);
+            const n = file.readPositionalAll(zutil.io, buf, off) catch return replyErr(req, EIO);
+            return replyBuf(req, buf[0..n]);
+        }
+        const entry_idx = node.entry_index orelse return replyErr(req, EINVAL);
 
         var areq = ActiveReq{ .server = self };
         // Unregister before replying: the reply frees the request.
@@ -403,7 +514,7 @@ const EINTR: c_int = @intCast(c.EINTR);
 const EACCES: c_int = @intCast(c.EACCES);
 const ENODATA: c_int = @intCast(c.ENODATA);
 
-fn serverOf(req: c.fuse_req_t) *FuseServer {
+pub fn serverOf(req: c.fuse_req_t) *FuseServer {
     const s: *FuseServer = @ptrCast(@alignCast(c.fuse_req_userdata(req)));
     s.last_activity_ms.store(zutil.nowMs(), .release);
     return s;
@@ -432,7 +543,9 @@ fn opDestroy(userdata: ?*anyopaque) callconv(.c) void {
 
 fn opLookup(req: c.fuse_req_t, parent: c.fuse_ino_t, name: [*c]const u8) callconv(.c) void {
     const s = serverOf(req);
-    const p = s.getInode(parent) orelse return replyErr(req, ENOENT);
+    s.lock();
+    defer s.unlock();
+    const p = s.nodeLocked(parent) orelse return replyErr(req, ENOENT);
     if (p.kind != .dir) return replyErr(req, ENOTDIR);
     const id = p.child_map.get(std.mem.span(name)) orelse return replyErr(req, ENOENT);
     const entry = s.entryParam(s.inodes.items[id]);
@@ -443,17 +556,24 @@ fn opGetattr(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info
     _ = fi;
     const s = serverOf(req);
     const node = s.getInode(ino) orelse return replyErr(req, ENOENT);
-    const st = s.fillStat(node);
-    _ = c.fuse_reply_attr(req, &st, ATTR_TIMEOUT);
+    const entry = s.lockedEntry(node);
+    _ = c.fuse_reply_attr(req, &entry.attr, ATTR_TIMEOUT);
 }
 
 fn opReadlink(req: c.fuse_req_t, ino: c.fuse_ino_t) callconv(.c) void {
     const s = serverOf(req);
     const node = s.getInode(ino) orelse return replyErr(req, ENOENT);
     if (node.kind != .symlink) return replyErr(req, EINVAL);
-    const target = s.allocator.dupeSentinel(u8, node.symlink_target, 0) catch return replyErr(req, EIO);
-    defer s.allocator.free(target);
-    _ = c.fuse_reply_readlink(req, target.ptr);
+    var buf: [std.fs.max_path_bytes:0]u8 = undefined;
+    const len = if (node.symlink_target.len == 0)
+        s.cache.readAt(node.entry_index.?, 0, buf[0..@min(buf.len, node.size)], null) catch return replyErr(req, EIO)
+    else blk: {
+        if (node.symlink_target.len > buf.len) return replyErr(req, EIO);
+        @memcpy(buf[0..node.symlink_target.len], node.symlink_target);
+        break :blk node.symlink_target.len;
+    };
+    buf[len] = 0;
+    _ = c.fuse_reply_readlink(req, &buf);
 }
 
 fn opOpendir(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
@@ -475,10 +595,15 @@ fn opReaddirplus(req: c.fuse_req_t, ino: c.fuse_ino_t, size: usize, off: c.off_t
 }
 
 fn opOpen(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
-    _ = fi;
     const s = serverOf(req);
     const node = s.getInode(ino) orelse return replyErr(req, ENOENT);
     if (node.kind == .dir) return replyErr(req, EISDIR);
+    const flags = c.md_open_flags(fi);
+    if (flags & c.O_TRUNC != 0) {
+        const errno_val = fuse_write.truncate(s, node);
+        if (errno_val != 0) return replyErr(req, errno_val);
+    }
+    countOpen(s, node, flags, 1);
     _ = c.md_reply_open(req, node.id, @intFromBool(node.has_size), @intFromBool(!node.has_size), 0);
 }
 
@@ -486,6 +611,22 @@ fn opRead(req: c.fuse_req_t, ino: c.fuse_ino_t, size: usize, off: c.off_t, fi: ?
     _ = fi;
     if (off < 0) return replyErr(req, EINVAL);
     serverOf(req).doRead(req, ino, size, @intCast(off));
+}
+
+/// Adds `by` to the counts of open files. A removed file goes once nobody has it open.
+fn countOpen(s: *FuseServer, node: *Inode, flags: c_int, by: i2) void {
+    s.lock();
+    defer s.unlock();
+    s.open_files = @intCast(@as(i64, s.open_files) + by);
+    node.open_count = @intCast(@as(i64, node.open_count) + by);
+    if (flags & c.O_ACCMODE != c.O_RDONLY) node.writer_count = @intCast(@as(i64, node.writer_count) + by);
+    if (node.removed and node.open_count == 0) fuse_write.dropContents(s, node);
+}
+
+fn opReleaseFile(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
+    const s = serverOf(req);
+    if (s.getInode(ino)) |node| countOpen(s, node, c.md_open_flags(fi), -1);
+    replyErr(req, 0);
 }
 
 fn opRelease(req: c.fuse_req_t, ino: c.fuse_ino_t, fi: ?*c.struct_fuse_file_info) callconv(.c) void {
@@ -499,6 +640,12 @@ fn opStatfs(req: c.fuse_req_t, ino: c.fuse_ino_t) callconv(.c) void {
     _ = ino;
     const s = serverOf(req);
     var sv = std.mem.zeroes(c.struct_statvfs);
+    if (s.changes) |changes| {
+        // The room for new files, which are first written there.
+        if (c.fstatvfs(changes.dir.handle, &sv) != 0) return replyErr(req, EIO);
+        _ = c.fuse_reply_statfs(req, &sv);
+        return;
+    }
     sv.f_bsize = 4096;
     sv.f_frsize = 4096;
     sv.f_blocks = @intCast((s.total_bytes + 4095) / 4096);
@@ -536,22 +683,26 @@ fn lowlevelOps() c.struct_fuse_lowlevel_ops {
     ops.readdirplus = opReaddirplus;
     ops.open = opOpen;
     ops.read = opRead;
-    ops.release = opRelease;
+    ops.release = opReleaseFile;
     ops.releasedir = opRelease;
     ops.flush = opRelease;
     ops.statfs = opStatfs;
     ops.getxattr = opGetxattr;
     ops.listxattr = opListxattr;
+    fuse_write.addOps(&ops);
     return ops;
 }
 
-/// Unmounts lazily once no request has arrived for `idle_timeout_sec`. Lazy unmount
-/// makes libfuse's loop see ENODEV and return; the exit call covers the rest.
-fn idleWatchdog(self: *FuseServer) void {
+/// Saves changes, and unmounts lazily once no request has arrived for `idle_timeout_sec` and no
+/// file is open. Lazy unmount makes libfuse's loop see ENODEV and return; the exit call covers
+/// the rest.
+fn watch(self: *FuseServer) void {
     const limit_ms: i64 = @intCast(self.opts.idle_timeout_sec * 1000);
     while (!self.stopping.load(.acquire)) {
         zutil.sleepMs(100);
         if (self.stopping.load(.acquire)) return;
+        fuse_write.saveIfDue(self);
+        if (limit_ms == 0 or self.hasOpenFiles()) continue;
         if (zutil.nowMs() - self.last_activity_ms.load(.acquire) >= limit_ms) {
             fuse_mount.unmount(self.allocator, self.mountpoint, true) catch {};
             self.stopping.store(true, .release);

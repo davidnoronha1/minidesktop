@@ -250,14 +250,13 @@ def test_all():
             mp = mount_archive(arch, env=base_env)
             try:
                 verify_tree(mp, files)
-                # Read-only check (EROFS)
-                ro_ok = False
-                try:
-                    with open(os.path.join(mp, "should_fail.txt"), "w") as f:
-                        f.write("nope")
-                except OSError as e:
-                    ro_ok = (e.errno == 30)  # EROFS
-                assert ro_ok, f"Expected EROFS on write in {fmt}"
+                if fmt == "tar.zst":  # 7-Zip can't write it (test_write.py has the rest)
+                    try:
+                        with open(os.path.join(mp, "should_fail.txt"), "w") as f:
+                            f.write("nope")
+                        raise AssertionError("tar.zst is writable")
+                    except OSError as e:
+                        assert e.errno == 30, e  # EROFS
                 # Backward seek check
                 with open(os.path.join(mp, "binary.bin"), "rb") as f:
                     f.seek(4096)
@@ -275,7 +274,7 @@ def test_all():
                     finally:
                         umount_archive(nmp)
                     record("nested archive mount")
-                record(f"mount+verify+EROFS+seek {fmt}")
+                record(f"mount+verify+seek {fmt}")
             finally:
                 umount_archive(mp)
 

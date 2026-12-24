@@ -87,15 +87,37 @@ pub const Entry = struct {
 };
 
 pub const CreateItem = struct {
-    fs_path: [:0]const u8,
+    fs_path: [:0]const u8 = "",
     arc_path: [:0]const u8,
-    size: u64,
+    size: u64 = 0,
     mtime_sec: i64,
     mtime_nsec: u32,
-    posix_mode: u32,
+    posix_mode: u32 = 0,
     is_dir: bool,
-    is_symlink: bool,
+    is_symlink: bool = false,
     symlink_target: ?[:0]const u8 = null,
+    /// For `Archive.update`: the entry whose data to keep.
+    keep: ?u32 = null,
+    /// Whether that entry gets `arc_path` and the time given here, instead of keeping its own.
+    new_props: bool = false,
+
+    fn toC(allocator: std.mem.Allocator, items: []const CreateItem) ![]c.Md7zCreateItem {
+        const c_items = try allocator.alloc(c.Md7zCreateItem, items.len);
+        for (items, c_items) |it, *out| out.* = .{
+            .fs_path = it.fs_path.ptr,
+            .arc_path = it.arc_path.ptr,
+            .size = it.size,
+            .mtime_sec = it.mtime_sec,
+            .mtime_nsec = it.mtime_nsec,
+            .posix_mode = it.posix_mode,
+            .is_dir = @intFromBool(it.is_dir),
+            .is_symlink = @intFromBool(it.is_symlink),
+            .symlink_target = if (it.symlink_target) |target| target.ptr else null,
+            .src_index = if (it.keep) |index| @intCast(index) else -1,
+            .new_props = @intFromBool(it.new_props),
+        };
+        return c_items;
+    }
 };
 
 pub const Archive = struct {
@@ -161,7 +183,7 @@ pub const Archive = struct {
             var is_unsafe = false;
             const clean_path = safety.sanitizeEntryPath(allocator, raw_slice) catch |err| blk: {
                 if (err == error.OutOfMemory) return error.OutOfMemory;
-                is_unsafe = true;
+                is_unsafe = err != error.EmptyPath; // "./" is only the archive's root
                 break :blk allocator.dupe(u8, "") catch return error.OutOfMemory;
             };
             errdefer allocator.free(clean_path);
@@ -206,6 +228,45 @@ pub const Archive = struct {
         self.allocator.free(self.entries);
         self.allocator.free(self.path);
         c.md7z_close(self.handle);
+    }
+
+    pub fn canUpdate(self: *const Archive) bool {
+        return c.md7z_can_update(self.handle) != 0;
+    }
+
+    pub fn hasEncryptedNames(self: *const Archive) bool {
+        return c.md7z_has_encrypted_names(self.handle) != 0;
+    }
+
+    /// Writes a changed copy with exactly `items` to `out_path`. `scratch_path` is a file that
+    /// a compressed tar is unpacked to meanwhile.
+    pub fn update(
+        self: *Archive,
+        out_path: [:0]const u8,
+        scratch_path: [:0]const u8,
+        items: []const CreateItem,
+        password: ?[:0]const u8,
+        on_progress: ProgressFn,
+        user_ctx: ?*anyopaque,
+        err_buf: []u8,
+    ) CreateError!void {
+        const c_items = try CreateItem.toC(self.allocator, items);
+        defer self.allocator.free(c_items);
+        var bridge: ProgressBridge = .{ .user_ctx = user_ctx, .on_progress = on_progress };
+        err_buf[0] = 0;
+        return checkCreated(c.md7z_update(
+            self.handle,
+            out_path.ptr,
+            scratch_path.ptr,
+            c_items.ptr,
+            @intCast(c_items.len),
+            if (password) |pw| pw.ptr else null,
+            cProgressThunk,
+            &bridge,
+            null,
+            err_buf.ptr,
+            err_buf.len,
+        ));
     }
 
     pub const DataFn = *const fn (ctx: ?*anyopaque, index: u32, data: []const u8) bool;
@@ -304,21 +365,8 @@ pub fn create(
     const fmt_z = try allocator.dupeSentinel(u8, format, 0);
     defer allocator.free(fmt_z);
 
-    const c_items = allocator.alloc(c.Md7zCreateItem, items.len) catch return error.OutOfMemory;
+    const c_items = try CreateItem.toC(allocator, items);
     defer allocator.free(c_items);
-    for (items, 0..) |it, i| {
-        c_items[i] = .{
-            .fs_path = it.fs_path.ptr,
-            .arc_path = it.arc_path.ptr,
-            .size = it.size,
-            .mtime_sec = it.mtime_sec,
-            .mtime_nsec = it.mtime_nsec,
-            .posix_mode = it.posix_mode,
-            .is_dir = if (it.is_dir) 1 else 0,
-            .is_symlink = if (it.is_symlink) 1 else 0,
-            .symlink_target = if (it.symlink_target) |st| st.ptr else null,
-        };
-    }
 
     var pbridge = ProgressBridge{
         .user_ctx = user_ctx,
@@ -340,13 +388,16 @@ pub fn create(
         if (err_buf.len > 0) err_buf.ptr else null,
         err_buf.len,
     );
-    if (rc != c.MD7Z_OK) {
-        return switch (rc) {
-            c.MD7Z_ERR_IO => error.IoError,
-            c.MD7Z_ERR_CANCELLED => error.Cancelled,
-            c.MD7Z_ERR_UNSUPPORTED => error.Unsupported,
-            c.MD7Z_ERR_INVALID_ARG => error.InvalidArg,
-            else => error.CreateFailed,
-        };
-    }
+    return checkCreated(rc);
+}
+
+fn checkCreated(rc: c_int) CreateError!void {
+    return switch (rc) {
+        c.MD7Z_OK => {},
+        c.MD7Z_ERR_IO => error.IoError,
+        c.MD7Z_ERR_CANCELLED => error.Cancelled,
+        c.MD7Z_ERR_UNSUPPORTED => error.Unsupported,
+        c.MD7Z_ERR_INVALID_ARG => error.InvalidArg,
+        else => error.CreateFailed,
+    };
 }
