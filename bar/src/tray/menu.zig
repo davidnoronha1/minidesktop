@@ -55,7 +55,7 @@ pub fn click(arena: Allocator, conn: dbus.Connection, icons: *const Icons, at: d
 
 /// Applications renumber entries when they rebuild a menu (nm-applet does so while it is
 /// open), so find the chosen entry again in a fresh layout. Null if it is gone.
-fn currentId(entries: []const Entry, id: i32, path: []const u8) ?i32 {
+pub fn currentId(entries: []const Entry, id: i32, path: []const u8) ?i32 {
     var found: ?i32 = null;
     for (entries) |e| {
         if (!std.mem.eql(u8, e.path, path)) continue;
@@ -158,7 +158,7 @@ const Layout = struct {
 };
 
 /// Hidden entries leave separators at either end or next to each other; drop those, as GTK does.
-fn tidySeparators(entries: *std.ArrayList(Entry)) void {
+pub fn tidySeparators(entries: *std.ArrayList(Entry)) void {
     var kept: usize = 0;
     for (entries.items) |e| {
         if (e.separator and (kept == 0 or entries.items[kept - 1].separator)) continue;
@@ -170,7 +170,7 @@ fn tidySeparators(entries: *std.ArrayList(Entry)) void {
 }
 
 /// Without the `_` before a shortcut letter (`__` is a real one), on one line.
-fn cleanLabel(allocator: Allocator, raw: []const u8) ![]const u8 {
+pub fn cleanLabel(allocator: Allocator, raw: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = try .initCapacity(allocator, raw.len);
     var i: usize = 0;
     while (i < raw.len) : (i += 1) {
@@ -181,30 +181,4 @@ fn cleanLabel(allocator: Allocator, raw: []const u8) ![]const u8 {
         out.appendAssumeCapacity(if (std.ascii.isWhitespace(raw[i])) ' ' else raw[i]);
     }
     return std.mem.trim(u8, out.items, " ");
-}
-
-test "cleanLabel strips mnemonics and normalizes whitespace" {
-    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
-    defer arena.deinit();
-    try std.testing.expectEqualStrings("Disconnect Now", try cleanLabel(arena.allocator(), "_Disconnect\tNow"));
-    try std.testing.expectEqualStrings("Save _As...", try cleanLabel(arena.allocator(), "Save __As...\n"));
-    try std.testing.expectEqualStrings("Quit", try cleanLabel(arena.allocator(), "Quit_"));
-}
-
-test "tidySeparators drops leading, repeated and trailing separators" {
-    var buf: [6]Entry = undefined;
-    var entries: std.ArrayList(Entry) = .initBuffer(&buf);
-    for ([_]bool{ true, false, true, true, false, true }, 0..) |separator, i| {
-        entries.appendAssumeCapacity(.{ .id = @intCast(i), .separator = separator });
-    }
-    tidySeparators(&entries);
-    try std.testing.expectEqual(3, entries.items.len);
-    for ([_]i32{ 1, 2, 4 }, entries.items) |id, e| try std.testing.expectEqual(id, e.id);
-}
-
-test "currentId follows an entry to its new id" {
-    const entries = [_]Entry{ .{ .id = 7, .path = "\x1fDisconnect" }, .{ .id = 8, .path = "\x1fDisconnect" } };
-    try std.testing.expectEqual(8, currentId(&entries, 8, "\x1fDisconnect"));
-    try std.testing.expectEqual(7, currentId(&entries, 3, "\x1fDisconnect"));
-    try std.testing.expectEqual(null, currentId(&entries, 7, "\x1fConnect"));
 }

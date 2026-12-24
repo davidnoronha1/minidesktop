@@ -1,13 +1,9 @@
 const std = @import("std");
 const linux = std.os.linux;
-const wire = @import("wire.zig");
-const config_mod = @import("config.zig");
-const translator_mod = @import("translator.zig");
-const io = @import("io.zig");
-
-test {
-    _ = @import("keyer.zig");
-}
+const wire = @import("../src/wire.zig");
+const config_mod = @import("../src/config.zig");
+const translator_mod = @import("../src/translator.zig");
+const io = @import("../src/io.zig");
 
 const Msg = struct {
     header: wire.Header,

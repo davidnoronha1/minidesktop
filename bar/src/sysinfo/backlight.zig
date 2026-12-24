@@ -57,11 +57,3 @@ pub fn set(allocator: Allocator, io: std.Io, percent: i32) void {
     const value = std.fmt.bufPrint(&buf, "{d}%", .{std.math.clamp(percent, 1, 100)}) catch return;
     brightnessctl(allocator, io, value);
 }
-
-test "calcPercent rounds and clamps" {
-    try std.testing.expectEqual(@as(u32, 0), calcPercent(0, 100).?);
-    try std.testing.expectEqual(@as(u32, 50), calcPercent(50, 100).?);
-    try std.testing.expectEqual(@as(u32, 100), calcPercent(150, 100).?);
-    try std.testing.expect(calcPercent(10, 0) == null);
-    try std.testing.expectEqual(@as(u32, 33), calcPercent(85, 255).?);
-}

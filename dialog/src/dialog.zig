@@ -28,7 +28,7 @@ const assets = [_]Asset{
 const fs_functions = [_][]const u8{ "fs_roots", "fs_stat", "fs_list", "fs_mkdir" };
 const fs_roots = [_]aerogel.builtin_fs.Root{.{ .path = "/", .access = .read_write }};
 
-const Outcome = union(enum) {
+pub const Outcome = union(enum) {
     /// The line for stdout, if this mode prints one.
     ok: ?[]u8,
     cancel,
@@ -45,7 +45,7 @@ const Outcome = union(enum) {
     }
 };
 
-const Host = struct {
+pub const Host = struct {
     allocator: Allocator,
     io: std.Io,
     spec: spec.DialogSpec,
@@ -72,7 +72,7 @@ const Host = struct {
         done: bool = false,
     };
 
-    fn init(allocator: std.mem.Allocator, io: std.Io, dialog_spec: spec.DialogSpec) Host {
+    pub fn init(allocator: std.mem.Allocator, io: std.Io, dialog_spec: spec.DialogSpec) Host {
         var random: [16]u8 = undefined;
         io.random(&random);
         return .{
@@ -118,7 +118,7 @@ const Host = struct {
     }
 
     /// Reads `--progress` input to its end.
-    fn readProgress(self: *Host, reader: *std.Io.Reader) void {
+    pub fn readProgress(self: *Host, reader: *std.Io.Reader) void {
         while (true) {
             const line = reader.takeDelimiter('\n') catch |err| switch (err) {
                 // A line longer than the buffer is skipped.
@@ -140,7 +140,7 @@ const Host = struct {
 
     /// The stdout line for the page's field values: all of them for forms and multiple file
     /// selection, else the first (an empty line if there is none).
-    fn formatOutput(self: *const Host, values: []const []const u8) !?[]u8 {
+    pub fn formatOutput(self: *const Host, values: []const []const u8) !?[]u8 {
         const all = switch (self.spec.mode) {
             .info, .warning, .err, .question, .progress => return null,
             .password, .entry => false,
@@ -305,59 +305,4 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
         .cancel, .timeout => {},
     }
     std.process.exit(@backingInt(outcome.exitCode()));
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-fn testHost(dialog_spec: spec.DialogSpec) Host {
-    return Host.init(std.testing.allocator, std.testing.io, dialog_spec);
-}
-
-/// The queued outcome, without blocking.
-fn taken(host: *Host) !?Outcome {
-    var one: [1]Outcome = undefined;
-    return if (try host.outcomes.get(host.io, &one, 0) == 1) one[0] else null;
-}
-
-test "progress: --auto-close ends at 100, ignoring the rest" {
-    var host = testHost(.{ .mode = .progress, .auto_close = true });
-    host.outcomes = .init(&host.outcome_buf);
-    defer host.progress_text.deinit(host.allocator);
-
-    var reader = std.Io.Reader.fixed("# Hello\n25\n100\n# Ignored\n");
-    host.readProgress(&reader);
-    try std.testing.expectEqualStrings("Hello", host.progress.text.?);
-    try std.testing.expectEqual(100, host.progress.percent);
-    try std.testing.expect((try taken(&host)).? == .ok);
-    try std.testing.expect(try taken(&host) == null);
-}
-
-test "progress: end of input waits for OK" {
-    var host = testHost(.{ .mode = .progress });
-    host.outcomes = .init(&host.outcome_buf);
-    defer host.progress_text.deinit(host.allocator);
-
-    var reader = std.Io.Reader.fixed("# Working\n40"); // no trailing newline
-    host.readProgress(&reader);
-    try std.testing.expectEqualStrings("Working", host.progress.text.?);
-    try std.testing.expect(host.progress.done);
-    try std.testing.expect(try taken(&host) == null);
-}
-
-test "output: which values are printed" {
-    const values = [_][]const u8{ "alice", "s3cr3t" };
-    const forms = testHost(.{ .mode = .forms, .separator = "::" });
-    const all = (try forms.formatOutput(&values)).?;
-    defer std.testing.allocator.free(all);
-    try std.testing.expectEqualStrings("alice::s3cr3t\n", all);
-
-    const entry = testHost(.{ .mode = .entry });
-    const first = (try entry.formatOutput(&values)).?;
-    defer std.testing.allocator.free(first);
-    try std.testing.expectEqualStrings("alice\n", first);
-
-    const info = testHost(.{ .mode = .info });
-    try std.testing.expect(try info.formatOutput(&values) == null);
 }

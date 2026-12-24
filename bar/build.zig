@@ -75,45 +75,41 @@ pub fn build(b: *std.Build) void {
     const cli_step = b.step("sysinfo", "Print system events as JSON (topics to watch as arguments)");
     cli_step.dependOn(&run_cli.step);
 
-    const test_module = b.createModule(.{
-        .root_source_file = b.path("src/tests.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-
-    test_module.addImport("aerogel", aerogel_dep.module("aerogel"));
-    test_module.addImport("sysinfo", sysinfo);
-    test_module.addImport("dbus", dbus);
-    addProxySchema(b, test_module);
-
-    const unit_tests = b.addTest(.{
-        .root_module = test_module,
-    });
-    const run_unit_tests = b.addRunArtifact(unit_tests);
-
-    const test_step = b.step("test", "Run unit tests");
-    test_step.dependOn(&run_unit_tests.step);
-    for ([_]*std.Build.Module{ sysinfo, dbus }) |module| {
-        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
-    }
-
-    // On a bus of their own, so that they never meet the tray or the BlueZ in use.
-    for ([_][]const u8{ "tray", "bluetooth" }) |name| {
+    const TestSuite = enum { bar, sysinfo, tray, bluetooth };
+    const test_step = b.step("test", "Run unit and D-Bus integration tests");
+    for ([_]TestSuite{ .bar, .sysinfo, .tray, .bluetooth }) |suite| {
         const module = b.createModule(.{
-            .root_source_file = b.path(b.fmt("src/{s}_e2e.zig", .{name})),
+            .root_source_file = b.path(if (suite == .sysinfo) "test_sysinfo.zig" else "test.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = true,
         });
         module.addImport("aerogel", aerogel_dep.module("aerogel"));
-        module.addImport("sysinfo", sysinfo);
+        // The sysinfo suite imports individual implementation files by path.
+        if (suite != .sysinfo) module.addImport("sysinfo", sysinfo);
         module.addImport("dbus", dbus);
-        const run = b.addSystemCommand(&.{
-            "dbus-run-session", "--", "sh", "-c", "DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec \"$0\"",
+        if (suite == .bar) addProxySchema(b, module);
+        if (suite != .sysinfo) {
+            const options = b.addOptions();
+            options.addOption(TestSuite, "suite", suite);
+            module.addOptions("test_options", options);
+        }
+        const tests = b.addTest(.{
+            .name = b.fmt("{s}-tests", .{@tagName(suite)}),
+            .root_module = module,
         });
-        run.addArtifactArg(b.addTest(.{ .name = b.fmt("{s}-e2e", .{name}), .root_module = module }));
-        test_step.dependOn(&run.step);
+
+        switch (suite) {
+            .bar, .sysinfo => test_step.dependOn(&b.addRunArtifact(tests).step),
+            .tray, .bluetooth => {
+                // Keep each integration test away from the real tray and BlueZ.
+                const run = b.addSystemCommand(&.{
+                    "dbus-run-session", "--", "sh", "-c", "DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec \"$0\"",
+                });
+                run.addArtifactArg(tests);
+                test_step.dependOn(&run.step);
+            },
+        }
     }
 }
 

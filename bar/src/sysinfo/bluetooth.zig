@@ -447,22 +447,10 @@ pub const Watcher = struct {
 };
 
 /// BlueZ names a device's object after its address.
-fn devicePath(buf: []u8, adapter: []const u8, mac: [17]u8) ![:0]const u8 {
+pub fn devicePath(buf: []u8, adapter: []const u8, mac: [17]u8) ![:0]const u8 {
     if (adapter.len == 0) return error.NoAdapter;
     var name = mac;
     std.mem.replaceScalar(u8, &name, ':', '_');
     _ = std.ascii.upperString(&name, &name);
     return std.fmt.bufPrintSentinel(buf, "{s}/dev_{s}", .{ adapter, &name }, 0);
-}
-
-test "isAddress accepts only MAC addresses" {
-    try std.testing.expect(isAddress("00:11:22:33:44:59"));
-    try std.testing.expect(!isAddress("00:11:22:33:44:5"));
-    try std.testing.expect(!isAddress("--agent=xxxxxxxxx"));
-}
-
-test "devicePath" {
-    var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("/org/bluez/hci0/dev_00_11_22_33_44_59", try devicePath(&buf, "/org/bluez/hci0", "00:11:22:33:44:59".*));
-    try std.testing.expectError(error.NoAdapter, devicePath(&buf, "", "00:11:22:33:44:59".*));
 }

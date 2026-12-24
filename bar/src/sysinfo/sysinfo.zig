@@ -112,33 +112,3 @@ pub const System = struct {
         if (self.sources) |s| try s.watch(topics);
     }
 };
-
-test "commands parse from JSON" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const parse = struct {
-        fn parse(a: Allocator, text: []const u8) !Command {
-            return std.json.parseFromSliceLeaky(Command, a, text, .{});
-        }
-    }.parse;
-    const a = arena.allocator();
-    const volume = (try parse(a, "{\"volume\":{\"direction\":\"input\",\"percent\":40}}")).volume;
-    try std.testing.expect(volume.direction == .input and volume.percent == 40 and volume.name == null);
-    try std.testing.expectEqualSlices(Topic, &.{ .power, .activity }, (try parse(a, "{\"watch\":[\"power\",\"activity\"]}")).watch);
-    try std.testing.expect(try parse(a, "{\"bluetooth_scan\":{}}") == .bluetooth_scan);
-    try std.testing.expectError(error.UnknownField, parse(a, "{\"reboot\":1}"));
-}
-
-test {
-    _ = audio;
-    _ = backlight;
-    _ = bluetooth;
-    _ = devices;
-    _ = keyboard;
-    _ = power;
-    _ = tailscale;
-    _ = usage;
-    _ = @import("vendor/asus_keyboard.zig");
-    _ = @import("vendor/nothing_earbuds.zig");
-    _ = @import("vendor/nvidia.zig");
-}

@@ -24,7 +24,7 @@ pub const Parts = struct {
     case: ?Part = null,
 };
 
-fn request(operation: u8) [10]u8 {
+pub fn request(operation: u8) [10]u8 {
     var frame = [10]u8{ 0x55, 0x60, 0x01, battery_request & 0xff, battery_request >> 8, 0, 0, operation, 0, 0 };
     std.mem.writeInt(u16, frame[8..10], std.hash.crc.@"CRC-16/MODBUS".hash(frame[0..8]), .little);
     return frame;
@@ -255,34 +255,3 @@ pub const Asker = struct {
         return changed;
     }
 };
-
-test "parseReply reads a CMF Buds answer with one bud present" {
-    const reply = [_]u8{ 0x55, 0x60, 0x01, 0x07, 0x40, 0x03, 0x00, 0x01, 0x02, 0x03, 0x32, 0x51, 0x25 };
-    const parts = parseReply(&reply).?;
-    try std.testing.expectEqual(@as(u8, 50), parts.right.?.battery);
-    try std.testing.expect(parts.left == null and parts.case == null);
-    try std.testing.expect(parseReply(reply[0..9]) == null);
-}
-
-test "parseReply skips other frames and reads the charging bit" {
-    const data = [_]u8{ 0x55, 0x00, 0x01, 0x01, 0xE0, 0x01, 0x00, 0x00, 0xff } ++
-        [_]u8{ 0x55, 0x00, 0x01, 0x07, 0x40, 0x07, 0x00, 0x01, 0x03, 0x02, 0x5a, 0x03, 0x50, 0x04, 0xe4 };
-    const parts = parseReply(&data).?;
-    try std.testing.expectEqual(@as(u8, 90), parts.left.?.battery);
-    try std.testing.expectEqual(@as(u8, 80), parts.right.?.battery);
-    try std.testing.expect(parts.case.?.charging);
-    try std.testing.expectEqual(@as(u8, 100), parts.case.?.battery);
-}
-
-test "parseReply reads a CMF Buds answer with both buds" {
-    const reply = [_]u8{ 0x55, 0x60, 0x01, 0x07, 0x40, 0x05, 0x00, 0x01, 0x02, 0x02, 0x64, 0x03, 0x32, 0x9c, 0x82 };
-    const parts = parseReply(&reply).?;
-    try std.testing.expectEqual(@as(u8, 100), parts.left.?.battery);
-    try std.testing.expectEqual(@as(u8, 50), parts.right.?.battery);
-    try std.testing.expect(parts.case == null);
-}
-
-test "request is a framed battery query" {
-    const frame = request(1);
-    try std.testing.expectEqualSlices(u8, &.{ 0x55, 0x60, 0x01, 0x07, 0xc0, 0x00, 0x00, 0x01 }, frame[0..8]);
-}

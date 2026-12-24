@@ -27,7 +27,7 @@ const settle_ms = 1_500;
 /// Without a netlink socket nothing is announced.
 const deaf_ms = 5_000;
 
-const Changes = struct {
+pub const Changes = struct {
     backlight: bool = false,
     power: bool = false,
     keyboard: bool = false,
@@ -35,7 +35,7 @@ const Changes = struct {
     const all: Changes = .{ .backlight = true, .power = true, .keyboard = true };
 
     /// Note which device a raw uevent (NUL-separated `KEY=VALUE` entries) is about.
-    fn add(self: *Changes, uevent: []const u8) void {
+    pub fn add(self: *Changes, uevent: []const u8) void {
         var it = std.mem.splitScalar(u8, uevent, 0);
         while (it.next()) |entry| {
             if (std.mem.eql(u8, entry, "SUBSYSTEM=backlight")) self.backlight = true;
@@ -165,11 +165,3 @@ pub const Watcher = struct {
         if (changes.power) self.power.request();
     }
 };
-
-test "Changes.add picks out the subsystem" {
-    var changes: Changes = .{};
-    changes.add("change@/devices/pci/backlight/nvidia_0\x00ACTION=change\x00SUBSYSTEM=backlight\x00");
-    try std.testing.expect(changes.backlight and !changes.power and !changes.keyboard);
-    changes.add("change@/devices/pci/power_supply/BAT0\x00SUBSYSTEM=power_supply\x00");
-    try std.testing.expect(changes.power and !changes.keyboard);
-}

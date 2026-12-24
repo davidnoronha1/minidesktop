@@ -85,8 +85,3 @@ pub fn main(init: std.process.Init) !void {
     }
     std.process.exit(runCommand(argv[1], argv[2..]));
 }
-
-test {
-    _ = @import("safety.zig");
-    _ = @import("volume.zig");
-}

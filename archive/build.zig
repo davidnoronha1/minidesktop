@@ -53,7 +53,7 @@ const AppOptions = struct {
     enable_rar: bool,
 };
 
-/// The md-archive root module, shared by the executable and the unit tests.
+/// The md-archive executable module.
 fn appModule(b: *std.Build, o: AppOptions) *std.Build.Module {
     const m = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
@@ -132,7 +132,11 @@ pub fn build(b: *std.Build) void {
 
     // Unit tests
     const unit_tests = b.addTest(.{
-        .root_module = appModule(b, app_options),
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
     });
     const run_unit_tests = b.addRunArtifact(unit_tests);
     const test_step = b.step("test", "Run Zig unit tests");

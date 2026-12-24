@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const linux = std.os.linux;
+const Recording = @import("recording").Recording;
 const config_mod = @import("config.zig");
 const translator_mod = @import("translator.zig");
 
@@ -397,14 +398,12 @@ const Client = struct {
     upstream_shut: bool = false,
     client_shut: bool = false,
     dead: bool = false,
-    rec_c2s_fd: linux.fd_t = -1,
-    rec_s2c_fd: linux.fd_t = -1,
+    recording: Recording = .{},
 
     fn deinit(self: *Client, alloc: std.mem.Allocator) void {
         _ = linux.close(self.client_fd);
         _ = linux.close(self.upstream_fd);
-        if (self.rec_c2s_fd >= 0) _ = linux.close(self.rec_c2s_fd);
-        if (self.rec_s2c_fd >= 0) _ = linux.close(self.rec_s2c_fd);
+        self.recording.close();
         self.c2s_out.buf.deinit(alloc);
         closeFds(self.c2s_fds.slice());
         self.c2s_fds.buf.deinit(alloc);
@@ -440,19 +439,6 @@ const Client = struct {
         return true;
     }
 };
-
-fn openRecordFile(dir: []const u8, conn_id: u32, suffix: []const u8) linux.fd_t {
-    var path_buf: [512]u8 = undefined;
-    const p = std.fmt.bufPrintSentinel(&path_buf, "{s}/conn-{d}-{s}.bin", .{ dir, conn_id, suffix }, 0) catch return -1;
-    const rc = linux.open(p.ptr, .{
-        .ACCMODE = .WRONLY,
-        .CREAT = true,
-        .TRUNC = true,
-        .CLOEXEC = true,
-    }, 0o600);
-    if (linux.errno(rc) != .SUCCESS) return -1;
-    return @intCast(rc);
-}
 
 var stop_requested: bool = false;
 
@@ -660,7 +646,7 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
                 {
                     switch (recvWithFds(c.client_fd, &recv_buf, &fd_buf)) {
                         .data => |d| {
-                            if (c.rec_c2s_fd >= 0) writeAllFd(c.rec_c2s_fd, recv_buf[0..d.nbytes]);
+                            if (c.recording.client_to_server >= 0) writeAllFd(c.recording.client_to_server, recv_buf[0..d.nbytes]);
                             if (d.nfds > 0) {
                                 if (opts.config.hasKeys()) {
                                     for (fd_buf[0..d.nfds]) |f| c.translator.keyer.offerFd(f);
@@ -707,7 +693,7 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
                 {
                     switch (recvWithFds(c.upstream_fd, &recv_buf, &fd_buf)) {
                         .data => |d| {
-                            if (c.rec_s2c_fd >= 0) writeAllFd(c.rec_s2c_fd, recv_buf[0..d.nbytes]);
+                            if (c.recording.server_to_client >= 0) writeAllFd(c.recording.server_to_client, recv_buf[0..d.nbytes]);
                             if (d.nfds > 0) {
                                 c.s2c_fds.buf.appendSlice(alloc, fd_buf[0..d.nfds]) catch {
                                     closeFds(fd_buf[0..d.nfds]);
@@ -817,8 +803,7 @@ pub fn runProxy(alloc: std.mem.Allocator, opts: ProxyOptions) void {
                         c.translator.log_ctx = &c.id;
                     }
                     if (opts.record_dir) |rdir| {
-                        c.rec_c2s_fd = openRecordFile(rdir, cid, "c2s");
-                        c.rec_s2c_fd = openRecordFile(rdir, cid, "s2c");
+                        c.recording = .open(rdir, cid);
                     }
                     clients.append(alloc, c) catch {
                         c.deinit(alloc);

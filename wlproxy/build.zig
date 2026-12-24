@@ -8,6 +8,11 @@ pub fn build(b: *std.Build) void {
         @panic("md-layer-proxy is Linux-only");
     }
 
+    const recording = b.createModule(.{
+        .root_source_file = b.path("tools/recording.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
     const exe_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -15,6 +20,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = false,
         .strip = optimize == .small or optimize == .fast,
     });
+    exe_module.addImport("recording", recording);
 
     const exe = b.addExecutable(.{
         .name = "md-layer-proxy",
@@ -28,11 +34,12 @@ pub fn build(b: *std.Build) void {
     b.step("check", "Check that md-layer-proxy compiles").dependOn(&check.step);
 
     const test_module = b.createModule(.{
-        .root_source_file = b.path("src/tests.zig"),
+        .root_source_file = b.path("test.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = false,
     });
+    test_module.addImport("recording", recording);
     test_module.addAnonymousImport("fixture_c2s", .{
         .root_source_file = b.path("testdata/chromium-c2s.bin"),
     });
