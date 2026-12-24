@@ -15,7 +15,7 @@ __pycache__/
 
 # Logs, agent scratch & local state
 *.log
-.agents/logs/
+.agents/
 .claude/
 
 # OS & Editor
