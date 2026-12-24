@@ -72,7 +72,7 @@ panels use the shared desktop palette and font in [desktop.css](../ui/desktop.cs
 
 ## Build, test, install
 
-Requires Zig 0.17.1 on Linux and `md-layer-proxy` (built from `../wlproxy`).
+Requires Zig 0.17.1 on Linux and `md-layer-proxy` (built with aerogel, from `../aerogel/wlproxy`).
 Building also needs the D-Bus development package (`dbus-devel`, `libdbus-1-dev`) and `pkg-config`.
 
 ```sh

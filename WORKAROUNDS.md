@@ -25,9 +25,9 @@ The daemon uses its own browser profile. The viewers share a separate `aerogel/w
 
 Chromium requests an ordinary Wayland window (`xdg_toplevel`). The bar needs a layer surface anchored to the top edge, visible across workspaces, with 34 pixels reserved for it. A floating window rule still leaves the bar on one workspace.
 
-[md-layer-proxy](wlproxy/README.md) sits between Chromium and the compositor. It intercepts window creation, matches the Wayland app ID and translates selected windows into `zwlr_layer_surface_v1` panels. Chromium still receives the messages it expects for a normal window.
+[md-layer-proxy](aerogel/wlproxy/README.md) sits between Chromium and the compositor. It intercepts window creation, matches the Wayland app ID and translates selected windows into `zwlr_layer_surface_v1` panels. Chromium still receives the messages it expects for a normal window.
 
-The awkward part is timing. Chromium requests a window **before** it sends the app ID. Once the compositor assigns the surface a role, the proxy can't just switch it. In dynamic mode the [translator](wlproxy/src/translator.zig) only holds requests while a registered widget is waiting for its surface. An unrelated Chromium window can arrive first, so the proxy confirms the exact ID before assigning the layer role. Fixed-size dialogs stay ordinary toplevels and need no hold of their own. An early commit, sync or 100 ms timeout can force the ordinary-window path.
+The awkward part is timing. Chromium requests a window **before** it sends the app ID. Once the compositor assigns the surface a role, the proxy can't just switch it. In dynamic mode the [translator](aerogel/wlproxy/src/translator.zig) only holds requests while a registered widget is waiting for its surface. An unrelated Chromium window can arrive first, so the proxy confirms the exact ID before assigning the layer role. Fixed-size dialogs stay ordinary toplevels and need no hold of their own. An early commit, sync or 100 ms timeout can force the ordinary-window path.
 
 The proxy also has to keep object IDs consistent, translate configure events and acknowledgements, handle popup parents and account for decoration requests. [WL_PROXY_DESIGN.md](WL_PROXY_DESIGN.md) has the wire diagrams and the Chromium 159 experiments behind these choices.
 
@@ -43,7 +43,7 @@ The proxy also has to keep object IDs consistent, translate configure events and
                        [niri composites the desktop behind the holes]
 ```
 
-The [keyer](wlproxy/src/keyer.zig) maps the shared pixel storage writable and edits it in place before the compositor reads it. This avoids a second full-frame copy. Chromium reuses pixels between buffers, so scanning just the reported damage would miss some matches. The proxy scans the whole committed widget buffer and clears the opaque region.
+The [keyer](aerogel/wlproxy/src/keyer.zig) maps the shared pixel storage writable and edits it in place before the compositor reads it. This avoids a second full-frame copy. Chromium reuses pixels between buffers, so scanning just the reported damage would miss some matches. The proxy scans the whole committed widget buffer and clears the opaque region.
 
 Three consequences matter when styling a widget.
 
@@ -67,7 +67,7 @@ Three consequences matter when styling a widget.
 
 The current message is `@id HEIGHT KEYBOARD [X Y WIDTH HEIGHT]`. The proxy changes the surface height, keyboard mode and input region while leaving the exclusive zone at 34 px. Tiled windows stay put. Transparency and click-through are independent. The compositor uses the input region to send clicks beside the popout to the window underneath.
 
-The bar requests on-demand keyboard focus on hover so niri can grant it on the first click. Waiting for the click itself is too late. The [control socket](wlproxy/src/io.zig) routes each update to the registered widget with that ID. Legacy static configurations still share their updates.
+The bar requests on-demand keyboard focus on hover so niri can grant it on the first click. Waiting for the click itself is too late. The [control socket](aerogel/wlproxy/src/io.zig) routes each update to the registered widget with that ID. Legacy static configurations still share their updates.
 
 ## How the proxy identifies a window
 
@@ -77,7 +77,7 @@ Plain Chromium app windows derive their Wayland ID from the host, path and profi
 |---|---|
 | Top bar | `/md-bar-<nonce>` becomes `chrome-localhost__md-bar-<nonce>-Default`, matched by the [bar's rule](bar/src/proxy_cfg.zig). |
 | Keyboard launcher | [md-launch](launch/src/main.zig) declares an overlay with a 640 × 440 surface, 160 px top margin and exclusive keyboard access. Without the proxy it opens as an ordinary window. |
-| Fixed dialog | [md-dialog](dialog/src/dialog.zig) registers the size alongside a unique ID. The [proxy](wlproxy/src/config.zig) sets equal minimum and maximum dimensions. That makes niri and sway float the window. |
+| Fixed dialog | [md-dialog](dialog/src/dialog.zig) registers the size alongside a unique ID. The [proxy](aerogel/wlproxy/src/config.zig) sets equal minimum and maximum dimensions. That makes niri and sway float the window. |
 | Distinct viewer windows | `/md-pdf` and `/md-wallpaper` give the compositor distinct IDs even though both hosts are `localhost`. Their ports keep browser storage separate. |
 
 **Renaming a route can change desktop behaviour.** Check the matching rules and desktop entries alongside the HTTP routes. Window IDs help with placement. The dialog and launcher use separate random tokens to authorize requests to their local hosts.
@@ -154,7 +154,7 @@ Chromium can regenerate its own desktop shortcuts. The installer redirects Chrom
 
 | Check | Coverage and limits |
 |---|---|
-| [Proxy tests](wlproxy/Makefile) | `make -C wlproxy test` exercises translation and fixture replay. `test-live` uses nested niri to exercise real windows. |
+| [Proxy tests](aerogel/wlproxy/README.md) | `zig build test` in aerogel exercises translation and fixture replay. `make -C aerogel test-live-proxy` uses nested niri to exercise real windows. |
 | [Daemon browser harness](pwa/headless_daemon.py) | Headless Chromium ignores plain app launches. A stand-in opens tabs and uses a different profile so Aerogel takes the fallback path. This can't verify window decorations. |
 | [PDF tests](pdf/scripts/md_pdf_e2e.py) | Headless tests simulate permission answers and use a test server for disk writes. The two-window test supplies a real browser-storage handle through a simulated launch queue and verifies ink saves after the receiver closes. |
 | [Image tests](wallpaper/scripts/e2e_test.py) | Picker and launch shims use temporary browser storage. They exercise multi-image handoff and navigation. |
@@ -163,7 +163,7 @@ After changing Chromium versions, test a real desktop file open, the first permi
 
 ## Runtime window registration
 
-See the [developer guide](aerogel/docs/desktop.md) and the [wire protocol](wlproxy/README.md).
+See the [developer guide](aerogel/docs/desktop.md) and the [wire protocol](aerogel/wlproxy/README.md).
 
 ```text
 app declares widget, size, transparency and popout policy
@@ -181,4 +181,4 @@ app declares widget, size, transparency and popout policy
 
 [Aerogel](aerogel/src-zig/daemon/windows.zig) waits for acknowledgement before opening the page. It releases the registration when the window closes or launch fails. In dynamic mode the proxy tracks shared-memory pools from the first Wayland connection, even when the first window is opaque. A later transparent widget may reuse a pool that Chromium already created.
 
-After building the tools, run `python3 wlproxy/tests/live_desktop.py` in a Wayland session. It uses nested niri to check dialog-first startup, targeted focus changes, reopening the bar and opening the launcher while the dialog stays alive.
+After building the tools, run `python3 tests/live_desktop.py` in a Wayland session. It uses nested niri to check dialog-first startup, targeted focus changes, reopening the bar and opening the launcher while the dialog stays alive.

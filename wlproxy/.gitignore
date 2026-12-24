@@ -1,5 +1,0 @@
-zig-out/
-.zig-cache/
-tests/shot-*.png
-__pycache__/
-*.pyc

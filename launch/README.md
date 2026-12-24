@@ -86,7 +86,7 @@ one line of text needs nearly as long.
 
 ## On screen
 
-[md-layer-proxy](../wlproxy/README.md) shows it over everything, near the top of the screen, with the
+[md-layer-proxy](../aerogel/wlproxy/README.md) shows it over everything, near the top of the screen, with the
 keyboard to itself. [The launcher](src/main.zig) declares its own overlay through
 [Aerogel](../aerogel/docs/desktop.md). It can start before the bar.
 

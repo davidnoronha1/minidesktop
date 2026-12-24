@@ -3,11 +3,10 @@ OPTIMIZE ?= ReleaseSmall
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 BIN := zig-out/bin/md-bar
-PROXY ?= $(CURDIR)/../wlproxy/zig-out/bin/md-layer-proxy
 AEROGEL_SRC := $(CURDIR)/../aerogel
+PROXY ?= $(AEROGEL_SRC)/zig-out/bin/md-layer-proxy
 DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 
-PROXY_DIR := $(CURDIR)/../wlproxy
 # `make reload` serves the page from here.
 UI ?= $(CURDIR)/dist
 
@@ -30,12 +29,10 @@ test:
 	$(ZIG) build test
 
 run: build
-	$(MAKE) -C $(PROXY_DIR) build
 	AEROGEL_LAYER_PROXY="$(PROXY)" AEROGEL_DAEMON="$(DAEMON)" ./$(BIN)
 
 install: build
-	$(MAKE) -C $(PROXY_DIR) build
-	install -Dm755 $(PROXY_DIR)/zig-out/bin/md-layer-proxy $(BINDIR)/md-layer-proxy
+	install -Dm755 $(PROXY) $(BINDIR)/md-layer-proxy
 	install -Dm755 $(BIN) $(BINDIR)/md-bar
 	install -Dm755 $(DAEMON) $(BINDIR)/aerogel-prod
 

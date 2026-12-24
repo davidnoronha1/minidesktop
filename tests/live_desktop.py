@@ -1,15 +1,17 @@
-"""After building Aerogel, wlproxy, dialog, bar and launch, run this in a Wayland session."""
+"""After building Aerogel, dialog, bar and launch, run this in a Wayland session."""
 
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "aerogel/wlproxy/tests"))
+
 import vpointer
-
 from _harness import DEFAULT_PROXY, Session, stop_process
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def wait_for(description, check):

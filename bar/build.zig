@@ -87,7 +87,6 @@ pub fn build(b: *std.Build) void {
         // The sysinfo suite imports individual implementation files by path.
         if (suite != .sysinfo) module.addImport("sysinfo", sysinfo);
         module.addImport("dbus", dbus);
-        if (suite == .bar) addProxySchema(b, module);
         if (suite != .sysinfo) {
             const options = b.addOptions();
             options.addOption(TestSuite, "suite", suite);
@@ -110,11 +109,6 @@ pub fn build(b: *std.Build) void {
             },
         }
     }
-}
-
-/// Check Aerogel's wire format against the proxy in tests.
-fn addProxySchema(b: *std.Build, module: *std.Build.Module) void {
-    module.addAnonymousImport("proxy_schema", .{ .root_source_file = b.path("../wlproxy/src/schema.zig") });
 }
 
 /// Vite builds the page into dist/, which main.zig embeds.

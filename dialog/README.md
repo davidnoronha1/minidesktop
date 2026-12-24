@@ -60,7 +60,7 @@ next to `md-dialog`, then `PATH`.
 ## Window size and floating
 
 `--width` and `--height` override the default size. [Aerogel](../aerogel/docs/desktop.md)
-registers that size with [md-layer-proxy](../wlproxy/README.md) before Chromium opens the
+registers that size with [md-layer-proxy](../aerogel/wlproxy/README.md) before Chromium opens the
 window, even when the dialog starts the daemon. niri and sway float fixed-size windows.
 
 Without the proxy, tiling compositors may ignore

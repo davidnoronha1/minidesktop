@@ -1,8 +1,0 @@
-.{
-    .name = .wlproxy,
-    .version = "0.1.0",
-    .minimum_zig_version = "0.17.1",
-    .dependencies = .{},
-    .paths = .{""},
-    .fingerprint = 0x7ec5c059b0f9b54d,
-}
