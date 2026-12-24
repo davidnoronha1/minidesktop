@@ -4,7 +4,7 @@ set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 VENDOR="$ROOT/vendor/pdfjs"
-WEB="$ROOT/web"
+UI="$ROOT/../ui/pdf"
 DIST_UI="$ROOT/dist-ui"
 DIST="$ROOT/dist"
 
@@ -35,7 +35,7 @@ OLD_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 's
 NEW_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' blob: data:; frame-src https: http:; base-uri 'none'; form-action 'none';"
 VIEWER_MARKER='<script src="viewer.mjs" type="module"></script>'
 HEAD_INJECT='    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <meta name="theme-color" content="#1e1e2e" />
+    <meta name="theme-color" content="" />
     <link rel="stylesheet" href="/md-pdf.css" />
     <script src="/md-pdf.js" type="module"></script>
 '
@@ -73,7 +73,7 @@ mv "$TMP/pdf.mjs" "$DIST/build/pdf.mjs"
 
 (cd "$ROOT" && bun run build)
 
-cp -p "$WEB/icon.svg" "$ROOT/aerogel.cfg.json" "$DIST/"
+cp -p "$UI/icon.svg" "$ROOT/aerogel.cfg.json" "$DIST/"
 for name in md-pdf.js md-pdf.css; do
   cp -p "$DIST_UI/$name" "$DIST/$name"
 done

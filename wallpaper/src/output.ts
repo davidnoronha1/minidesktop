@@ -2,6 +2,7 @@
 
 import { computed, effect, signal } from "@aerogel/ui/signals";
 import { screenResolution } from "/screen.js";
+import { defaultPreviewColor } from "../../ui/wallpaper/appearance";
 
 export const PRESETS = [
   { size: "1920x1080", label: "1080p" },
@@ -23,7 +24,7 @@ function remembered(key: string, fallback: string) {
 /** "screen", "custom" or a preset's size. */
 export const resolution = remembered("mdw.res", "screen");
 export const customSize = remembered("mdw.custom", "1920x1080");
-export const color = remembered("mdw.color", "#1e1e2e");
+export const color = remembered("mdw.color", defaultPreviewColor);
 
 export function parseSize(size: string) {
   const [w, h] = size.split("x").map(Number);

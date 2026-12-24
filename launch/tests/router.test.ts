@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import type { Host } from "../src/ui/host";
-import { type AnyMode, type Item, score } from "../src/ui/mode";
-import { createRouter, route, type Row } from "../src/ui/router";
+import type { Host } from "../src/host";
+import { type AnyMode, type Item, score } from "../src/mode";
+import { createRouter, route, type Row } from "../src/router";
 
 const item = (id: string, at: number = score.fallback): Item => ({ id, title: id, score: at, actions: [{ label: "Go", run() {} }] });
 const mode = (id: string, rest: Partial<AnyMode> = {}): AnyMode => ({ id, name: id, icon: null, results: () => [item("x")], ...rest });

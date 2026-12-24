@@ -1,5 +1,5 @@
 NAME := md-wallpaper
-WEB_FILES := screen.js imageinfo.js tiff.js tiff-worker.js layouts.js icon.svg
+WEB_FILES := screen.js imageinfo.js tiff.js tiff-worker.js layouts.js
 
 .PHONY: all build dist testdata test e2e clean
 
@@ -9,7 +9,7 @@ build: dist
 
 dist:
 	bun run build
-	cp $(addprefix web/,$(WEB_FILES)) aerogel.cfg.json dist/
+	cp $(addprefix web/,$(WEB_FILES)) ../ui/wallpaper/icon.svg aerogel.cfg.json dist/
 	cp -Rp web/vendor dist/
 
 testdata:

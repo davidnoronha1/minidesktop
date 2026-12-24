@@ -1,5 +1,0 @@
-@import "@aerogel/ui/widget.css";
-
-:root { --surface: var(--md-panel); }
-html, body { margin: 0; overflow: hidden; user-select: none; }
-* { scrollbar-width: thin; }

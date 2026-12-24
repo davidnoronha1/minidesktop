@@ -62,7 +62,7 @@ started per dialog.
 - [src/main.zig](src/main.zig): command line and exit codes.
 - [src/spec.zig](src/spec.zig): `DialogSpec`, the CLI parser, output joining and progress lines.
 - [src/dialog.zig](src/dialog.zig): the server, progress input, timeout, and writing the answer.
-- [src/ui/](src/ui/): the page (Preact, with `@aerogel/ui`, from `../aerogel/ui`).
+- [ui/dialog/](../ui/dialog/): the page and its styles.
 
 The answer comes back over `POST /_md/submit`; progress goes to the page over aerogel's bridge.
 The page URL carries a random token that every request needs, because the page holds the bridge

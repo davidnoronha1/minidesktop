@@ -31,6 +31,7 @@ native tools that are already good (Thunar, foot, niri) instead of trying to rep
 ```
 minidesktop/
   VISION.md
+  ui/        shared desktop theme and each minidesktop app's styles, components, and icons
   aerogel/   submodule: the native host, and aerogel/ui (@aerogel/ui), the Preact components and design tokens every page uses
   tests/     shared desktop tests and headless browser helpers
   viewers/   shared launcher and install rules for md-pdf and md-wallpaper
@@ -45,6 +46,8 @@ Every tool directory builds, installs and uninstalls on its own (`make`, `make i
 `make uninstall`) and never touches another tool's files; the same commands at the top do all of
 them. Only `md-archive` makes itself a default application when installed, because Thunar's archive
 plugin uses the default one. For the others that is a documented, explicit step.
+
+See [Editing the UI](ui/README.md) for where to change the desktop theme or restyle one app.
 
 ## Tools
 

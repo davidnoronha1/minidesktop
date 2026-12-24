@@ -1,0 +1,4 @@
+.bar { height: var(--aerogel-bar-height, 100vh); background: var(--md-panel); font-variant-numeric: tabular-nums; }
+.bar img { width: 18px; height: 18px; }
+/* Wide enough for 100%, so that the bar doesn't shift as the numbers change. */
+.percent { min-width: 4ch; text-align: right; }

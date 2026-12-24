@@ -2,12 +2,12 @@
 
 import { launchFiles } from "../../viewers/files";
 import { render } from "preact";
-import { App } from "./App";
+import { App } from "../../ui/pdf/App";
 import { openLaunchFile, pickFile, showStart } from "./open";
 import { app, connect, toolsOpen } from "./pdfjs";
 import { save, saveAs } from "./save";
 import { dirty, name } from "./state";
-import "./page.css";
+import "../../ui/pdf/page.css";
 
 const root = document.createElement("div");
 root.id = "mdpdf-ui";

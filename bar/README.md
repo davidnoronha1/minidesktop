@@ -15,9 +15,9 @@ rendered with Preact, signals and Radix Themes.
 | `tray` (`src/tray/`) | `items` | `activate`, `secondary`, `scroll`, `menu`, `menu_close`, `menu_click` |
 | `sysinfo` (`src/sysinfo/`) | [below](#system-information-srcsysinfo) | `Command` in `sysinfo.zig` |
 
-The page calls `call("niri.focus_window", id)` and reads `state.windows` (`src/ui/common.ts`).
+The page calls `call("niri.focus_window", id)` and reads `state.windows` (`src/common.ts`).
 
-In `src/ui`, `bar.tsx` is the bar itself and `panels/` has a file for each popout panel. After a
+In [`ui/bar`](../ui/bar), `bar.tsx` is the bar itself and `panels/` has a file for each popout panel. After a
 change, run `make reload`, which installs and restarts only the bar through niri. `md-bar --ui dist`
 serves the page from that folder instead of the built-in copy.
 

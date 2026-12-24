@@ -13,8 +13,8 @@ open, it closes.
 
 ## Add a mode
 
-Write one file in [src/ui/modes/](src/ui/modes/) and add it to the list in
-[modes/index.ts](src/ui/modes/index.ts):
+Write one file in [src/modes/](src/modes/) and add it to the list in
+[modes/index.ts](src/modes/index.ts):
 
 ```tsx
 export const colour = defineMode({
@@ -34,7 +34,7 @@ export const colour = defineMode({
 });
 ```
 
-[mode.ts](src/ui/mode.ts) describes every field. How modes share the input:
+[mode.ts](src/mode.ts) describes every field. How modes share the input:
 
 - **Who is asked.** `claim` looks at the text at every key press and returns what to search for, or
   null. With `exclusive: true` no other mode is asked. `prefix: "="` is the short way to say "text
@@ -55,7 +55,7 @@ results: (query, { host }) => [... run: () => host("open.url", { url }) ...]
 TypeScript and the page both check that. It keeps modes honest, but isn't a sandbox, since they share a page.
 
 To add a host function, write it in [src/host.zig](src/host.zig), add it to `functions` there, and give
-its type in [src/ui/host.ts](src/ui/host.ts).
+its type in [src/host.ts](src/host.ts).
 
 ## How it works
 
@@ -67,7 +67,7 @@ Every call to the host needs the random token in the page's address.
 - [src/host.zig](src/host.zig): the page's files, and the functions it can call
 - [src/apps.zig](src/apps.zig): `.desktop` files, starting programs, and use counts
   (`~/.local/share/aerogel/md-launch/usage.json`)
-- [src/ui/router.ts](src/ui/router.ts): sends the text to the modes and merges their answers
+- [src/router.ts](src/router.ts): sends the text to the modes and merges their answers
 
 Applications with `Terminal=true` run in `$TERMINAL`, or else foot.
 

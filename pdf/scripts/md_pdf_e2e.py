@@ -551,7 +551,7 @@ def test_exports(ws, tmp):
         check("selected PDF contains pages 1 and 3 with the ink on page 1",
               pages == [["Page 1", True], ["Page 3", False]], repr(pages))
     check("exporting keeps the original marked as unsaved", ws.evaluate("window.__mdPdf.state.dirty"))
-    ws.evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Page PNG').click(); true")
+    ws.evaluate("document.getElementById('mdpdf-export-page-png').click(); true")
     page_png = wait_for(lambda: ws.evaluate("""
         (() => {
           const link = document.querySelector('a[download="exports-page-2.png"]');
@@ -564,7 +564,7 @@ def test_exports(ws, tmp):
     check("a rendered page can be dragged as PNG file data",
           page_png == [["exports-page-2.png", "image/png"]], repr(page_png))
     ws.evaluate("""
-        [...document.querySelectorAll('button')].find(b => b.textContent === 'Images on page 2').click();
+        document.getElementById('mdpdf-export-images').click();
         true;
     """)
     image = wait_for(lambda: ws.evaluate("""

@@ -1,4 +1,0 @@
-@import "@aerogel/ui/widget.css";
-
-html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; }
-#app > .radix-themes { min-height: 0; }

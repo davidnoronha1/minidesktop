@@ -1,5 +1,36 @@
-import { IconButton, Text } from "@radix-ui/themes";
-import { ChevronLeft, ChevronRight, SlidersHorizontal } from "lucide-preact";
+import { Flex, IconButton, Text } from "@radix-ui/themes";
+import { ChevronLeft, ChevronRight, Minus, Plus, SlidersHorizontal } from "lucide-preact";
+import type { ComponentProps, Ref } from "preact";
+import { neutralButton } from "./controlStyles";
+
+export const viewerIcons = { previous: ChevronLeft, next: ChevronRight, zoomOut: Minus, zoomIn: Plus };
+
+interface ToolButtonProps extends Omit<ComponentProps<typeof IconButton>, "children"> {
+  icon: typeof ChevronLeft;
+  label: string;
+  active?: boolean;
+}
+
+export function ToolButton({ icon: Icon, label, active, ...props }: ToolButtonProps) {
+  return (
+    <IconButton
+      size="1"
+      variant={active ? "solid" : neutralButton.variant}
+      color={active ? undefined : neutralButton.color}
+      title={label}
+      aria-label={label}
+      {...props}
+    >
+      <Icon />
+    </IconButton>
+  );
+}
+
+export function ControlBar({
+  elementRef, ...props
+}: ComponentProps<typeof Flex> & { elementRef?: Ref<HTMLDivElement> }) {
+  return <Flex ref={elementRef} className="md-control-bar" align="center" gap="2" px="3" py="2" wrap="wrap" {...props} />;
+}
 
 interface ViewerControlsProps {
   current: number;
@@ -12,15 +43,11 @@ interface ViewerControlsProps {
 export function ViewerControls({ current, count, step, expanded, toggle }: ViewerControlsProps) {
   return (
     <>
-      <IconButton id="btn-prev" size="1" variant="ghost" color="gray" title="Previous"
-        aria-label="Previous" disabled={current <= 1} onClick={() => step(-1)}>
-        <ChevronLeft />
-      </IconButton>
+      <ToolButton id="btn-prev" icon={viewerIcons.previous} label="Previous"
+        variant="ghost" disabled={current <= 1} onClick={() => step(-1)} />
       <Text id="header-sub" size="1" color="gray" wrap="nowrap">{current} / {count}</Text>
-      <IconButton id="btn-next" size="1" variant="ghost" color="gray" title="Next"
-        aria-label="Next" disabled={current >= count} onClick={() => step(1)}>
-        <ChevronRight />
-      </IconButton>
+      <ToolButton id="btn-next" icon={viewerIcons.next} label="Next"
+        variant="ghost" disabled={current >= count} onClick={() => step(1)} />
       <ToolsButton expanded={expanded} toggle={toggle} />
     </>
   );
@@ -28,10 +55,8 @@ export function ViewerControls({ current, count, step, expanded, toggle }: Viewe
 
 export function ToolsButton({ expanded, toggle }: Pick<ViewerControlsProps, "expanded" | "toggle">) {
   return (
-    <IconButton id="viewer-tools" size="1" variant="soft" color={expanded ? undefined : "gray"}
-      title={expanded ? "Hide tools" : "Show tools"} aria-label="Tools"
-      aria-expanded={expanded} onClick={toggle}>
-      <SlidersHorizontal />
-    </IconButton>
+    <ToolButton id="viewer-tools" icon={SlidersHorizontal} label="Tools"
+      title={expanded ? "Hide tools" : "Show tools"} color={expanded ? undefined : neutralButton.color}
+      aria-expanded={expanded} onClick={toggle} />
   );
 }

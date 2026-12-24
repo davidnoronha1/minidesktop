@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import type { AppInfo } from "../src/ui/host";
-import { modes } from "../src/ui/modes";
-import { searcher } from "../src/ui/modes/apps";
-import { bangs, parseBang } from "../src/ui/modes/bangs";
-import { looksLikeMath } from "../src/ui/modes/math";
-import { calculate } from "../src/ui/modes/mathjs";
-import { web } from "../src/ui/modes/web";
-import { route } from "../src/ui/router";
+import type { AppInfo } from "../src/host";
+import { modes } from "../src/modes";
+import { searcher } from "../src/modes/apps";
+import { bangs, parseBang } from "../src/modes/bangs";
+import { looksLikeMath } from "../src/modes/math";
+import { calculate } from "../src/modes/mathjs";
+import { web } from "../src/modes/web";
+import { route } from "../src/router";
 
 const asked = (input: string) => route(input, modes).map((r) => r.mode.id);
 

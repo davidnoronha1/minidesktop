@@ -2,9 +2,8 @@
 
 import { launchFiles } from "../../viewers/files";
 import { render } from "preact";
-import { App } from "./App";
+import { App } from "../../ui/wallpaper/App";
 import { openLaunchFiles } from "./open";
-import "./page.css";
 
 render(<App />, document.getElementById("app")!);
 

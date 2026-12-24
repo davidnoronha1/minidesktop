@@ -5,7 +5,12 @@ import { defineConfig } from "vite";
 // without them its page takes less memory.
 const withoutBreakpoints = {
   postcssPlugin: "without-breakpoints",
-  AtRule: { media: (rule: any) => void (/min-width/.test(rule.params) && rule.remove()) },
+  AtRule: {
+    media(rule: any) {
+      const file = rule.source?.input.file ?? "";
+      if (file.includes("/@radix-ui/themes/") && /min-width/.test(rule.params)) rule.remove();
+    },
+  },
 };
 
 export default defineConfig({

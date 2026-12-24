@@ -1,6 +1,7 @@
 /* Inter is embedded by @aerogel/ui. Also expose the palette outside Radix for pdf.js. */
 :root {
   color-scheme: dark;
+  --ui-titlebar-h: 38px;
   --md-font: "Inter Variable", system-ui, sans-serif;
   --md-canvas: #12121b;
   --md-background: #181824;
@@ -25,6 +26,42 @@
   --accent-11: var(--md-accent);
   font-family: var(--md-font);
   color: var(--md-text);
+}
+
+.radix-themes.md-column {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+body:has(> #app > .md-column, > #app > .md-widget) { overflow: hidden; }
+.radix-themes.md-widget { min-height: 0; }
+.radix-themes.md-native-controls header button[aria-label="Close window"] { display: none; }
+.radix-themes [hidden] { display: none !important; }
+
+.md-control-bar {
+  background: var(--md-panel);
+  border-bottom: 1px solid var(--md-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.md-list-button {
+  flex: none;
+  justify-content: flex-start;
+  font-weight: inherit;
+}
+
+.radix-themes .md-selectable[aria-selected="true"] { background: var(--md-selected); }
+
+.md-file-drop {
+  position: fixed;
+  inset: 12px;
+  z-index: 10;
+  background: color-mix(in srgb, var(--color-background) 85%, transparent);
+  border: 2px dashed var(--accent-9);
+  border-radius: var(--radius-5);
+  font-size: var(--font-size-5);
+  pointer-events: none;
 }
 
 .radix-themes header {

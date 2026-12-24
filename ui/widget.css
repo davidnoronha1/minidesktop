@@ -1,0 +1,6 @@
+@import "@aerogel/ui/widget.css";
+
+html, body {
+  height: 100%;
+  user-select: none;
+}

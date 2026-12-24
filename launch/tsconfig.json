@@ -16,5 +16,5 @@
     "skipLibCheck": true,
     "strict": true
   },
-  "include": ["src/ui", "tests/types.ts"]
+  "include": ["src", "tests/types.ts"]
 }

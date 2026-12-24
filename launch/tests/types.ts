@@ -1,6 +1,6 @@
 // Checked by `bun run typecheck`, never run: `host` has only the functions in a mode's `needs`.
 
-import { defineMode } from "../src/ui/mode";
+import { defineMode } from "../src/mode";
 
 export const example = defineMode({
   id: "example",

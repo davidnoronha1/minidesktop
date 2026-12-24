@@ -53,7 +53,7 @@ Three consequences matter when styling a widget.
 └───────────────────────────┴───────────────┘
 ```
 
-[The page](bar/src/ui/popout.ts) measures the panel and uses the [popout helper](aerogel/ui/src/popout.ts) to send a surface update through the [authenticated bridge](aerogel/src-zig/bridge/bridge.zig). The bridge advertises the configured strip height only to popout-enabled widgets. It supplies the target ID and sends a Unix datagram to `$XDG_RUNTIME_DIR/aerogel/layer.sock`. Chromium delays title changes by about 200 ms in our tests, so sending geometry through the title was too slow.
+[The page](bar/src/popout.ts) measures the panel and uses the [popout helper](aerogel/ui/src/popout.ts) to send a surface update through the [authenticated bridge](aerogel/src-zig/bridge/bridge.zig). The bridge advertises the configured strip height only to popout-enabled widgets. It supplies the target ID and sends a Unix datagram to `$XDG_RUNTIME_DIR/aerogel/layer.sock`. Chromium delays title changes by about 200 ms in our tests, so sending geometry through the title was too slow.
 
 The current message is `@id HEIGHT KEYBOARD [X Y WIDTH HEIGHT]`. The proxy changes the surface height, keyboard mode and input region while leaving the exclusive zone at 34 px. Tiled windows stay put. Transparency and click-through are independent. The compositor uses the input region to send clicks beside the popout to the window underneath.
 
@@ -94,7 +94,7 @@ drop handles operate separately from these launch grants.
 
 - **PDF.js has a second toolbar.** [Radix controls](pdf/src/Toolbar.tsx) forward actions to the hidden PDF.js controls, preserving editor state, shortcuts and permissions. [CSS](pdf/src/page.css) keeps the native panels usable below the measured toolbar. A PDF.js upgrade can break these IDs and selectors.
 - **Large PDFs and Save.** [The adapter](pdf/src/pdfjs.ts) reads ranges through the launch grant or with `File.slice()`. PDF.js normally waits for a complete download to enable saving, which may never happen here. The adapter enables Save and routes it through [the grant or browser handle](pdf/src/save.ts), checking for external changes before overwrite.
-- **Following a link can lose the PDF.** [Linked pages](pdf/src/App.tsx) open in a sandboxed iframe over the live document. Closing it preserves page position and edits. Sites can refuse embedding, so the dialog has an external-browser action.
+- **Following a link can lose the PDF.** [Linked pages](ui/pdf/App.tsx) open in a sandboxed iframe over the live document. Closing it preserves page position and edits. Sites can refuse embedding, so the dialog has an external-browser action.
 - **Dragging out a generated file varies by destination.** [PDF export](pdf/src/export.ts) supplies a file and Chromium's `DownloadURL`, keeping the blob URL alive briefly after the drag. The download button is the fallback.
 - **TIFF needs a decoder.** [Wallpaper workers](wallpaper/web/tiff.js) decode TIFF separately from the browser's image path. [The viewer](wallpaper/src/components/TiffImage.tsx) displays a reduced layer and sharpens visible regions as the user zooms.
 
@@ -104,7 +104,7 @@ drop handles operate separately from these launch grants.
 |---|---|
 | Bar refuses to start | Check for a daemon started without the proxy before changing any widget rules. |
 | A panel tiles or a dialog ignores its size | Compare the app ID from `niri msg -j windows` with the route and proxy config. A converted layer surface won't appear as an ordinary window. |
-| Bar appears but clicks beside a menu go nowhere | Check the input rectangle sent by [popout.ts](bar/src/ui/popout.ts) and the control socket. The colour key only affects pixels. |
+| Bar appears but clicks beside a menu go nowhere | Check the input rectangle sent by [popout.ts](bar/src/popout.ts) and the control socket. The colour key only affects pixels. |
 
 ## What the tests actually prove
 

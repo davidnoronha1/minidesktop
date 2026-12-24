@@ -55,11 +55,11 @@ compiler.
 - [Shared viewer launcher and install targets](../viewers)
 - `md-wallpaper.desktop`. Desktop entry and image MIME types.
 - `aerogel.cfg.json`. Daemon app ID and HTTP policy.
-- `src/main.tsx`, `src/App.tsx`. Launch files and the viewer UI.
+- `src/main.tsx`. Mounts the viewer and opens launch files.
 - `src/state.ts`: what is shown (signals): the source, its images, the current one and the view. `src/open.ts`: everything that opens an image or a folder. `src/output.ts`: the screen size and background the layouts are drawn for.
 - `src/library.js`: folder handles, remembered folders (IndexedDB), file-input and dropped folders.
 - `web/tiff.js`, `web/tiff-worker.js`: TIFF decoding.
-- `src/components/`: one file per part of the page, with its styles in the `.module.css` file next to it. `ViewerBar` is the viewer's toolbar, `Previews` draws the layouts.
+- [`ui/wallpaper/`](../ui/wallpaper/). The viewer's components and their styles. `ViewerBar` is the viewer's toolbar and `Previews` draws the layouts.
 - `@aerogel/ui`, in [`../aerogel/ui`](../aerogel/ui): the shared theme, title bar, start card, hooks and storage helpers. Everything else on the page is [Radix Themes](https://www.radix-ui.com/themes).
 - `web/imageinfo.js`: dimensions from the file header, byte formatting.
 - `web/layouts.js`: where each layout puts an image, and drawing it.
