@@ -5,7 +5,8 @@ screen is an array of pixels that [draw.zig](src/draw.zig) fills. Pure Zig, one 
 no libraries, about 17 MB of memory for a moving 1080p wallpaper.
 
 ```sh
-make run        # over the current wallpaper until Ctrl+C, printing what it costs
+make run        # over the current wallpaper, in the background; STATS=1 prints what it costs
+make stop       # back to the wallpaper you had
 make run PX=2 FPS=60    # pixels per cell, generations per second (0: every frame)
 make install    # to ~/.local/bin/md-wallpaper
 make test       # the automaton against a plain version, and drawing at odd sizes
@@ -31,8 +32,8 @@ niri, replace `swaybg` in `config.kdl` with
 It only runs on CPU time nothing else wants, so its speed shows how busy the system is. At 25
 pictures/s on 16 CPU threads it stays at 25 while any are free, drops to about 20 with one busy
 program per thread, and to about 8 with two. It doesn't catch up afterwards.
-[src/priority.zig](src/priority.zig) does this, which is why there are two processes: the first only
-waits, so that Ctrl+C works.
+[src/priority.zig](src/priority.zig) does this by leaving the terminal's session, so Ctrl+C doesn't
+reach it: use `make stop`.
 
 ## What it costs
 

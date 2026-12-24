@@ -484,7 +484,6 @@ fn parseArgs(args: []const [*:0]const u8, options: *Options, stats: *?Stats) !vo
 }
 
 pub fn main(init: std.process.Init.Minimal) u8 {
-    priority.drop();
     var options: Options = .{};
     var stats: ?Stats = null;
     parseArgs(init.args.vector[1..], &options, &stats) catch {
@@ -496,6 +495,9 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         return 2;
     };
 
+    // Before the clocks start, and after the arguments, whose errors belong in the foreground.
+    priority.drop();
+    if (stats != null) stats = .start();
     const runtime_dir = init.environ.getPosix("XDG_RUNTIME_DIR") orelse "";
     const display = init.environ.getPosix("WAYLAND_DISPLAY") orelse "wayland-0";
     var path_buf: [socket.max_un_path]u8 = undefined;
