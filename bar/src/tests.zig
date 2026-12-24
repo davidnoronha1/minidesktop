@@ -11,5 +11,4 @@ test {
     _ = @import("tray/item.zig");
     _ = @import("tray/menu.zig");
     _ = @import("tray/icon.zig");
-    _ = @import("tray/dbus.zig");
 }

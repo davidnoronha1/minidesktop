@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const dbus = @import("dbus.zig");
+const dbus = @import("dbus");
 const Icons = @import("../icons.zig").Icons;
 const item = @import("item.zig");
 const menu = @import("menu.zig");

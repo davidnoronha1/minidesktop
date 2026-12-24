@@ -4,7 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const icons_mod = @import("../icons.zig");
 const Icons = icons_mod.Icons;
-const dbus = @import("dbus.zig");
+const dbus = @import("dbus");
 const c = dbus.c;
 
 pub const interface = "com.canonical.dbusmenu";
@@ -49,18 +49,8 @@ pub fn click(arena: Allocator, conn: dbus.Connection, icons: *const Icons, at: d
     const layout = try fetch(arena, conn, icons, at);
     const current = if (layout.entries.items.len > 0) currentId(layout.entries.items, id, path) orelse return else id;
 
-    // Event(id, "clicked", variant data, uint32 time)
-    const msg = dbus.methodCall(at, interface, "Event", .{ current, "clicked" }) orelse return;
-    var args: c.DBusMessageIter = .{};
-    var data: c.DBusMessageIter = .{};
-    const zero: i32 = 0;
-    c.dbus_message_iter_init_append(msg, &args);
-    _ = c.dbus_message_iter_open_container(&args, c.DBUS_TYPE_VARIANT, "i", &data);
-    _ = c.dbus_message_iter_append_basic(&data, c.DBUS_TYPE_INT32, &zero);
-    _ = c.dbus_message_iter_close_container(&args, &data);
-    dbus.append(msg, .{@as(u32, 0)});
-    c.dbus_message_set_no_reply(msg, 1);
-    dbus.send(conn, msg);
+    // Event(id, "clicked", data, time)
+    dbus.notify(conn, at, interface, "Event", .{ current, "clicked", .{ .variant = @as(i32, 0) }, @as(u32, 0) });
 }
 
 /// Applications renumber entries when they rebuild a menu (nm-applet does so while it is

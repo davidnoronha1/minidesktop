@@ -19,7 +19,7 @@ const Asked = struct {
     watch: ?sysinfo.Topics = null,
     activity: bool = false,
     effect: ?struct { effect: keyboard.Effect, color: u24 } = null,
-    action: ?struct { action: bluetooth.Action, mac: [17]u8 } = null,
+    bluetooth: ?bluetooth.Request = null,
 };
 
 pub const Sources = struct {
@@ -100,15 +100,13 @@ pub const Sources = struct {
         self.main.post(self, applyEffect) catch {};
     }
 
-    pub fn act(self: *Sources, action: bluetooth.Action, mac: []const u8) !void {
-        if (!bluetooth.isAddress(mac)) return error.InvalidAddress;
+    pub fn askBluetooth(self: *Sources, request: bluetooth.Request) !void {
         {
             self.mutex.lockUncancelable(self.io);
             defer self.mutex.unlock(self.io);
-            // One action at a time: later ones are ignored.
-            if (self.asked.action == null) self.asked.action = .{ .action = action, .mac = mac[0..17].* };
+            self.asked.bluetooth = request;
         }
-        try self.main.post(self, applyAction);
+        try self.main.post(self, applyBluetooth);
     }
 
     /// Take one of the things asked for.
@@ -135,8 +133,7 @@ pub const Sources = struct {
         self.devices.keyboard.setEffect(asked.effect, asked.color);
     }
 
-    fn applyAction(self: *Sources) void {
-        const asked = self.take(.action) orelse return;
-        self.bluetooth.act(asked.action, asked.mac);
+    fn applyBluetooth(self: *Sources) void {
+        self.bluetooth.act(self.take(.bluetooth) orelse return);
     }
 };

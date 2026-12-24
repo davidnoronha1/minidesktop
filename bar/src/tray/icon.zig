@@ -3,7 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const icons = @import("../icons.zig");
-const dbus = @import("dbus.zig");
+const dbus = @import("dbus");
 const c = dbus.c;
 
 /// An image as sent over the bus: big-endian ARGB32.

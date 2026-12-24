@@ -98,10 +98,12 @@ pub const System = struct {
             .brightness_step => |delta| backlight.step(a, self.io, delta),
             .keyboard_level => |level| keyboard.setLevel(a, self.io, level),
             .keyboard_effect => |e| if (self.sources) |s| s.setEffect(e.effect, e.color),
-            .bluetooth_power => |on| spawn.spawnDetached(a, &.{ "bluetoothctl", "power", if (on) "on" else "off" }) catch {},
-            // Discovery lasts as long as the bluetoothctl that asked for it.
-            .bluetooth_scan => spawn.spawnDetached(a, &.{ "bluetoothctl", "--timeout", "20", "scan", "on" }) catch {},
-            .bluetooth_device => |d| if (self.sources) |s| try s.act(d.action, d.mac),
+            .bluetooth_power => |on| if (self.sources) |s| try s.askBluetooth(.{ .power = on }),
+            .bluetooth_scan => if (self.sources) |s| try s.askBluetooth(.scan),
+            .bluetooth_device => |d| {
+                if (!bluetooth.isAddress(d.mac)) return error.InvalidAddress;
+                if (self.sources) |s| try s.askBluetooth(.{ .device = .{ .action = d.action, .mac = d.mac[0..17].* } });
+            },
         }
     }
 

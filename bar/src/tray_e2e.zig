@@ -2,10 +2,13 @@
 //! a private bus for it.
 
 const std = @import("std");
-const dbus = @import("tray/dbus.zig");
+const dbus = @import("dbus");
 const watcher = @import("tray/watcher.zig");
 const Tray = @import("tray/tray.zig").Tray;
 const Icons = @import("icons.zig").Icons;
+const open = @import("test_bus.zig").open;
+const close = @import("test_bus.zig").close;
+const property = @import("test_bus.zig").property;
 const c = dbus.c;
 
 /// An item with a menu but no Activate method, like nm-applet.
@@ -47,9 +50,9 @@ const App = struct {
         c.dbus_message_iter_init_append(reply, &out);
         if (std.mem.eql(u8, member, "GetAll")) {
             const dict = open(&out, c.DBUS_TYPE_ARRAY, "{sv}");
-            property(dict, "Title", c.DBUS_TYPE_STRING, "Example");
-            property(dict, "Status", c.DBUS_TYPE_STRING, "Active");
-            property(dict, "Menu", c.DBUS_TYPE_OBJECT_PATH, "/menu");
+            property(dict, "Title", "Example");
+            property(dict, "Status", "Active");
+            property(dict, "Menu", .{ .path = "/menu" });
             close(&out, dict);
         } else if (std.mem.eql(u8, member, "GetLayout")) {
             self.renumbered += 10;
@@ -80,29 +83,9 @@ const App = struct {
     fn node(out: *c.DBusMessageIter, id: i32, label: ?[:0]const u8) *c.DBusMessageIter {
         _ = c.dbus_message_iter_append_basic(out, c.DBUS_TYPE_INT32, &id);
         const dict = open(out, c.DBUS_TYPE_ARRAY, "{sv}");
-        if (label) |text| property(dict, "label", c.DBUS_TYPE_STRING, text);
+        if (label) |text| property(dict, "label", text);
         close(out, dict);
         return open(out, c.DBUS_TYPE_ARRAY, "v");
-    }
-
-    fn property(dict: *c.DBusMessageIter, key: [*:0]const u8, kind: c_int, value: [*:0]const u8) void {
-        const entry = open(dict, c.DBUS_TYPE_DICT_ENTRY, null);
-        _ = c.dbus_message_iter_append_basic(entry, c.DBUS_TYPE_STRING, @ptrCast(&key));
-        const variant = open(entry, c.DBUS_TYPE_VARIANT, &[_:0]u8{@intCast(kind)});
-        _ = c.dbus_message_iter_append_basic(variant, kind, @ptrCast(&value));
-        close(entry, variant);
-        close(dict, entry);
-    }
-
-    fn open(parent: *c.DBusMessageIter, kind: c_int, signature: ?[*:0]const u8) *c.DBusMessageIter {
-        const child = std.testing.allocator.create(c.DBusMessageIter) catch @panic("OOM");
-        _ = c.dbus_message_iter_open_container(parent, kind, signature, child);
-        return child;
-    }
-
-    fn close(parent: *c.DBusMessageIter, child: *c.DBusMessageIter) void {
-        _ = c.dbus_message_iter_close_container(parent, child);
-        std.testing.allocator.destroy(child);
     }
 };
 

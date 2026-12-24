@@ -58,7 +58,7 @@ rewrites: nothing, and the panel background, solid unless `background_alpha` is 
 - ASUS keyboard effects and colour are root-only until `sudo make kbd-rules` is run once. The
   keyboard can't be asked which is set, so the panel shows what was last chosen in it.
 - Pairing uses a "just works" agent: devices that need a passkey have to be paired elsewhere.
-- Also needs `pactl`, `wpctl`, `brightnessctl`, `bluetoothctl`, `busctl` and `gdbus`.
+- Also needs `pactl`, `wpctl` and `brightnessctl`.
 - md-layer-proxy and its rules are loaded when the daemon's browser starts. After updating, run
   `aerogel-prod daemon shutdown` once. An older md-layer-proxy rejects the rules, so update both
   (`make install` does).
@@ -122,7 +122,7 @@ nothing. `sources.zig` puts each source on one of the two. What only some hardwa
 | `backlight` | kernel uevent | `/sys/class/backlight` | none |
 | `keyboard` | inotify on its `brightness` file, being watched | `/sys/class/leds/*kbd_backlight` | none |
 | `power` | kernel uevent (charger, battery), read again 1.5 s later because the first figures can be old | `/sys/class/power_supply` | 5 s while watched, for the power draw; else after 60 s of silence, for firmware that doesn't report |
-| `bluetooth` | BlueZ's D-Bus signals (`gdbus monitor`) | `busctl` | none; 5 s to listen again if `gdbus` ends |
+| `bluetooth` | BlueZ's D-Bus signals | BlueZ's objects, over D-Bus | none; 5 s to connect again if D-Bus goes away |
 | earbud parts | connecting, a new BlueZ battery figure, being watched | the earbuds, over RFCOMM | 5 min while connected; after a failure, 30 s up to three times |
 | `usage`: CPU, memory | nothing: the kernel only has counters | `/proc/stat`, `/proc/meminfo` | 2 s |
 | `usage`: VRAM | inotify on `/dev/nvidia0` and `/dev/nvidiactl`: programs opening or closing the GPU | `nvidia-smi` | 4 s for 10 s after such a change or while watched, else 60 s; never while the GPU is switched off |
@@ -136,5 +136,4 @@ On other computers:
 - What a computer lacks is null (or an empty list for batteries), and the bar hides it.
 - With a backlight per GPU, the one whose screen connector is in use is read and set.
 - `pactl` needs PulseAudio 16 or later, or PipeWire with `pipewire-pulse`. `wpctl` is optional.
-- `busctl` comes with systemd or elogind (or basu, as `basuctl`, which isn't looked for).
 - VRAM is for NVIDIA only. Earbud parts are for Nothing and CMF only, on RFCOMM channel 15.

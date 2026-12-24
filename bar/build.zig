@@ -20,6 +20,21 @@ pub fn build(b: *std.Build) void {
     addSharedUi(b, exe_module);
     addProxySchema(b, exe_module);
 
+    const dbus_headers = b.addTranslateC(.{
+        .root_source_file = b.path("src/libdbus.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    dbus_headers.linkSystemLibrary("dbus-1", .{});
+    const dbus = b.createModule(.{
+        .root_source_file = b.path("src/dbus.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    dbus.addImport("libdbus", dbus_headers.createModule());
+    exe_module.addImport("dbus", dbus);
+
     // A module of its own, so it can't reach into the bar.
     const sysinfo = b.createModule(.{
         .root_source_file = b.path("src/sysinfo/sysinfo.zig"),
@@ -28,16 +43,8 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     sysinfo.addImport("aerogel", aerogel_dep.module("aerogel"));
+    sysinfo.addImport("dbus", dbus);
     exe_module.addImport("sysinfo", sysinfo);
-
-    const dbus_headers = b.addTranslateC(.{
-        .root_source_file = b.path("src/tray/libdbus.h"),
-        .target = target,
-        .optimize = optimize,
-    });
-    dbus_headers.linkSystemLibrary("dbus-1", .{});
-    const libdbus = dbus_headers.createModule();
-    exe_module.addImport("libdbus", libdbus);
 
     const exe = b.addExecutable(.{
         .name = "md-bar",
@@ -77,7 +84,7 @@ pub fn build(b: *std.Build) void {
 
     test_module.addImport("aerogel", aerogel_dep.module("aerogel"));
     test_module.addImport("sysinfo", sysinfo);
-    test_module.addImport("libdbus", libdbus);
+    test_module.addImport("dbus", dbus);
     addProxySchema(b, test_module);
 
     const unit_tests = b.addTest(.{
@@ -87,20 +94,26 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_unit_tests.step);
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = sysinfo })).step);
+    for ([_]*std.Build.Module{ sysinfo, dbus }) |module| {
+        test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = module })).step);
+    }
 
-    // On a bus of its own, so that it never meets the tray that is in use.
-    const tray_module = b.createModule(.{
-        .root_source_file = b.path("src/tray_e2e.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    tray_module.addImport("sysinfo", sysinfo);
-    tray_module.addImport("libdbus", libdbus);
-    const run_tray = b.addSystemCommand(&.{ "dbus-run-session", "--" });
-    run_tray.addArtifactArg(b.addTest(.{ .name = "tray-e2e", .root_module = tray_module }));
-    test_step.dependOn(&run_tray.step);
+    // On a bus of their own, so that they never meet the tray or the BlueZ in use.
+    for ([_][]const u8{ "tray", "bluetooth" }) |name| {
+        const module = b.createModule(.{
+            .root_source_file = b.path(b.fmt("src/{s}_e2e.zig", .{name})),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        module.addImport("sysinfo", sysinfo);
+        module.addImport("dbus", dbus);
+        const run = b.addSystemCommand(&.{
+            "dbus-run-session", "--", "sh", "-c", "DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec \"$0\"",
+        });
+        run.addArtifactArg(b.addTest(.{ .name = b.fmt("{s}-e2e", .{name}), .root_module = module }));
+        test_step.dependOn(&run.step);
+    }
 }
 
 /// The types of md-layer-proxy's config file, which md-bar writes.

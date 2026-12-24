@@ -1,4 +1,4 @@
-//! Shorthand for what the tray does with libdbus.
+//! Shorthand for libdbus, for the tray and for Bluetooth.
 //!
 //! Errors are passed as null: a failed call has no reply, which is all that matters here. (Zig
 //! can't create a `DBusError` anyway, because it has bit fields.)
@@ -39,16 +39,55 @@ pub fn send(conn: Connection, msg: Message) void {
     c.dbus_message_unref(msg);
 }
 
-/// Add the arguments in the tuple `args`: i32, u32 or strings.
+/// Queue a call and return its serial number, which its reply carries; 0 if that failed.
+pub fn start(conn: Connection, to: Address, iface: [*:0]const u8, member: [*:0]const u8, args: anytype) u32 {
+    const msg = methodCall(to, iface, member, args) orelse return 0;
+    defer c.dbus_message_unref(msg);
+    var serial: u32 = 0;
+    return if (c.dbus_connection_send(conn, msg, &serial) != 0) serial else 0;
+}
+
+/// Add the arguments in the tuple `args`, each as for `write`.
 pub fn append(msg: Message, args: anytype) void {
-    inline for (args) |arg| {
-        const kind, const value = switch (@TypeOf(arg)) {
-            i32 => .{ c.DBUS_TYPE_INT32, arg },
-            u32 => .{ c.DBUS_TYPE_UINT32, arg },
-            else => .{ c.DBUS_TYPE_STRING, @as([*:0]const u8, arg) },
-        };
-        _ = c.dbus_message_append_args(msg, kind, &value, c.DBUS_TYPE_INVALID);
+    var out: c.DBusMessageIter = .{};
+    c.dbus_message_iter_init_append(msg, &out);
+    inline for (args) |arg| write(&out, arg);
+}
+
+/// Add a bool, u8, i32, u32 or string; `.{ .path = p }` is an object path and `.{ .variant = v }`
+/// a variant holding `v`.
+pub fn write(out: *c.DBusMessageIter, value: anytype) void {
+    const kind = comptime kindOf(@TypeOf(value));
+    if (kind == c.DBUS_TYPE_VARIANT) {
+        const inner = comptime kindOf(@TypeOf(value.variant));
+        var variant: c.DBusMessageIter = .{};
+        _ = c.dbus_message_iter_open_container(out, kind, &[_:0]u8{inner}, &variant);
+        write(&variant, value.variant);
+        _ = c.dbus_message_iter_close_container(out, &variant);
+        return;
     }
+    const basic = switch (kind) {
+        c.DBUS_TYPE_BOOLEAN => @as(c.dbus_bool_t, @intFromBool(value)),
+        c.DBUS_TYPE_STRING => @as([*:0]const u8, value),
+        c.DBUS_TYPE_OBJECT_PATH => @as([*:0]const u8, value.path),
+        else => value,
+    };
+    _ = c.dbus_message_iter_append_basic(out, kind, @ptrCast(&basic));
+}
+
+fn kindOf(T: type) u8 {
+    return switch (T) {
+        bool => c.DBUS_TYPE_BOOLEAN,
+        u8 => c.DBUS_TYPE_BYTE,
+        i32 => c.DBUS_TYPE_INT32,
+        u32 => c.DBUS_TYPE_UINT32,
+        else => if (@typeInfo(T) != .@"struct")
+            c.DBUS_TYPE_STRING
+        else if (@hasField(T, "path"))
+            c.DBUS_TYPE_OBJECT_PATH
+        else
+            c.DBUS_TYPE_VARIANT,
+    };
 }
 
 /// The first argument, if it is a string or an object path. Borrowed from the message.
@@ -110,14 +149,28 @@ pub const Iter = struct {
         return if (ptr) |p| p[0..@intCast(len)] else "";
     }
 
+    pub fn byte(self: *Iter) ?u8 {
+        if (self.kind() != c.DBUS_TYPE_BYTE) return null;
+        return self.basic(u8);
+    }
+
+    /// The next key and value inside a dictionary whose keys are strings or object paths.
+    pub fn entry(self: *Iter) ?struct { [:0]const u8, Iter } {
+        while (self.enter(c.DBUS_TYPE_DICT_ENTRY)) |inside| {
+            var pair = inside;
+            self.next();
+            const key = pair.string() orelse continue;
+            pair.next();
+            return .{ key, pair };
+        }
+        return null;
+    }
+
     /// The next key and value inside an `a{sv}`.
     pub fn property(self: *Iter) ?struct { []const u8, Iter } {
-        while (self.enter(c.DBUS_TYPE_DICT_ENTRY)) |inside| {
-            var entry = inside;
-            self.next();
-            const key = entry.string() orelse continue;
-            entry.next();
-            return .{ key, entry.enter(c.DBUS_TYPE_VARIANT) orelse continue };
+        while (self.entry()) |pair| {
+            const key, var value = pair;
+            return .{ key, value.enter(c.DBUS_TYPE_VARIANT) orelse continue };
         }
         return null;
     }
@@ -130,9 +183,11 @@ pub const Iter = struct {
 };
 
 test "arguments read back as they were added" {
-    const msg = methodCall(.{ .dest = ":1.1", .path = "/a" }, "a.b", "C", .{ @as(i32, -4), "text", @as(u32, 7) }).?;
+    const msg = methodCall(.{ .dest = ":1.1", .path = "/a" }, "a.b", "C", .{
+        @as(i32, -4), "text", @as(u32, 7), .{ .path = "/b" }, .{ .variant = true },
+    }).?;
     defer c.dbus_message_unref(msg);
-    try std.testing.expectEqualStrings("isu", std.mem.span(c.dbus_message_get_signature(msg)));
+    try std.testing.expectEqualStrings("isuov", std.mem.span(c.dbus_message_get_signature(msg)));
 
     var args: Iter = .init(msg);
     try std.testing.expectEqual(null, args.string());
@@ -140,6 +195,11 @@ test "arguments read back as they were added" {
     args.next();
     try std.testing.expectEqualStrings("text", args.string().?);
     args.next();
+    args.next();
+    try std.testing.expectEqualStrings("/b", args.string().?);
+    args.next();
+    var variant = args.enter(c.DBUS_TYPE_VARIANT).?;
+    try std.testing.expectEqual(true, variant.boolean());
     args.next();
     try std.testing.expectEqual(c.DBUS_TYPE_INVALID, args.kind());
 }
