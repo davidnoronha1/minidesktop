@@ -11,7 +11,7 @@ PROXY_DIR := $(CURDIR)/../wlproxy
 # The built page files are read from here for live reload.
 UI ?= $(CURDIR)/dist
 
-.PHONY: all build build-ui test run install reload uninstall clean kbd-rules
+.PHONY: all build build-ui test run install reload uninstall clean kbd-rules watch
 
 all: build
 
@@ -21,6 +21,10 @@ build-ui:
 build: build-ui
 	$(ZIG) build -Doptimize=$(OPTIMIZE)
 	cd $(AEROGEL_SRC) && $(ZIG) build -Doptimize=ReleaseSafe
+
+# Shows compile errors as you save, in milliseconds. Does not update zig-out: run make build for that.
+watch:
+	$(ZIG) build check --watch -fincremental
 
 test:
 	$(ZIG) build test
