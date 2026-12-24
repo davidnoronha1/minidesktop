@@ -15,6 +15,9 @@ Double-clicking an archive (or choosing **Open With > md-archive**) mounts it re
   - Streaming extraction via `ISequentialOutStream::Write` forwarding chunks directly to Zig as decoded, with `E_ABORT` cancellation.
   - Password callback via `ICryptoGetTextPassword(2)` with temporary buffers securely zeroed.
   - Archive creation via `IOutArchive` for `zip`, `7z`, `tar`, `tar.gz`, `tar.xz`, `tar.bz2`, `gz`, `xz`, `bz2` (7-Zip 26.06 includes only a zstd *decoder*, so `.zst`/`.tar.zst` is read/stream only).
+- **Commands (`src/main.zig`, `src/cmd/`, `src/cli.zig`)**
+  - `main.zig` holds the usage text and the command table; each command is one file in `src/cmd/`: `open`, `mount`, `umount`, `list`, `extract`, `create`.
+  - `cli.zig` holds what they share: argument splitting, error messages, and opening an archive with a password prompt.
 - **Zig core (`src/sevenzip.zig`, `src/cache.zig`, `src/safety.zig`, `src/volume.zig`, `src/dialog.zig`)**
   - **Streaming cache & solid blocks**: background decoder workers stream decoded bytes into `$XDG_RUNTIME_DIR/minidesktop/cache/` (tmpfs) with a configurable size cap (default 512 MiB) and LRU eviction. Readers wait only until their requested offset is decoded, never blocking other requests. Backward seeks are served from cache (restarting transparently if evicted).
   - **Solid-block handling**: solid `.7z` blocks and chained `.tar.*` streams run one extraction pass per block and cache decoded neighbours (helpful when Thunar thumbnails adjacent files). Non-solid archives open dedicated handles per worker for parallel reads.
@@ -40,6 +43,7 @@ Double-clicking an archive (or choosing **Open With > md-archive**) mounts it re
 make              # Build release binary (with RAR support)
 make RAR=false    # Build without RAR codecs/handlers
 make test         # Run Zig unit tests + Python integration tests
+make watch        # Compile errors as you save; does not update zig-out
 make run          # Build, then mount an archive as double-clicking it would (FILE=path; a sample zip if empty)
 make install      # Install ~/.local/bin/md-archive and ~/.local/share/applications/md-archive.desktop
 make install-tap  # Print the sudo command to install md-archive.tap

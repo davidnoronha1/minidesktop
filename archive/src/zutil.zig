@@ -55,3 +55,40 @@ pub fn freeSecret(allocator: std.mem.Allocator, secret: []u8) void {
     std.crypto.secureZero(u8, secret);
     allocator.free(secret);
 }
+
+pub fn openDir(allocator: std.mem.Allocator, path: []const u8) !i32 {
+    const z = try allocator.dupeSentinel(u8, path, 0);
+    defer allocator.free(z);
+    const fd = c.open(z.ptr, c.O_RDONLY | c.O_DIRECTORY | c.O_CLOEXEC);
+    return if (fd < 0) error.OpenDirFailed else fd;
+}
+
+pub fn readLink(allocator: std.mem.Allocator, path: []const u8) ![:0]u8 {
+    var buf: [4096]u8 = undefined;
+    const z = try allocator.dupeSentinel(u8, path, 0);
+    defer allocator.free(z);
+    const n = c.readlink(z.ptr, &buf, buf.len);
+    if (n < 0) return error.ReadlinkFailed;
+    return allocator.dupeSentinel(u8, buf[0..@intCast(n)], 0);
+}
+
+pub const max_clashes = 10000;
+
+/// `name`, or `name.N` for the Nth retry after a clash.
+pub fn clashCandidate(allocator: std.mem.Allocator, name: []const u8, n: usize) ![:0]u8 {
+    if (n == 0) return allocator.dupeSentinel(u8, name, 0);
+    return std.fmt.allocPrintSentinel(allocator, "{s}.{d}", .{ name, n }, 0);
+}
+
+/// The first of `name`, `name.1`, `name.2`... that does not exist in `dir_fd`.
+pub fn nonClashName(allocator: std.mem.Allocator, dir_fd: i32, name: []const u8) ![:0]u8 {
+    for (0..max_clashes) |i| {
+        const cand = try clashCandidate(allocator, name, i);
+        errdefer allocator.free(cand);
+        if (cand.len >= 512) return error.PathTooLong;
+        var st: c.struct_stat = undefined;
+        if (c.fstatat(dir_fd, cand.ptr, &st, c.AT_SYMLINK_NOFOLLOW) != 0) return cand;
+        allocator.free(cand);
+    }
+    return error.NameConflict;
+}
