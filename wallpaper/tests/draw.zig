@@ -7,17 +7,19 @@ const life: Automaton.Rule = .{ .born = &.{3}, .survives = &.{ 2, 3 } };
 
 test "draw fills any size, through size changes, and stays inside it" {
     const untouched = 0xdeadbeef;
-    var drawing: Drawing = .{};
-    defer drawing.deinit();
-    for ([_][2]u32{ .{ 1, 1 }, .{ 7, 3 }, .{ 16, 2 }, .{ 333, 211 }, .{ 1080, 1920 } }) |size| {
-        const width, const height = size;
-        // One guard row.
-        const pixels = try alloc.alloc(u32, width * (height + 1));
-        defer alloc.free(pixels);
-        @memset(pixels, untouched);
-        _ = try drawing.draw(.{ .pixels = pixels[0 .. width * height], .width = width, .height = height, .seconds = 0 });
-        for (pixels[0 .. width * height]) |pixel| try std.testing.expect(pixel <= 0xffffff);
-        for (pixels[width * height ..]) |pixel| try std.testing.expectEqual(untouched, pixel);
+    for ([_]u16{ 0, 1, 3, 4, 500 }) |px| {
+        var drawing: Drawing = .{ .options = .{ .px = px } };
+        defer drawing.deinit();
+        for ([_][2]u32{ .{ 1, 1 }, .{ 7, 3 }, .{ 16, 2 }, .{ 333, 211 }, .{ 1080, 1920 } }) |size| {
+            const width, const height = size;
+            // One guard row.
+            const pixels = try alloc.alloc(u32, width * (height + 1));
+            defer alloc.free(pixels);
+            @memset(pixels, untouched);
+            _ = try drawing.draw(.{ .pixels = pixels[0 .. width * height], .width = width, .height = height, .seconds = 0 });
+            for (pixels[0 .. width * height]) |pixel| try std.testing.expect(pixel <= 0xffffff);
+            for (pixels[width * height ..]) |pixel| try std.testing.expectEqual(untouched, pixel);
+        }
     }
 }
 

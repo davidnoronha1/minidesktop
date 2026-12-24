@@ -19,8 +19,9 @@ test: build
 	$(ZIG) build test
 
 # Over the current wallpaper until Ctrl+C, printing what it costs.
+# PX is pixels per cell, FPS generations per second (0: every frame of the screen).
 run: build
-	./$(BIN) --stats
+	./$(BIN) --stats $(if $(PX),--px $(PX)) $(if $(FPS),--fps $(FPS))
 
 install: build
 	install -Dm755 $(BIN) $(BINDIR)/md-wallpaper

@@ -11,6 +11,7 @@ const wire = wayland.wire;
 const socket = wayland.socket;
 const Canvas = @import("Canvas.zig");
 const Drawing = @import("draw.zig").Drawing;
+const Options = @import("draw.zig").Options;
 
 const alloc = std.heap.smp_allocator;
 
@@ -39,7 +40,7 @@ const Screen = struct {
 
     /// Two, for drawing one frame while the last is on screen. A still wallpaper needs only one.
     buffers: [2]?Buffer = .{ null, null },
-    drawing: Drawing = .{},
+    drawing: Drawing,
     needs_draw: bool = false,
     /// When to draw again, if the drawing moves.
     due: ?f64 = null,
@@ -96,6 +97,7 @@ const App = struct {
     globals: Globals = .{},
     screens: std.ArrayList(Screen) = .empty,
     started: f64,
+    options: Options,
     stats: ?Stats,
 
     fn newId(app: *App) u32 {
@@ -184,7 +186,7 @@ const App = struct {
     fn addGlobal(app: *App, name: u32, interface: []const u8, version: u32) !void {
         if (std.mem.eql(u8, interface, "wl_output")) {
             if (version < 3) return error.OldCompositor;
-            try app.screens.append(alloc, .{ .global = name, .output = try app.bind(name, interface, 3) });
+            try app.screens.append(alloc, .{ .global = name, .output = try app.bind(name, interface, 3), .drawing = .{ .options = app.options } });
             if (app.ready) try app.addSurface(&app.screens.items[app.screens.items.len - 1]);
             return;
         }
@@ -374,15 +376,39 @@ fn seconds(clock: linux.clockid_t) f64 {
     return @as(f64, @floatFromInt(time.sec)) + @as(f64, @floatFromInt(time.nsec)) / std.time.ns_per_s;
 }
 
-pub fn main(init: std.process.Init.Minimal) u8 {
-    var stats: ?Stats = null;
-    for (init.args.vector[1..]) |arg| {
-        if (!std.mem.eql(u8, std.mem.span(arg), "--stats")) {
-            std.debug.print("Usage: md-wallpaper [--stats]\n\n  --stats  Print what drawing costs, every second\n", .{});
-            return 2;
+/// `--stats`, and `--name N` for each of draw.zig's options.
+fn parseArgs(args: []const [*:0]const u8, options: *Options, stats: *?Stats) !void {
+    var i: usize = 0;
+    next: while (i < args.len) : (i += 1) {
+        const arg = std.mem.span(args[i]);
+        if (std.mem.eql(u8, arg, "--stats")) {
+            stats.* = .start();
+            continue;
         }
-        stats = .start();
+        inline for (@typeInfo(Options).@"struct".field_names) |name| {
+            if (std.mem.eql(u8, arg, "--" ++ name)) {
+                i += 1;
+                if (i == args.len) return error.Usage;
+                const field = &@field(options, name);
+                field.* = try std.fmt.parseInt(@TypeOf(field.*), std.mem.span(args[i]), 10);
+                continue :next;
+            }
+        }
+        return error.Usage;
     }
+}
+
+pub fn main(init: std.process.Init.Minimal) u8 {
+    var options: Options = .{};
+    var stats: ?Stats = null;
+    parseArgs(init.args.vector[1..], &options, &stats) catch {
+        std.debug.print("Usage: md-wallpaper [--stats]", .{});
+        inline for (@typeInfo(Options).@"struct".field_names) |name| {
+            std.debug.print(" [--{s} N]", .{name});
+        }
+        std.debug.print("\n", .{});
+        return 2;
+    };
 
     const runtime_dir = init.environ.getPosix("XDG_RUNTIME_DIR") orelse "";
     const display = init.environ.getPosix("WAYLAND_DISPLAY") orelse "wayland-0";
@@ -392,7 +418,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         std.log.err("no Wayland compositor at {s}: {t}", .{ path, err });
         return 1;
     };
-    var app: App = .{ .fd = fd, .started = now(), .stats = stats };
+    var app: App = .{ .fd = fd, .started = now(), .options = options, .stats = stats };
     app.run() catch |err| {
         std.log.err("stopped: {t}", .{err});
         return 1;
