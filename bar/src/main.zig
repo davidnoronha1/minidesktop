@@ -168,8 +168,9 @@ const BarHost = struct {
             if (menu != .integer) return error.InvalidAction;
             const menu_id = std.math.cast(i32, menu.integer) orelse return error.InvalidAction;
             if (self.tray) |tr| {
-                const path = niri_mod.getStr(obj, "path") orelse return error.InvalidAction;
-                if (id_str) |sid| tr.send(.{ .kind = .menu_click, .id = sid, .entry = menu_id, .path = path });
+                const path = obj.get("path") orelse return error.InvalidAction;
+                if (path != .string) return error.InvalidAction;
+                if (id_str) |sid| tr.send(.{ .kind = .menu_click, .id = sid, .entry = menu_id, .path = path.string });
             }
         } else {
             return error.UnknownAction;

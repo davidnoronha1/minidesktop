@@ -4,6 +4,45 @@ const c = std.c;
 const state_mod = @import("state.zig");
 const icons_mod = @import("icons.zig");
 
+/// The events that are of interest, with the fields that are, in niri's own spelling.
+const Event = union(enum) {
+    WorkspacesChanged: struct { workspaces: []const Workspace },
+    WorkspaceActivated: struct { id: u64, focused: bool },
+    WindowsChanged: struct { windows: []const Window },
+    WindowOpenedOrChanged: struct { window: Window },
+    WindowClosed: struct { id: u64 },
+    WindowFocusChanged: struct { id: ?u64 },
+    WindowLayoutsChanged: struct { changes: []const struct { u64, Layout } },
+
+    const Workspace = struct {
+        id: u64,
+        idx: u64,
+        name: ?[]const u8 = null,
+        output: ?[]const u8 = null,
+        is_active: bool = false,
+        is_focused: bool = false,
+    };
+
+    const Window = struct {
+        id: u64,
+        title: ?[]const u8 = null,
+        app_id: ?[]const u8 = null,
+        workspace_id: ?u64 = null,
+        is_focused: bool = false,
+        layout: Layout = .{},
+    };
+
+    const Layout = struct {
+        /// Column and row; null for a floating window.
+        pos_in_scrolling_layout: ?[2]u64 = null,
+
+        /// Floating windows come last.
+        fn pos(self: Layout) [2]u64 {
+            return self.pos_in_scrolling_layout orelse @splat(std.math.maxInt(u64));
+        }
+    };
+};
+
 fn freeWorkspace(allocator: Allocator, ws: state_mod.Workspace) void {
     if (ws.name) |n| allocator.free(n);
     if (ws.output) |o| allocator.free(o);
@@ -16,8 +55,7 @@ const OwnedWindow = struct {
     icon: ?[]u8 = null,
     focused: bool = false,
     workspace_id: ?u64 = null,
-    col: u64 = std.math.maxInt(u64),
-    row: u64 = std.math.maxInt(u64),
+    pos: [2]u64,
 
     fn deinit(self: *OwnedWindow, allocator: Allocator) void {
         allocator.free(self.title);
@@ -48,127 +86,60 @@ pub const Model = struct {
     };
 
     /// Apply one JSON line from niri's EventStream.
-    pub fn applyEventLine(
-        self: *Model,
-        line: []const u8,
-        icon_cache: ?*icons_mod.IconCache,
-    ) !Dirty {
-        const trimmed = std.mem.trim(u8, line, " \t\r\n");
-        if (trimmed.len == 0 or trimmed[0] != '{') return .{};
-
+    pub fn applyEventLine(self: *Model, line: []const u8, icon_cache: ?*icons_mod.IconCache) !Dirty {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const a = arena.allocator();
+        // The reply to the request, and events that aren't in `Event`, don't parse.
+        const event = std.json.parseFromSliceLeaky(Event, arena.allocator(), line, .{
+            .ignore_unknown_fields = true,
+        }) catch return .{};
 
-        const parsed = std.json.parseFromSliceLeaky(std.json.Value, a, trimmed, .{}) catch return .{};
-        if (parsed != .object) return .{};
-        const obj = parsed.object;
-
-        var dirty: Dirty = .{};
-
-        if (obj.get("WorkspacesChanged")) |ev| {
-            if (ev == .object) {
-                if (ev.object.get("workspaces")) |list| {
-                    if (list == .array) {
-                        try self.replaceWorkspaces(list.array.items);
-                        dirty.workspaces = true;
-                    }
-                }
-            }
-        } else if (obj.get("WorkspaceActivated")) |ev| {
-            if (ev == .object) {
-                const id = getU64(ev.object, "id") orelse return dirty;
-                const focused = getBool(ev.object, "focused") orelse false;
-                self.activateWorkspace(id, focused);
-                dirty.workspaces = true;
-            }
-        } else if (obj.get("WindowsChanged")) |ev| {
-            if (ev == .object) {
-                if (ev.object.get("windows")) |list| {
-                    if (list == .array) {
-                        try self.replaceWindows(list.array.items, icon_cache);
-                        dirty.windows = true;
-                    }
-                }
-            }
-        } else if (obj.get("WindowOpenedOrChanged")) |ev| {
-            if (ev == .object) {
-                if (ev.object.get("window")) |wval| {
-                    if (wval == .object) {
-                        try self.upsertWindow(wval.object, icon_cache);
-                        self.sortWindows();
-                        dirty.windows = true;
-                    }
-                }
-            }
-        } else if (obj.get("WindowClosed")) |ev| {
-            if (ev == .object) {
-                if (getU64(ev.object, "id")) |id| {
-                    if (self.removeWindow(id)) dirty.windows = true;
-                }
-            }
-        } else if (obj.get("WindowFocusChanged")) |ev| {
-            if (ev == .object) {
-                const id_opt = getU64(ev.object, "id");
-                for (self.windows.items) |*w| {
-                    w.focused = (id_opt != null and w.id == id_opt.?);
-                }
-                dirty.windows = true;
-            }
-        } else if (obj.get("WindowLayoutsChanged")) |ev| {
-            if (ev == .object) {
-                if (ev.object.get("changes")) |changes| {
-                    if (changes == .array) {
-                        var changed = false;
-                        for (changes.array.items) |pair| {
-                            if (pair != .array or pair.array.items.len < 2) continue;
-                            const id = valToU64(pair.array.items[0]) orelse continue;
-                            const layout = pair.array.items[1];
-                            if (layout != .object) continue;
-                            const pos = parseLayoutPos(layout.object);
-                            for (self.windows.items) |*w| {
-                                if (w.id == id) {
-                                    if (w.col != pos.col or w.row != pos.row) {
-                                        w.col = pos.col;
-                                        w.row = pos.row;
-                                        changed = true;
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                        if (changed) {
-                            self.sortWindows();
-                            dirty.windows = true;
-                        }
-                    }
-                }
-            }
+        switch (event) {
+            .WorkspacesChanged => |e| {
+                try self.replaceWorkspaces(e.workspaces);
+                return .{ .workspaces = true };
+            },
+            .WorkspaceActivated => |e| {
+                self.activateWorkspace(e.id, e.focused);
+                return .{ .workspaces = true };
+            },
+            .WindowsChanged => |e| {
+                for (self.windows.items) |*w| w.deinit(self.allocator);
+                self.windows.clearRetainingCapacity();
+                for (e.windows) |window| try self.upsertWindow(window, icon_cache);
+            },
+            .WindowOpenedOrChanged => |e| try self.upsertWindow(e.window, icon_cache),
+            .WindowClosed => |e| return .{ .windows = self.removeWindow(e.id) },
+            .WindowFocusChanged => |e| for (self.windows.items) |*w| {
+                w.focused = w.id == e.id;
+            },
+            .WindowLayoutsChanged => |e| for (e.changes) |change| {
+                const id, const layout = change;
+                for (self.windows.items) |*w| if (w.id == id) {
+                    w.pos = layout.pos();
+                };
+            },
         }
-
-        return dirty;
+        std.mem.sort(OwnedWindow, self.windows.items, {}, windowLessThan);
+        return .{ .windows = true };
     }
 
-    fn replaceWorkspaces(self: *Model, items: []const std.json.Value) !void {
+    fn replaceWorkspaces(self: *Model, list: []const Event.Workspace) !void {
         for (self.workspaces.items) |ws| freeWorkspace(self.allocator, ws);
         self.workspaces.clearRetainingCapacity();
 
-        for (items) |item| {
-            if (item != .object) continue;
-            const o = item.object;
-            const id = getU64(o, "id") orelse continue;
-            const idx = getU64(o, "idx") orelse id;
-            const name_dup = if (getStr(o, "name")) |n| try self.allocator.dupe(u8, n) else null;
-            errdefer if (name_dup) |n| self.allocator.free(n);
-            const out_dup = if (getStr(o, "output")) |out| try self.allocator.dupe(u8, out) else null;
-            errdefer if (out_dup) |out| self.allocator.free(out);
+        for (list) |ws| {
+            const name = if (ws.name) |n| try self.allocator.dupe(u8, n) else null;
+            errdefer if (name) |n| self.allocator.free(n);
+            const output = if (ws.output) |o| try self.allocator.dupe(u8, o) else null;
+            errdefer if (output) |o| self.allocator.free(o);
             try self.workspaces.append(self.allocator, .{
-                .id = id,
-                .idx = idx,
-                .name = name_dup,
-                .output = out_dup,
-                .active = getBool(o, "is_active") orelse false,
-                .focused = getBool(o, "is_focused") orelse false,
+                .id = ws.id,
+                .idx = ws.idx,
+                .name = name,
+                .output = output,
+                .active = ws.is_active,
+                .focused = ws.is_focused,
             });
         }
         std.mem.sort(state_mod.Workspace, self.workspaces.items, {}, workspaceLessThan);
@@ -196,78 +167,37 @@ pub const Model = struct {
         }
     }
 
-    fn replaceWindows(
-        self: *Model,
-        items: []const std.json.Value,
-        icon_cache: ?*icons_mod.IconCache,
-    ) !void {
-        for (self.windows.items) |*w| w.deinit(self.allocator);
-        self.windows.clearRetainingCapacity();
+    fn upsertWindow(self: *Model, window: Event.Window, icon_cache: ?*icons_mod.IconCache) !void {
+        const title = try self.allocator.dupe(u8, window.title orelse "");
+        errdefer self.allocator.free(title);
+        const app_id = try self.allocator.dupe(u8, window.app_id orelse "");
+        errdefer self.allocator.free(app_id);
 
-        for (items) |item| {
-            if (item != .object) continue;
-            try self.upsertWindow(item.object, icon_cache);
+        const at = for (self.windows.items) |*w| {
+            if (w.id == window.id) break w;
+        } else null;
+        // Finding an icon takes a while, and the title changes often.
+        const known = if (at) |w| std.mem.eql(u8, w.app_id, app_id) else false;
+        const icon = if (known) at.?.icon else if (icon_cache) |cache| cache.resolve(self.allocator, app_id) else null;
+        errdefer if (!known) if (icon) |ic| self.allocator.free(ic);
+
+        const new: OwnedWindow = .{
+            .id = window.id,
+            .title = title,
+            .app_id = app_id,
+            .icon = icon,
+            .focused = window.is_focused,
+            .workspace_id = window.workspace_id,
+            .pos = window.layout.pos(),
+        };
+        if (at) |w| {
+            if (known) w.icon = null;
+            w.deinit(self.allocator);
+            w.* = new;
+        } else try self.windows.append(self.allocator, new);
+        if (new.focused) {
+            for (self.windows.items) |*w| w.focused = w.id == new.id;
         }
-        self.sortWindows();
-    }
-
-    fn upsertWindow(
-        self: *Model,
-        o: std.json.ObjectMap,
-        icon_cache: ?*icons_mod.IconCache,
-    ) !void {
-        const id = getU64(o, "id") orelse return;
-        const title_str = getStr(o, "title") orelse "";
-        const app_id_str = getStr(o, "app_id") orelse "";
-        const focused = getBool(o, "is_focused") orelse false;
-        const workspace_id = getU64(o, "workspace_id");
-        const pos = if (o.get("layout")) |lv|
-            (if (lv == .object) parseLayoutPos(lv.object) else LayoutPos{})
-        else
-            LayoutPos{};
-
-        if (focused) {
-            for (self.windows.items) |*w| w.focused = false;
-        }
-
-        for (self.windows.items) |*w| {
-            if (w.id == id) {
-                const new_title = try self.allocator.dupe(u8, title_str);
-                const new_app_id = try self.allocator.dupe(u8, app_id_str);
-                const app_changed = !std.mem.eql(u8, w.app_id, app_id_str);
-                self.allocator.free(w.title);
-                self.allocator.free(w.app_id);
-                w.title = new_title;
-                w.app_id = new_app_id;
-                w.focused = focused;
-                w.workspace_id = workspace_id;
-                w.col = pos.col;
-                w.row = pos.row;
-                if (app_changed) {
-                    if (w.icon) |ic| self.allocator.free(ic);
-                    w.icon = if (icon_cache) |cache| cache.resolve(self.allocator, app_id_str) else null;
-                }
-                return;
-            }
-        }
-
-        const title_dup = try self.allocator.dupe(u8, title_str);
-        errdefer self.allocator.free(title_dup);
-        const app_id_dup = try self.allocator.dupe(u8, app_id_str);
-        errdefer self.allocator.free(app_id_dup);
-        const icon_dup = if (icon_cache) |cache| cache.resolve(self.allocator, app_id_str) else null;
-        errdefer if (icon_dup) |ic| self.allocator.free(ic);
-
-        try self.windows.append(self.allocator, .{
-            .id = id,
-            .title = title_dup,
-            .app_id = app_id_dup,
-            .icon = icon_dup,
-            .focused = focused,
-            .workspace_id = workspace_id,
-            .col = pos.col,
-            .row = pos.row,
-        });
     }
 
     fn removeWindow(self: *Model, id: u64) bool {
@@ -279,10 +209,6 @@ pub const Model = struct {
             }
         }
         return false;
-    }
-
-    fn sortWindows(self: *Model) void {
-        std.mem.sort(OwnedWindow, self.windows.items, {}, windowLessThan);
     }
 
     pub fn pushToStore(self: *const Model, store: *state_mod.Store, dirty: Dirty) !void {
@@ -305,20 +231,6 @@ pub const Model = struct {
     }
 };
 
-const LayoutPos = struct {
-    col: u64 = std.math.maxInt(u64),
-    row: u64 = std.math.maxInt(u64),
-};
-
-fn parseLayoutPos(layout: std.json.ObjectMap) LayoutPos {
-    const pos = layout.get("pos_in_scrolling_layout") orelse return .{};
-    if (pos != .array or pos.array.items.len < 2) return .{};
-    return .{
-        .col = valToU64(pos.array.items[0]) orelse std.math.maxInt(u64),
-        .row = valToU64(pos.array.items[1]) orelse std.math.maxInt(u64),
-    };
-}
-
 fn workspaceLessThan(_: void, a: state_mod.Workspace, b: state_mod.Workspace) bool {
     const ao = a.output orelse "";
     const bo = b.output orelse "";
@@ -332,31 +244,10 @@ fn windowLessThan(_: void, a: OwnedWindow, b: OwnedWindow) bool {
     const aw = a.workspace_id orelse std.math.maxInt(u64);
     const bw = b.workspace_id orelse std.math.maxInt(u64);
     if (aw != bw) return aw < bw;
-    if (a.col != b.col) return a.col < b.col;
-    if (a.row != b.row) return a.row < b.row;
+    // By column, then row.
+    if (a.pos[0] != b.pos[0]) return a.pos[0] < b.pos[0];
+    if (a.pos[1] != b.pos[1]) return a.pos[1] < b.pos[1];
     return a.id < b.id;
-}
-
-pub fn getStr(o: std.json.ObjectMap, key: []const u8) ?[]const u8 {
-    const v = o.get(key) orelse return null;
-    return if (v == .string) v.string else null;
-}
-
-fn getBool(o: std.json.ObjectMap, key: []const u8) ?bool {
-    const v = o.get(key) orelse return null;
-    return if (v == .bool) v.bool else null;
-}
-
-fn getU64(o: std.json.ObjectMap, key: []const u8) ?u64 {
-    const v = o.get(key) orelse return null;
-    return valToU64(v);
-}
-
-fn valToU64(v: std.json.Value) ?u64 {
-    return switch (v) {
-        .integer => |n| if (n >= 0) @intCast(n) else null,
-        else => null,
-    };
 }
 
 // --- Unix socket client & event stream watcher ---
