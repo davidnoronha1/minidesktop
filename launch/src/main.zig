@@ -4,7 +4,7 @@
 const std = @import("std");
 const aerogel = @import("aerogel");
 const build_options = @import("build_options");
-const Apps = @import("apps.zig").Apps;
+const Apps = @import("md-shared").apps.Apps;
 const host = @import("host.zig");
 
 pub fn main(init: std.process.Init) !u8 {
@@ -30,13 +30,21 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     // Held until the process ends.
-    _ = try onlyInstance(arena, io, init.environ_map) orelse return 0;
+    _ = try @import("md-shared").desktop.singleInstance(arena, io, init.environ_map, "md-launch", .toggle) orelse return 0;
 
-    var apps = try Apps.init(arena, io, init.environ_map);
+    var apps = try Apps.init(arena, io, init.environ_map, "md-launch");
+    apps.include = host.includeApplication;
+    const roots = [_]aerogel.builtin_fs.Root{.{ .path = "~", .access = .read }};
+    var files: @import("md-shared").Files = .{ .roots = &roots };
     var apps_cap: host.AppsCap = .{ .apps = &apps };
     var open_cap: host.OpenCap = .{};
-    var files_cap: host.FilesCap = .{};
-    var chat_cap: host.ChatCap = .{ .config_arena = arena };
+    var chat_cap: host.ChatCap = .{};
+    const provider = @import("md-shared").provider;
+    var ai: @import("md-shared").chat.Capability = .{
+        .load = provider.load,
+        .instructions = provider.inline_system_prompt,
+        .mode = .replace,
+    };
 
     const app = try aerogel.App.init(init, .{
         .config = .{
@@ -45,10 +53,10 @@ pub fn main(init: std.process.Init) !u8 {
             .fileServer = true,
             .port = aerogel.utils.freePort(io),
             .appDirectory = ui_dir,
-            .builtinFs = .{ .roots = &.{.{ .path = "~", .access = .read }} },
+            .builtinFs = .{ .roots = &roots },
             .permissions = .{
                 .strictOrigin = true,
-                .functions = &.{ "apps.list", "apps.icons", "apps.launch", "open.url", "fs_search", "fs_preview", "fs_open", "fs_revoke", "files.open", "chat.info", "chat.ask", "chat.open" },
+                .functions = &.{ "apps.list", "apps.icons", "apps.launch", "open.url", "fs_search", "fs_list", "fs_preview", "fs_open", "fs_revoke", "files.open", "files.thumbs", "ai.init", "ai.send", "ai.cancel", "chat.open" },
                 .csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*;",
                 // It starts programs, which would inherit the sandbox.
                 .sandbox = .{ .enabled = false },
@@ -58,9 +66,10 @@ pub fn main(init: std.process.Init) !u8 {
         .watch_ui = ui_dir != null,
         .default_installer = false,
         .capabilities = &.{
+            .init("files", &files),
             .init("apps", &apps_cap),
             .init("open", &open_cap),
-            .init("files", &files_cap),
+            .init("ai", &ai),
             .init("chat", &chat_cap),
         },
     });
@@ -90,22 +99,4 @@ pub fn main(init: std.process.Init) !u8 {
 
 fn loadApps(apps: *Apps) void {
     apps.load() catch {};
-}
-
-/// The locked file that shows md-launch is open, or null after asking the one that is to close.
-fn onlyInstance(arena: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map) !?std.Io.File {
-    const path = try std.fs.path.join(arena, &.{ env.get("XDG_RUNTIME_DIR") orelse return error.NoRuntimeDir, "md-launch.pid" });
-    const file = try std.Io.Dir.cwd().createFile(io, path, .{ .read = true, .truncate = false, .permissions = .fromMode(0o600) });
-    var buf: [16]u8 = undefined;
-    if (!try file.tryLock(io, .exclusive)) {
-        defer file.close(io);
-        // Whoever holds the lock is alive, so the number is its own. Empty: it has only just started.
-        const text = buf[0..try file.readPositionalAll(io, &buf, 0)];
-        const pid = std.fmt.parseInt(std.posix.pid_t, text, 10) catch return null;
-        if (pid > 1) std.posix.kill(pid, .TERM) catch {};
-        return null;
-    }
-    try file.setLength(io, 0);
-    try file.writePositionalAll(io, try std.fmt.bufPrint(&buf, "{d}", .{std.c.getpid()}), 0);
-    return file;
 }

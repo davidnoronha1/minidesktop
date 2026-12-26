@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import type { AppInfo } from "../src/host";
 import { modes } from "../src/modes";
+import { matchMentionPrefix } from "../src/modes/mentions";
 import { ai } from "../src/modes/ai";
 import { searcher } from "../src/modes/apps";
 import { bangs, parseBang } from "../src/modes/bangs";
-import { files, rankFiles } from "../src/modes/files";
+import { files, isFuzzyMatch, mapPathIndexesToCompactDir, rankFiles } from "../src/modes/files";
 import { looksLikeMath } from "../src/modes/math";
 import { calculate } from "../src/modes/mathjs";
 import { web } from "../src/modes/web";
@@ -14,26 +15,61 @@ const asked = (input: string) => route(input, modes).map((r) => r.mode.id);
 
 test("who gets what", () => {
   expect(asked("")).toEqual(["apps"]);
-  expect(asked("fire")).toEqual(["apps", "ai", "web"]);
+  expect(asked("fire")).toEqual(["files", "apps", "ai", "web"]);
   expect(asked("2+2")).toEqual(["math", "apps", "ai", "web"]);
   expect(asked("=pi")).toEqual(["math"]);
   expect(asked("!gh zig")).toEqual(["bangs"]);
   expect(asked("zig !gh")).toEqual(["bangs"]);
   expect(asked("hello world!")).toEqual(["apps", "ai", "web"]);
+  expect(asked("@")).toEqual(["mentions"]);
+  expect(asked("@f")).toEqual(["mentions"]);
+  expect(asked("@fs")).toEqual(["mentions"]);
+  expect(asked("@ai")).toEqual(["mentions"]);
   expect(asked("@ai what is a monad")).toEqual(["ai"]);
   expect(asked("@fs report")).toEqual(["files"]);
   expect(asked("PLAN.md")).toEqual(["files", "apps", "ai", "web"]);
   expect(asked("~/Downloads")).toEqual(["files", "apps", "ai", "web"]);
 });
 
+test("@ mentions list available prefixes and match valid tokens", () => {
+  expect(matchMentionPrefix("@", modes)).toBeNull();
+  expect(matchMentionPrefix("@f", modes)).toBeNull();
+  expect(matchMentionPrefix("@nope ", modes)).toBeNull();
+  expect(matchMentionPrefix("@fs", modes)).toMatchObject({ token: "@fs", active: false, mode: { id: "files" } });
+  expect(matchMentionPrefix("@fs router.ts", modes)).toMatchObject({ token: "@fs", active: true, mode: { id: "files" } });
+  expect(matchMentionPrefix("@ai", modes)).toMatchObject({ token: "@ai", active: false, mode: { id: "ai" } });
+  expect(matchMentionPrefix("@ai hi", modes)).toMatchObject({ token: "@ai", active: true, mode: { id: "ai" } });
+
+  const mentionMode = modes.find((m) => m.id === "mentions")!;
+  const all = mentionMode.results("", { host: {} as any, signal: new AbortController().signal, data: undefined }) as any[];
+  expect(all.map((i) => i.subtitle)).toEqual(["@fs", "@ai"]);
+  expect(all[0].actions[0].run()).toEqual({ input: "@fs " });
+
+  const filtered = mentionMode.results("a", { host: {} as any, signal: new AbortController().signal, data: undefined }) as any[];
+  expect(filtered.map((i) => i.subtitle)).toEqual(["@ai"]);
+
+  const unknown = mentionMode.results("zzz", { host: {} as any, signal: new AbortController().signal, data: undefined }) as any[];
+  expect(unknown[0].id).toBe("unknown");
+});
+
 test("files mode fuzzy-ranks matches and opens via files.open", async () => {
   expect(files.prefix).toBe("@fs ");
-  expect(files.claim?.("fire")).toBeNull();
+  expect(files.claim?.("a")).toBeNull();
+  expect(files.claim?.("what is a monad")).toBeNull();
+  expect(files.claim?.("docs")).toEqual({ query: "docs" });
   expect(files.claim?.("report.pdf")).toEqual({ query: "report.pdf" });
   expect(files.claim?.("song.flac")).toEqual({ query: "song.flac" });
   expect(files.claim?.("README.markdown")).toEqual({ query: "README.markdown" });
   expect(files.claim?.("deck.pptx")).toEqual({ query: "deck.pptx" });
   expect(files.claim?.("~/notes")).toEqual({ query: "~/notes" });
+
+  // Plain non-path queries return matching directories only.
+  const mixed = [
+    { path: "/home/u/Downloads", name: "Downloads", size: 0, mtimeMs: 0, kind: "directory", mime: "inode/directory", language: "" },
+    { path: "/home/u/downloads.txt", name: "downloads.txt", size: 10, mtimeMs: 0, kind: "text", mime: "text/plain", language: "plaintext" },
+  ];
+  expect(rankFiles(mixed, "down", true).map((r) => r.file.name)).toEqual(["Downloads"]);
+  expect(rankFiles(mixed, "down", false).map((r) => r.file.name)).toEqual(["Downloads", "downloads.txt"]);
 
   const sample = [
     { path: "/home/u/docs/quarterly_report.pdf", name: "quarterly_report.pdf", size: 10, mtimeMs: 0, kind: "pdf", mime: "application/pdf", language: "" },
@@ -42,9 +78,18 @@ test("files mode fuzzy-ranks matches and opens via files.open", async () => {
   const ranked = rankFiles(sample, "qrep");
   expect(ranked.length).toBe(1);
   expect(ranked[0].file.name).toBe("quarterly_report.pdf");
+  expect(ranked[0].nameIndexes.length).toBe(4);
+  expect(ranked[0].nameIndexes).toEqual([0, 10, 11, 12]);
+
+  // Exact or contiguous matches are NOT highlighted as fuzzy.
+  expect(isFuzzyMatch("router.ts", "router.ts", [0, 1, 2, 3, 4, 5, 6, 7, 8])).toBe(false);
+  expect(isFuzzyMatch("router.ts", "rout", [0, 1, 2, 3])).toBe(false);
+  expect(isFuzzyMatch("router.ts", "rtrts", [0, 3, 5, 7, 8])).toBe(true);
+  expect(mapPathIndexesToCompactDir("/home/u/docs/index.ts", "~/docs", [8, 9, 10, 11])).toEqual([2, 3, 4, 5]);
+  expect(rankFiles(sample, "readme.txt")[0].nameIndexes).toEqual([]);
 
   const host = async () => ({ matches: sample });
-  const items = await files.results("qrep", { host: host as any, signal: new AbortController().signal, data: undefined });
+  const items = await files.results("qrep", { host: host as any, signal: new AbortController().signal, data: undefined, prefixed: true });
   expect(items[0].meta?.kind).toBe("file");
   expect(items[0].meta?.fileKind).toBe("pdf");
   expect(items[0].actions[1]?.label).toBe("Copy path");

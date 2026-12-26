@@ -76,8 +76,9 @@ fn openOne(allocator: Alloc, path: []const u8, idle_timeout_sec: u64) !void {
 }
 
 fn showFolder(path: []const u8) void {
-    for ([_][]const u8{ "thunar", "xdg-open" }) |program| {
-        _ = zutil.spawnDetached(&.{ program, path }) catch continue;
-        return;
-    }
+    @import("desktop_actions").open(path, "thunar", {}, spawnViewer) catch {};
+}
+
+fn spawnViewer(_: void, argv: []const []const u8) !void {
+    _ = try zutil.spawnDetached(argv);
 }

@@ -1,5 +1,5 @@
 const std = @import("std");
-const menu = @import("../src/tray/menu.zig");
+const menu = @import("tray").menu;
 const Entry = menu.Entry;
 const currentId = menu.currentId;
 const tidySeparators = menu.tidySeparators;

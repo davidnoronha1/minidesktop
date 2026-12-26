@@ -6,6 +6,9 @@ import { apps } from "./apps";
 import { bangs } from "./bangs";
 import { files } from "./files";
 import { math } from "./math";
+import { createMentionsMode } from "./mentions";
 import { web } from "./web";
 
-export const modes: AnyMode[] = [bangs, math, files, apps, ai, web];
+const coreModes: AnyMode[] = [bangs, math, files, apps, ai, web];
+export const mentions = createMentionsMode(coreModes);
+export const modes: AnyMode[] = [mentions, ...coreModes];

@@ -116,3 +116,19 @@ test "progress: steps are added, and replaced by name" {
     host.progressEnd();
     try std.testing.expectEqual(50, host.progress.percent);
 }
+
+test "dialog bridge snapshots, copies the first answer and clears password input" {
+    var host = testHost(.{ .mode = .password });
+    var dialog: @import("md-shared").Dialog(Host) = .{ .model = &host, .sensitive = true };
+    const a = std.testing.allocator;
+    const snapshot = try dialog.run(a, .spec);
+    defer a.free(snapshot.text);
+    try std.testing.expect(std.mem.indexOf(u8, snapshot.text, "password") != null);
+    var secret = "abc".*;
+    _ = try dialog.run(a, .{ .submit = .{ .values = &.{&secret} } });
+    _ = try dialog.run(a, .cancel);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0 }, &secret);
+    const result = host.outcome.?.ok.?;
+    defer a.free(result);
+    try std.testing.expectEqualStrings("abc\n", result);
+}

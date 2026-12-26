@@ -1,7 +1,10 @@
-import { ExternalLink } from "lucide-preact";
-import { useEffect, useRef, useState } from "preact/hooks";
-import type { Host } from "../../../launch/src/host";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { DirEntry, Host } from "../../../launch/src/host";
 import type { FileItemMeta } from "../../../launch/src/mode";
+import { fileUrlOf, grantScope } from "../../../md-shared/ui/files";
+import { formatSize } from "../../format";
+import { FileIcon } from "../ModeIcons";
+import { type PreviewHeaderInfo, PreviewShell } from "./PreviewHeader";
 import styles from "./preview.module.css";
 
 interface Props {
@@ -37,17 +40,7 @@ type RendererMap = {
 };
 
 const rendererCache: RendererMap = {};
-import { fileUrlOf, formatSize } from "../../format";
 const NAV_DEBOUNCE_MS = 120;
-
-function formatDate(ms: number): string {
-  if (!ms) return "";
-  try {
-    return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-  } catch {
-    return "";
-  }
-}
 
 function isMarkdown(name: string, preview: LoadedPreview): boolean {
   if (preview.mime === "text/markdown" || preview.language === "markdown") return true;
@@ -56,7 +49,10 @@ function isMarkdown(name: string, preview: LoadedPreview): boolean {
 
 function displayBadge(name: string, fallbackKind: string, preview: LoadedPreview | null): string {
   const kind = preview?.kind ?? fallbackKind;
+  const mime = preview?.mime ?? "";
   const ext = name.includes(".") ? name.split(".").pop()?.toLowerCase() ?? "" : "";
+  if (mime === "text/csv" || ext === "csv") return "csv";
+  if (mime === "text/tab-separated-values" || ext === "tsv") return "tsv";
   if (kind === "office" && ext) return ext;
   if (ext === "md" || ext === "markdown" || ext === "mdx") return "markdown";
   if (kind === "code" && preview?.language && preview.language !== "plaintext") return preview.language;
@@ -82,6 +78,114 @@ async function ensureRenderer(name: string, loaded: LoadedPreview): Promise<void
   }
 }
 
+function inferKindFromName(name: string, entryKind: string): string {
+  if (entryKind === "directory") return "directory";
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif", "ico", "tif", "tiff"].includes(ext)) return "image";
+  if (["mp4", "webm", "mkv", "mov", "avi", "m4v", "ogv"].includes(ext)) return "video";
+  if (["mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma", "aiff"].includes(ext)) return "audio";
+  if (ext === "pdf") return "pdf";
+  if (["docx", "xlsx", "pptx", "odt", "ods", "odp", "doc", "xls", "ppt"].includes(ext)) return "office";
+  if (["zip", "tar", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar"].includes(ext)) return "archive";
+  if (["txt", "md", "markdown", "mdx", "csv", "tsv", "log", "rst"].includes(ext)) return "text";
+  if (["ts", "tsx", "js", "jsx", "mjs", "py", "rs", "zig", "zon", "go", "c", "h", "cpp", "cc", "json", "toml", "yaml", "yml", "html", "css", "sh", "sql", "lua", "rb", "java", "kt"].includes(ext)) return "code";
+  return "binary";
+}
+
+function DirectoryPreview({ path, host, header }: { path: string; host: Host; header: PreviewHeaderInfo }) {
+  const [state, setState] = useState<{ path: string; entries: DirEntry[]; error?: string } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    host("fs_list", { path })
+      .then((res) => {
+        if (cancelled) return;
+        const sorted = [...(res.entries ?? [])].sort((a, b) => {
+          const ad = a.kind === "directory" ? 0 : 1;
+          const bd = b.kind === "directory" ? 0 : 1;
+          if (ad !== bd) return ad - bd;
+          return a.name.localeCompare(b.name);
+        });
+        setState({ path, entries: sorted });
+      })
+      .catch((e) => {
+        if (!cancelled) setState({ path, entries: [], error: (e as Error).message || "Could not list directory" });
+      });
+    return () => { cancelled = true; };
+  }, [path, host]);
+
+  const current = state?.path === path ? state : null;
+  const entries = current?.entries ?? [];
+  const folderCount = entries.filter((e) => e.kind === "directory").length;
+  const fileCount = entries.length - folderCount;
+  const metaExtra = current && !current.error
+    ? [
+        `${entries.length} ${entries.length === 1 ? "item" : "items"}`,
+        folderCount > 0 && fileCount > 0 ? `${folderCount} ${folderCount === 1 ? "folder" : "folders"}` : "",
+      ].filter(Boolean)
+    : undefined;
+
+  const base = path.endsWith("/") ? path.slice(0, -1) : path;
+
+  return (
+    <PreviewShell header={{ ...header, size: 0 }} metaExtra={metaExtra} showBadge={false} compactMeta>
+      {!current ? (
+        <div class={styles.center}>Loading folder…</div>
+      ) : current.error ? (
+        <div class={styles.center}>{current.error}</div>
+      ) : entries.length === 0 ? (
+        <div class={styles.center}>Empty folder</div>
+      ) : (
+        <div class={styles.dirList}>
+          {entries.map((entry) => {
+            const fullPath = `${base}/${entry.name}`;
+            const kind = inferKindFromName(entry.name, entry.kind);
+            return (
+              <button
+                key={entry.name}
+                type="button"
+                class={styles.dirRow}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => void host("files.open", { path: fullPath }).then(() => window.close()).catch(() => {})}
+                title={fullPath}
+              >
+                <FileIcon path={fullPath} kind={kind} name={entry.name} host={host} size={22} />
+                <span class={styles.dirName}>{entry.name}</span>
+                {entry.kind !== "directory" && (
+                  <span class={styles.dirSize}>{formatSize(entry.size)}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </PreviewShell>
+  );
+}
+
+function ImagePreview({ url, name, header }: { url: string; name: string; header: PreviewHeaderInfo }) {
+  const [loaded, setLoaded] = useState<{ url: string; dims: string } | null>(null);
+  const dims = loaded?.url === url ? loaded.dims : "";
+
+  return (
+    <PreviewShell header={header} metaExtra={dims ? [dims] : undefined}>
+      <div class={styles.imageWrap}>
+        <img
+          src={url}
+          alt={name}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth && img.naturalHeight) {
+              setLoaded({ url, dims: `${img.naturalWidth}×${img.naturalHeight}` });
+            }
+          }}
+        />
+      </div>
+    </PreviewShell>
+  );
+}
+
 export function FilePreview({ meta, host, paused = false, immediate = false, onOpen }: Props) {
   const [preview, setPreview] = useState<LoadedPreview | null>(null);
   const [error, setError] = useState("");
@@ -89,20 +193,22 @@ export function FilePreview({ meta, host, paused = false, immediate = false, onO
   const activeTokenRef = useRef("");
   const loadedPathRef = useRef("");
 
-  // Revoke the currently displayed grant token only when the whole preview pane unmounts.
-  useEffect(() => {
-    return () => {
-      if (activeTokenRef.current) {
-        void host("fs_revoke", { token: activeTokenRef.current }).catch(() => {});
-        activeTokenRef.current = "";
-      }
-    };
-  }, [host]);
+  const grants = useMemo(() => grantScope(host), [host]);
+  useEffect(() => () => {
+    grants.dispose();
+    activeTokenRef.current = "";
+    loadedPathRef.current = "";
+  }, [grants]);
 
   // Freeze while `paused` (user is typing). Otherwise debounce rapid navigation,
   // load both metadata and renderer chunk, then swap atomically with zero blank flash.
   useEffect(() => {
     if (paused) return;
+    if (meta.fileKind === "directory") {
+      setUpdating(false);
+      setError("");
+      return;
+    }
     if (loadedPathRef.current === meta.path) {
       setUpdating(false);
       return;
@@ -117,8 +223,9 @@ export function FilePreview({ meta, host, paused = false, immediate = false, onO
       let grantedToken = "";
       try {
         const res = await host("fs_preview", { path: meta.path });
+        if (!grants.keep(res.token)) return;
         if (cancelled) {
-          if (res.token) void host("fs_revoke", { token: res.token }).catch(() => {});
+          grants.release(res.token);
           return;
         }
         grantedToken = res.token;
@@ -130,7 +237,7 @@ export function FilePreview({ meta, host, paused = false, immediate = false, onO
         };
         await ensureRenderer(meta.name, loaded);
         if (cancelled) {
-          if (grantedToken) void host("fs_revoke", { token: grantedToken }).catch(() => {});
+          grants.release(grantedToken);
           return;
         }
 
@@ -141,10 +248,10 @@ export function FilePreview({ meta, host, paused = false, immediate = false, onO
         setError("");
         setUpdating(false);
         if (prevToken && prevToken !== grantedToken) {
-          void host("fs_revoke", { token: prevToken }).catch(() => {});
+          grants.release(prevToken);
         }
       } catch (e) {
-        if (grantedToken) void host("fs_revoke", { token: grantedToken }).catch(() => {});
+        grants.release(grantedToken);
         if (!cancelled) {
           setError((e as Error).message || "Could not preview file");
           setUpdating(false);
@@ -156,73 +263,86 @@ export function FilePreview({ meta, host, paused = false, immediate = false, onO
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [meta.path, meta.name, meta.mtimeMs, paused, immediate, host]);
+  }, [meta.path, meta.name, meta.mtimeMs, paused, immediate, host, grants]);
+
+  if (meta.fileKind === "directory") {
+    return (
+      <aside class={styles.pane} aria-label="Folder preview">
+        <DirectoryPreview
+          path={meta.path}
+          host={host}
+          header={{
+            name: meta.name,
+            path: meta.path,
+            size: 0,
+            mtimeMs: meta.mtimeMs,
+            badge: "folder",
+            updating: false,
+            onOpen,
+          }}
+        />
+      </aside>
+    );
+  }
 
   // Display metadata from the currently rendered preview while updating, so header & body stay in sync.
-  const shownName = preview?.name ?? meta.name;
-  const shownPath = preview?.path ?? meta.path;
-  const shownSize = preview?.size ?? meta.size;
-  const shownMtime = preview?.mtimeMs ?? meta.mtimeMs;
-  const badge = displayBadge(shownName, meta.fileKind, preview);
-  const subParts = [formatSize(shownSize), formatDate(shownMtime)].filter(Boolean);
-  if (updating && preview) subParts.push("Updating…");
-  const sub = subParts.join(" · ");
+  const header: PreviewHeaderInfo = {
+    name: preview?.name ?? meta.name,
+    path: preview?.path ?? meta.path,
+    size: preview?.size ?? meta.size,
+    mtimeMs: preview?.mtimeMs ?? meta.mtimeMs,
+    badge: displayBadge(preview?.name ?? meta.name, meta.fileKind, preview),
+    updating: updating && !!preview,
+    error: error && preview ? error : undefined,
+    onOpen,
+  };
 
-  let content: preact.ComponentChildren;
+  let inner: preact.ComponentChildren;
   if (error && !preview) {
-    content = <div class={styles.center}>{error}</div>;
+    inner = <PreviewShell header={header}><div class={styles.center}>{error}</div></PreviewShell>;
   } else if (!preview) {
-    content = <div class={styles.center}>{paused ? "Finish typing to preview…" : "Loading preview…"}</div>;
-  } else if (preview.kind === "image") {
-    content = (
-      <div class={styles.imageWrap}>
-        <img src={preview.url} alt={preview.name} />
-      </div>
+    inner = (
+      <PreviewShell header={header}>
+        <div class={styles.center}>{paused ? "Finish typing to preview…" : "Loading preview…"}</div>
+      </PreviewShell>
     );
+  } else if (preview.kind === "image") {
+    inner = <ImagePreview url={preview.url} name={preview.name} header={header} />;
   } else if (preview.kind === "video") {
     const Video = rendererCache.video;
-    content = Video ? <Video url={preview.url} mime={preview.mime} /> : null;
+    inner = Video
+      ? <Video url={preview.url} mime={preview.mime} header={header} />
+      : <PreviewShell header={header}><div class={styles.center}>Loading…</div></PreviewShell>;
   } else if (preview.kind === "audio") {
     const Audio = rendererCache.audio;
-    content = Audio ? <Audio url={preview.url} mime={preview.mime} /> : null;
+    inner = Audio
+      ? <Audio url={preview.url} mime={preview.mime} header={header} />
+      : <PreviewShell header={header}><div class={styles.center}>Loading…</div></PreviewShell>;
   } else if (preview.kind === "pdf") {
     const Pdf = rendererCache.pdf;
-    content = Pdf ? <Pdf url={preview.url} size={preview.size} /> : null;
+    inner = Pdf
+      ? <Pdf url={preview.url} size={preview.size} header={header} />
+      : <PreviewShell header={header}><div class={styles.center}>Loading…</div></PreviewShell>;
   } else if (preview.kind === "office") {
     const Office = rendererCache.office;
-    content = Office ? <Office url={preview.url} name={preview.name} fallbackText={preview.text} /> : null;
+    inner = Office
+      ? <Office url={preview.url} name={preview.name} fallbackText={preview.text} header={header} />
+      : <PreviewShell header={header}><div class={styles.center}>Loading…</div></PreviewShell>;
   } else if (isMarkdown(preview.name, preview)) {
     const Md = rendererCache.markdown;
-    content = Md ? <Md text={preview.text} size={preview.size} filePath={preview.path} host={host} /> : null;
+    inner = Md
+      ? <Md text={preview.text} size={preview.size} filePath={preview.path} host={host} header={header} />
+      : <PreviewShell header={header}><div class={styles.center}>Loading…</div></PreviewShell>;
   } else {
     const Code = rendererCache.code;
-    content = Code
-      ? <Code text={preview.text} language={preview.language} size={preview.size} kind={preview.kind} mime={preview.mime} />
-      : null;
+    inner = Code
+      ? <Code text={preview.text} language={preview.language} size={preview.size} kind={preview.kind} mime={preview.mime} header={header} />
+      : <PreviewShell header={header}><div class={styles.center}>Loading…</div></PreviewShell>;
   }
 
   return (
     <aside class={styles.pane} aria-label="File preview">
-      <div class={styles.header}>
-        <div class={styles.titleGroup}>
-          <div class={styles.fileName} title={shownPath}>{shownName}</div>
-          <div class={styles.meta} title={shownPath}>{sub}</div>
-        </div>
-        <span class={styles.badge}>{badge}</span>
-        <button
-          type="button"
-          class={styles.toolBtn}
-          onPointerDown={(e) => e.preventDefault()}
-          onClick={onOpen}
-          title="Open with default app (Enter)"
-        >
-          <ExternalLink size={12} /> Open
-        </button>
-      </div>
-      <div class={styles.body} data-updating={updating && preview ? "true" : undefined}>
-        {content}
-      </div>
-      {error && preview && <div class={styles.notice}>{error}</div>}
+      {inner}
     </aside>
   );
 }

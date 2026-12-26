@@ -25,7 +25,8 @@ const assets: []const Asset = if (build_options.production) &.{
 
 /// The file chooser browses the whole filesystem through aerogel's built-in fs functions.
 /// It never reads or writes a file.
-const fs_functions = [_][]const u8{ "fs_roots", "fs_stat", "fs_list", "fs_mkdir" };
+const commands = [_][]const u8{ "dialog.spec", "dialog.submit", "dialog.cancel" };
+const fs_functions = commands ++ [_][]const u8{ "fs_roots", "fs_stat", "fs_list", "fs_mkdir" };
 const fs_roots = [_]aerogel.builtin_fs.Root{.{ .path = "/", .access = .read_write }};
 
 pub const Outcome = union(enum) {
@@ -48,7 +49,7 @@ pub const Host = struct {
     io: std.Io,
     spec: spec.DialogSpec,
     app: ?*aerogel.App = null,
-    /// Required to fetch the page and for every request the page makes.
+    /// Required to fetch the page containing the authenticated bridge shim.
     token: [32]u8,
 
     /// The first one, which ends the dialog.
@@ -250,21 +251,24 @@ pub const Host = struct {
         );
     }
 
-    fn submit(self: *Host, body: []const u8) !void {
-        const parsed = try std.json.parseFromSlice(struct { values: []const []const u8 = &.{} }, self.allocator, body, .{});
-        defer parsed.deinit();
-        // The strings point into the request body or the parse arena; zero secrets in either.
-        defer if (self.spec.hasSensitiveOutput()) {
-            for (parsed.value.values) |value| std.crypto.secureZero(u8, @constCast(value));
-        };
-        self.finish(.{ .ok = try self.formatOutput(parsed.value.values) });
+    const Snapshot = struct {
+        spec: spec.DialogSpec,
+        progress: Progress,
+        output: []const []const u8,
+    };
+    pub fn snapshot(self: *Host) Snapshot {
+        return .{ .spec = self.spec, .progress = self.progress, .output = self.output.items };
+    }
+
+    pub fn answer(self: *Host, values: ?[]const []const u8) !void {
+        if (self.outcome != null) return;
+        if (values) |items| self.finish(.{ .ok = try self.formatOutput(items) }) else self.finish(.cancel);
     }
 
     fn middleware(ctx: ?*anyopaque, req: *aerogel.Request, res: *aerogel.Response, next: *const aerogel.Next) anyerror!void {
         const self: *Host = @ptrCast(@alignCast(ctx.?));
         const server = self.app.?.server.?;
         const get = std.mem.eql(u8, req.method, "GET");
-        const post = std.mem.eql(u8, req.method, "POST");
 
         if (build_options.production) {
             for (assets) |asset| {
@@ -284,25 +288,9 @@ pub const Host = struct {
             }
 
             // Never call `next`: aerogel's file server would expose the current directory.
-            if (!std.mem.startsWith(u8, req.path, "/_md/")) return res.notFound("not found");
-        } else {
-            // In dev mode `appDirectory` points at dist/, so `staticMiddleware` serves UI files with token check.
-            if (!std.mem.startsWith(u8, req.path, "/_md/")) return next.run();
+            return res.notFound("not found");
         }
-        if (!self.tokenMatches(req.header("X-MD-Token") orelse "")) {
-            return res.send(403, "text/plain; charset=utf-8", "invalid token");
-        }
-
-        if (get and std.mem.eql(u8, req.path, "/_md/spec")) {
-            const body = try std.json.Stringify.valueAlloc(req.arena, .{ .spec = self.spec, .progress = self.progress, .output = self.output.items }, .{});
-            return res.send(200, "application/json", body);
-        }
-        if (post and std.mem.eql(u8, req.path, "/_md/submit")) {
-            self.submit(req.body) catch return res.send(400, "text/plain; charset=utf-8", "invalid values");
-        } else if (post and std.mem.eql(u8, req.path, "/_md/cancel")) {
-            self.finish(.cancel);
-        } else return res.notFound("not found");
-        return res.send(200, "application/json", "{}");
+        return next.run();
     }
 
     fn tokenMatches(self: *const Host, candidate: []const u8) bool {
@@ -339,6 +327,7 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
         };
 
     const file_chooser = shown.mode == .file_selection;
+    var dialog: @import("md-shared").Dialog(Host) = .{ .model = &host, .sensitive = shown.hasSensitiveOutput() };
     const app = try aerogel.App.init(init, .{
         .config = .{
             .appId = "md-dialog",
@@ -349,12 +338,13 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
             .builtinFs = if (file_chooser) .{ .roots = &fs_roots } else null,
             .permissions = .{
                 .strictOrigin = true,
-                .functions = if (file_chooser) &fs_functions else &.{},
+                .functions = if (file_chooser) &fs_functions else &commands,
                 .csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ws://localhost:*;",
                 // The file chooser browses the user's own files.
                 .sandbox = .{ .enabled = false },
             },
         },
+        .capabilities = &.{.init("dialog", &dialog)},
         .watch_ui = !build_options.production,
         .allow_embedded_package = false,
         .default_installer = false,

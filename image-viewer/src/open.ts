@@ -1,7 +1,7 @@
 // Open images and folders from launch grants, pickers, recent folders or drops.
 
 import { ensurePermission } from "@aerogel/ui/storage";
-import { fileName, fileUrl, type LaunchFile } from "../../viewers/files";
+import { fileName, fileUrl, type LaunchFile } from "../../md-shared/ui/files";
 import { IMAGE_EXTENSIONS, isImageName } from "/imageinfo.js";
 import { droppedFolderItems, folderItem, inputFolderItems, recentFolders, rememberFolder } from "./library.js";
 import { message, openSource, type Recent, recents, type ViewName } from "./state";

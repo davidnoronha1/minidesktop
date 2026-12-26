@@ -15,8 +15,8 @@ fn fuseIncludeDirs(b: *std.Build) []const []const u8 {
 }
 
 /// Wires libfuse3 into a module that calls it: headers, the C shim and the library.
-fn addFuse(b: *std.Build, m: *std.Build.Module, flags: []const []const u8) void {
-    for (fuseIncludeDirs(b)) |dir| m.addIncludePath(.{ .cwd_relative = dir });
+fn addFuse(m: *std.Build.Module, fuse_dirs: []const []const u8, flags: []const []const u8) void {
+    for (fuse_dirs) |dir| m.addIncludePath(.{ .cwd_relative = dir });
     m.addCSourceFiles(.{ .files = &.{"src/fuse_shim.c"}, .flags = flags });
     m.linkSystemLibrary("fuse3", .{});
 }
@@ -48,6 +48,7 @@ const AppOptions = struct {
     target: std.Build.ResolvedTarget,
     optimize: std.builtin.OptimizeMode,
     c_mod: *std.Build.Module,
+    fuse_dirs: []const []const u8,
     c_flags: []const []const u8,
     cpp_flags: []const []const u8,
     enable_rar: bool,
@@ -64,7 +65,11 @@ fn appModule(b: *std.Build, o: AppOptions) *std.Build.Module {
     });
     m.addIncludePath(b.path("src"));
     m.addImport("c", o.c_mod);
-    addFuse(b, m, o.c_flags);
+    m.addAnonymousImport("desktop_actions", .{ .root_source_file = b.path("../md-shared/src/desktop_actions.zig") });
+    addFuse(m, o.fuse_dirs, o.c_flags);
+    // 7-Zip registers archive handlers and codecs via static C++ constructors
+    // (REGISTER_ARC_I / REGISTER_CODEC_E). Linking them directly into the executable
+    // module avoids dead-stripping unreferenced archive members.
     addSevenZip(b, m, o.c_flags, o.cpp_flags, o.enable_rar);
     m.linkSystemLibrary("pthread", .{});
     m.linkSystemLibrary("dl", .{});
@@ -78,8 +83,9 @@ pub fn build(b: *std.Build) void {
 
     const c_flags: []const []const u8 = if (enable_rar) &c_flags_base else &(c_flags_base ++ no_rar_flags);
     const cpp_flags: []const []const u8 = if (enable_rar) &cpp_flags_base else &(cpp_flags_base ++ no_rar_flags);
+    const fuse_dirs = fuseIncludeDirs(b);
 
-    // Build Format7zF as a static library artifact (zig-out/lib/lib7z.a)
+    // Build Format7zF once as a static library artifact (zig-out/lib/lib7z.a)
     // suitable for LGPL relinking inspection as well as linking into md-archive.
     const c_tc = b.addTranslateC(.{
         .root_source_file = b.path("src/c_all.h"),
@@ -87,7 +93,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     c_tc.addIncludePath(b.path("src"));
-    for (fuseIncludeDirs(b)) |dir| c_tc.addIncludePath(.{ .cwd_relative = dir });
+    for (fuse_dirs) |dir| c_tc.addIncludePath(.{ .cwd_relative = dir });
     const c_mod = c_tc.createModule();
 
     const lib7z_mod = b.createModule(.{
@@ -106,15 +112,14 @@ pub fn build(b: *std.Build) void {
         .linkage = .static,
         .root_module = lib7z_mod,
     });
-    b.installArtifact(lib7z);
+    const install_lib7z = b.addInstallArtifact(lib7z, .{});
+    b.step("lib7z", "Build and install lib7z.a for LGPL relinking inspection").dependOn(&install_lib7z.step);
 
-    // Note: 7-Zip registers archive handlers and codecs via static C++ constructors
-    // (REGISTER_ARC_I / REGISTER_CODEC_E). Linking them directly into the executable
-    // module avoids dead-stripping unreferenced archive members.
     const app_options: AppOptions = .{
         .target = target,
         .optimize = optimize,
         .c_mod = c_mod,
+        .fuse_dirs = fuse_dirs,
         .c_flags = c_flags,
         .cpp_flags = cpp_flags,
         .enable_rar = enable_rar,

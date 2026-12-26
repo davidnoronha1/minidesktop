@@ -1,5 +1,5 @@
 const std = @import("std");
-const nvidia = @import("../src/sysinfo/vendor/nvidia.zig");
+const nvidia = @import("sysinfo").nvidia;
 const parseGpuQuery = nvidia.parseGpuQuery;
 const parsePmon = nvidia.parsePmon;
 

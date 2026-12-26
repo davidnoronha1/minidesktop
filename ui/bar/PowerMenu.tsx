@@ -57,7 +57,7 @@ export function PowerMenu() {
       animation.play();
       await animation.finished;
     }));
-    if (action) await call(`niri.${action.id}`);
+    if (action) await call(`session.${action.id}`);
     window.close();
   }
 

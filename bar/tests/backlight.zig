@@ -1,5 +1,5 @@
 const std = @import("std");
-const backlight = @import("../src/sysinfo/backlight.zig");
+const backlight = @import("sysinfo").backlight;
 const calcPercent = backlight.calcPercent;
 
 test "calcPercent rounds and clamps" {

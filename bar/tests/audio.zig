@@ -1,5 +1,5 @@
 const std = @import("std");
-const audio = @import("../src/sysinfo/audio.zig");
+const audio = @import("sysinfo").audio;
 const parseDevices = audio.parseDevices;
 const isRelevantPactlEvent = audio.isRelevantPactlEvent;
 

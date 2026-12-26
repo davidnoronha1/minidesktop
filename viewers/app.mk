@@ -13,27 +13,40 @@ DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 PROXY := $(AEROGEL_SRC)/zig-out/bin/md-layer-proxy
 LAUNCHER := $(VIEWERS)/launch.sh
 
+PRODUCTION ?= 0
+AEROGEL_OPTIMIZE := $(if $(filter 1,$(PRODUCTION)),ReleaseSafe,Debug)
+
+include $(CURDIR)/../common.mk
+
 .PHONY: aerogel-build install uninstall run
 
-aerogel-build:
-	cd $(AEROGEL_SRC) && $(ZIG) build -Doptimize=ReleaseSafe
+aerogel-build: | _md-banner
+ifneq ($(SKIP_AEROGEL_BUILD),1)
+	$(call md_step,Runtime,aerogel ($(AEROGEL_OPTIMIZE)))
+	$(Q)cd $(AEROGEL_SRC) && $(ZIG) build runtime -Doptimize=$(AEROGEL_OPTIMIZE)
+endif
 
-install: build aerogel-build
-	install -Dm755 "$(LAUNCHER)" "$(BINDIR)/$(NAME)"
-	install -Dm755 "$(DAEMON)" "$(BINDIR)/aerogel-prod"
-	install -Dm755 "$(PROXY)" "$(BINDIR)/md-layer-proxy"
-	install -d "$(APP_DIR)"
-	cp -R dist/. "$(APP_DIR)/"
-	install -Dm644 "$(NAME).desktop" "$(SHARE)/applications/$(NAME).desktop"
-	install -Dm644 dist/icon.svg "$(SHARE)/icons/hicolor/scalable/apps/$(NAME).svg"
-	"$(LAUNCHER)" "$(NAME)" --repair-shortcuts "$(SHARE)"
+install: build aerogel-build | _md-banner
+	$(call md_step,Install,$(call md_tilde,$(BINDIR)/$(NAME)) & $(call md_tilde,$(APP_DIR)))
+	$(Q)install -Dm755 "$(LAUNCHER)" "$(BINDIR)/$(NAME)"
+	$(Q)install -Dm755 "$(DAEMON)" "$(BINDIR)/aerogel-prod"
+	$(Q)install -Dm755 "$(PROXY)" "$(BINDIR)/md-layer-proxy"
+	$(Q)install -d "$(APP_DIR)"
+	$(Q)cp -R dist/. "$(APP_DIR)/"
+	$(Q)install -Dm644 "$(NAME).desktop" "$(SHARE)/applications/$(NAME).desktop"
+	$(Q)install -Dm644 dist/icon.svg "$(SHARE)/icons/hicolor/scalable/apps/$(NAME).svg"
+	$(Q)"$(LAUNCHER)" "$(NAME)" --repair-shortcuts "$(SHARE)"
 	$(INSTALL_NOTE)
+	$(call md_done,$(NAME) installed)
 
-uninstall:
-	-unlink "$(BINDIR)/$(NAME)"
-	-unlink "$(SHARE)/applications/$(NAME).desktop"
-	-unlink "$(SHARE)/icons/hicolor/scalable/apps/$(NAME).svg"
-	rm -rf -- "$(APP_DIR)"
+uninstall: | _md-banner
+	$(call md_step,Uninstall,$(call md_tilde,$(BINDIR)/$(NAME)) & $(call md_tilde,$(APP_DIR)))
+	-$(Q)unlink "$(BINDIR)/$(NAME)"
+	-$(Q)unlink "$(SHARE)/applications/$(NAME).desktop"
+	-$(Q)unlink "$(SHARE)/icons/hicolor/scalable/apps/$(NAME).svg"
+	$(Q)rm -rf -- "$(APP_DIR)"
+	$(call md_done,$(NAME) uninstalled)
 
-run: build aerogel-build
-	MD_VIEWER_APP_DIR="$(CURDIR)/dist" AEROGEL="$(DAEMON)" AEROGEL_LAYER_PROXY="$(PROXY)" "$(LAUNCHER)" "$(NAME)" $(if $(FILE),"$(FILE)")
+run: build aerogel-build | _md-banner
+	$(call md_step,Run,$(NAME)$(if $(FILE), $(FILE)))
+	$(Q)MD_VIEWER_APP_DIR="$(CURDIR)/dist" AEROGEL="$(DAEMON)" AEROGEL_LAYER_PROXY="$(PROXY)" "$(LAUNCHER)" "$(NAME)" $(if $(FILE),"$(FILE)")

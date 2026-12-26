@@ -1,7 +1,7 @@
 // The open document, and what the page shows around pdf.js's viewer.
 
 import { computed, effect, signal } from "@aerogel/ui/signals";
-import type { LaunchFile } from "../../viewers/files";
+import type { LaunchFile } from "../../md-shared/ui/files";
 
 export const name = signal("");
 export const dirty = signal(false);

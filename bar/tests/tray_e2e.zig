@@ -3,10 +3,10 @@
 
 const std = @import("std");
 const dbus = @import("dbus");
-const watcher = @import("../src/tray/watcher.zig");
-const Tray = @import("../src/tray/tray.zig").Tray;
+const watcher = @import("tray").watcher;
+const Tray = @import("tray").Tray;
 const Icons = @import("aerogel").utils.icons.Icons;
-const TestApp = @import("test_app.zig").TestApp;
+const TestApp = @import("md-shared").TestApp;
 const open = @import("test_bus.zig").open;
 const close = @import("test_bus.zig").close;
 const property = @import("test_bus.zig").property;

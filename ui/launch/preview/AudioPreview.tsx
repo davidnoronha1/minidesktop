@@ -1,14 +1,16 @@
 import { Pause, Play, Volume2, VolumeX } from "lucide-preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { formatDuration as fmtTime } from "../../format";
+import { type PreviewHeaderInfo, PreviewShell } from "./PreviewHeader";
 import styles from "./preview.module.css";
 
 interface Props {
   url: string;
   mime: string;
+  header: PreviewHeaderInfo;
 }
 
-export function AudioPreview({ url, mime }: Props) {
+export function AudioPreview({ url, mime, header }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const ctxRef = useRef<AudioContext | null>(null);
@@ -68,22 +70,21 @@ export function AudioPreview({ url, mime }: Props) {
       g.stroke();
 
       if (modeRef.current === "bars") {
-        const bars = 48;
+        const bars = 56;
         if (!peaksRef.current || peaksRef.current.length !== bars) {
           peaksRef.current = new Float32Array(bars);
         }
         const peaks = peaksRef.current;
         if (analyser && isPlaying) analyser.getByteFrequencyData(freqData);
         const gap = 3 * dpr;
-        const padX = 14 * dpr;
+        const padX = 16 * dpr;
         const barW = Math.max(2 * dpr, (w - padX * 2 - gap * (bars - 1)) / bars);
-        const maxH = h * 0.44;
+        const maxH = h * 0.42;
         const midY = h / 2;
 
         for (let i = 0; i < bars; i++) {
           let level = 0.04;
           if (analyser && isPlaying) {
-            // Focus on perceptually rich spectrum bins (0..96)
             const idx = Math.min(95, Math.floor((i / bars) * 96));
             const nextIdx = Math.min(96, Math.floor(((i + 1) / bars) * 96) + 1);
             let sum = 0;
@@ -120,7 +121,7 @@ export function AudioPreview({ url, mime }: Props) {
         g.lineWidth = 2 * dpr;
         g.beginPath();
         const midY = h / 2;
-        const amp = h * 0.38;
+        const amp = h * 0.36;
         const count = waveData.length;
         for (let i = 0; i < count; i++) {
           const x = (i / (count - 1)) * w;
@@ -209,79 +210,78 @@ export function AudioPreview({ url, mime }: Props) {
     setMuted(el.muted);
   }
 
-  return (
-    <div class={styles.audioWrap}>
-      <audio
-        ref={audioRef}
-        src={url}
-        preload="metadata"
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onError={() => setError(`Could not decode audio (${mime || "unknown format"}). Press Enter to open externally.`)}
-      />
-      <div class={styles.visualizerBox}>
-        <canvas ref={canvasRef} class={styles.visualizerCanvas} />
-        <div class={styles.visualizerMode}>
-          <button
-            type="button"
-            class={styles.toolBtn}
-            aria-pressed={mode === "bars"}
-            onClick={() => setMode("bars")}
-          >
-            Bars
-          </button>
-          <button
-            type="button"
-            class={styles.toolBtn}
-            aria-pressed={mode === "wave"}
-            onClick={() => setMode("wave")}
-          >
-            Wave
-          </button>
-        </div>
-      </div>
-
-      <div class={styles.audioControls}>
-        <button
-          type="button"
-          class={styles.playBtn}
-          aria-label={playing ? "Pause" : "Play"}
-          onClick={() => void togglePlay()}
-        >
-          {playing ? <Pause size={16} /> : <Play size={16} />}
-        </button>
-
-        <div class={styles.seekWrap}>
-          <input
-            type="range"
-            min={0}
-            max={duration || 0}
-            step={0.05}
-            value={Math.min(time, duration || 0)}
-            class={styles.seekSlider}
-            aria-label="Seek"
-            onInput={(e) => seek(Number(e.currentTarget.value))}
-          />
-          <div class={styles.timeRow}>
-            <span>{fmtTime(time)}</span>
-            <span>{fmtTime(duration)}</span>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          class={styles.toolBtn}
-          aria-label={muted ? "Unmute" : "Mute"}
-          onClick={toggleMute}
-        >
-          {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-        </button>
-      </div>
-
-      {error && <div class={styles.center} style={{ flex: "none", padding: 0 }}>{error}</div>}
+  const controls = (
+    <div class={styles.segmented}>
+      <button type="button" class={styles.segBtn} aria-pressed={mode === "bars"} onClick={() => setMode("bars")}>
+        Bars
+      </button>
+      <button type="button" class={styles.segBtn} aria-pressed={mode === "wave"} onClick={() => setMode("wave")}>
+        Wave
+      </button>
     </div>
+  );
+
+  return (
+    <PreviewShell
+      header={header}
+      metaExtra={duration > 0 ? [fmtTime(duration)] : undefined}
+      controls={controls}
+    >
+      <div class={styles.audioWrap}>
+        <audio
+          ref={audioRef}
+          src={url}
+          preload="metadata"
+          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+          onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onError={() => setError(`Could not decode audio (${mime || "unknown format"}). Press Enter to open externally.`)}
+        />
+        <div class={styles.visualizerBox}>
+          <canvas ref={canvasRef} class={styles.visualizerCanvas} />
+        </div>
+
+        <div class={styles.audioControls}>
+          <button
+            type="button"
+            class={styles.playBtn}
+            aria-label={playing ? "Pause" : "Play"}
+            onClick={() => void togglePlay()}
+          >
+            {playing ? <Pause size={15} /> : <Play size={15} />}
+          </button>
+
+          <div class={styles.seekWrap}>
+            <input
+              type="range"
+              min={0}
+              max={duration || 0}
+              step={0.05}
+              value={Math.min(time, duration || 0)}
+              class={styles.seekSlider}
+              aria-label="Seek"
+              onInput={(e) => seek(Number(e.currentTarget.value))}
+            />
+            <div class={styles.timeRow}>
+              <span>{fmtTime(time)}</span>
+              <span>{fmtTime(duration)}</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class={styles.toolBtn}
+            aria-label={muted ? "Unmute" : "Mute"}
+            onClick={toggleMute}
+          >
+            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
+        </div>
+
+        {error && <div class={styles.center} style={{ flex: "none", padding: 0 }}>{error}</div>}
+      </div>
+    </PreviewShell>
   );
 }

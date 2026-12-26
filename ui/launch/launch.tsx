@@ -4,12 +4,13 @@ import { signal } from "@aerogel/ui/signals";
 import { Flex, Kbd, Text } from "@radix-ui/themes";
 import { render } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
-import { Sparkles } from "lucide-preact";
-import { copyText } from "../clipboard";
+import { Search, Sparkles } from "lucide-preact";
+import { copyText } from "../../md-shared/ui/clipboard";
 import { DesktopTheme } from "../DesktopTheme";
 import { connectHost } from "../../launch/src/host";
 import { modes } from "../../launch/src/modes";
 import { getAiModel, setAiModel } from "../../launch/src/modes/ai";
+import { matchMentionPrefix } from "../../launch/src/modes/mentions";
 import { createRouter, type Row } from "../../launch/src/router";
 import { FilePreview } from "./preview/FilePreview";
 import styles from "./launch.module.css";
@@ -38,10 +39,43 @@ function InlineMessage() {
 
 const aiText = signal("");
 const aiStatus = signal<"idle" | "waiting" | "loading" | "done" | "error">("idle");
+const aiStatusMessage = signal("");
+const aiStatusDetail = signal("");
+const aiElapsed = signal(0);
 const aiError = signal("");
 const aiModel = signal(getAiModel());
 let aiReqId = 0;
 let aiTimer: ReturnType<typeof setTimeout> | undefined;
+let aiElapsedTimer: ReturnType<typeof setInterval> | undefined;
+let aiStartedAt = 0;
+
+function formatAiError(raw: string): string {
+  switch (raw) {
+    case "MissingNvidiaApiKey": return "Missing API key (~/.config/md-chat/provider.json)";
+    case "InvalidNvidiaApiKey": return "Invalid API key";
+    case "NvidiaAuthenticationFailed": return "Authentication failed — check your API key";
+    case "ModelNotFound": return "Model or endpoint not found (HTTP 404)";
+    case "RateLimited": return "Rate limited by provider (HTTP 429)";
+    case "EmptyReply": return "Model returned an empty reply";
+    case "IncompleteResponse": return "Connection closed before reply finished";
+    case "NvidiaRequestFailed": return "Provider request failed";
+    default: return raw || "Failed to reach model";
+  }
+}
+
+function stopElapsedTimer() {
+  clearInterval(aiElapsedTimer);
+  aiElapsedTimer = undefined;
+}
+
+function startElapsedTimer() {
+  stopElapsedTimer();
+  aiStartedAt = Date.now();
+  aiElapsed.value = 0;
+  aiElapsedTimer = setInterval(() => {
+    aiElapsed.value = Math.floor((Date.now() - aiStartedAt) / 1000);
+  }, 500);
+}
 /** The selection was moved by hand, so late results leave it alone. */
 let moved = false;
 
@@ -53,35 +87,51 @@ function initAiPreview() {
   if (aiInitialized) return;
   aiInitialized = true;
   const bridge = (window as any).aerogel;
-  host("chat.info", {}).then((info) => {
+  host("ai.init", {}).then((info) => {
     if (info?.model) {
       setAiModel(info.model);
       aiModel.value = info.model;
     }
   }).catch(() => {});
   if (!bridge?.onMessage) return;
+  bridge.onMessage("ai.status", (ev: { id: number; stage?: string; message?: string; detail?: string }) => {
+    if (ev.id !== aiReqId) return;
+    if (ev.message) aiStatusMessage.value = ev.message;
+    if (ev.detail !== undefined) aiStatusDetail.value = ev.detail;
+  });
   bridge.onMessage("ai.delta", (ev: { id: number; text?: string }) => {
     if (ev.id !== aiReqId || !ev.text) return;
+    if (!aiText.peek()) {
+      stopElapsedTimer();
+      aiStatusDetail.value = "";
+    }
     aiText.value = aiText.value + ev.text;
     aiStatus.value = "loading";
   });
   bridge.onMessage("ai.done", (ev: { id: number }) => {
     if (ev.id !== aiReqId) return;
+    stopElapsedTimer();
     aiStatus.value = "done";
   });
   bridge.onMessage("ai.error", (ev: { id: number; message?: string }) => {
     if (ev.id !== aiReqId) return;
-    aiError.value = ev.message ?? "Failed to reach model";
+    stopElapsedTimer();
+    aiError.value = formatAiError(ev.message ?? "");
     aiStatus.value = "error";
   });
 }
 
 function resetAi() {
+  if (aiStatus.peek() === "loading") void host("ai.cancel", { id: aiReqId }).catch(() => {});
   clearTimeout(aiTimer);
   aiTimer = undefined;
+  stopElapsedTimer();
   aiReqId += 1;
   aiQuery.value = "";
   aiText.value = "";
+  aiStatusMessage.value = "";
+  aiStatusDetail.value = "";
+  aiElapsed.value = 0;
   aiError.value = "";
   aiStatus.value = "idle";
 }
@@ -105,13 +155,17 @@ function syncAiPreview(nextRows: Row[]) {
   aiTimer = setTimeout(() => {
     if (myId !== aiReqId) return;
     aiStatus.value = "loading";
+    aiStatusMessage.value = "Starting request…";
+    aiStatusDetail.value = "";
+    startElapsedTimer();
     if (!messageRenderer.peek()) {
       import("../chat/Message").then(({ Message }) => { messageRenderer.value = Message; })
         .catch((error) => console.warn("Could not load Markdown renderer", error));
     }
-    host("chat.ask", { prompt: query, id: myId }).catch((err: Error) => {
+    host("ai.send", { prompt: query, id: myId }).catch((err: Error) => {
       if (myId !== aiReqId) return;
-      aiError.value = err.message;
+      stopElapsedTimer();
+      aiError.value = formatAiError(err.message);
       aiStatus.value = "error";
     });
   }, delay);
@@ -227,6 +281,12 @@ function onKeyDown(e: KeyboardEvent) {
       return;
     }
     run(e.ctrlKey ? 1 : 0);
+  } else if (e.key === "Tab") {
+    const row = rows.peek().find((r) => r.key === selected.peek());
+    if (row && (row.mode.id === "mentions" || row.actions[0]?.label === "Choose")) {
+      e.preventDefault();
+      void run(0, row);
+    }
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     move(e.key === "ArrowDown" ? 1 : -1);
@@ -256,12 +316,14 @@ function ResultRow({ row, id }: { row: Row; id: string }) {
       onClick={() => run(0, row)}
     >
       <span class={styles.icon}>{row.icon ?? row.mode.icon}</span>
-      <Text size="3" truncate>
-        {row.title}
-      </Text>
-      <Text size="2" color="gray" truncate className={styles.subtitle}>
-        {row.subtitle}
-      </Text>
+      <span class={styles.rowText}>
+        <Text size="3" truncate className={styles.rowTitle}>
+          {row.title}
+        </Text>
+        <Text size="2" color="gray" truncate className={styles.subtitle}>
+          {row.subtitle}
+        </Text>
+      </span>
     </div>
   );
 }
@@ -288,25 +350,51 @@ const Launcher = () => {
   const currentFileMeta = activeRow?.meta?.kind === "file" ? activeRow.meta : null;
   if (!typing.value) lastFileMeta = currentFileMeta;
   const fileMeta = typing.value ? lastFileMeta : currentFileMeta;
+  const mention = matchMentionPrefix(input.value, modes);
+  const leadingSpaces = mention ? (/^\s*/.exec(input.value)?.[0] ?? "") : "";
 
   return (
     <div
       class={fileMeta ? `${styles.panel} ${styles.panelWide}` : styles.panel}
       onKeyDown={onKeyDown}
     >
-      <input
-        ref={(input) => input?.focus()}
-        class={styles.input}
-        placeholder="Open, calculate or search"
-        spellcheck={false}
-        autocomplete="off"
-        role="combobox"
-        aria-expanded="true"
-        aria-controls="results"
-        aria-activedescendant={`row-${rows.value.findIndex((row) => row.key === selected.value)}`}
-        value={input.value}
-        onInput={(e) => type(e.currentTarget.value, true)}
-      />
+      <div class={styles.inputWrap}>
+        <span class={styles.searchIcon} aria-hidden="true">
+          <Search size={17} />
+        </span>
+        <div class={styles.inputField}>
+          {mention && (
+            <div class={styles.inputMirror} aria-hidden="true">
+              {leadingSpaces}
+              <span
+                class={styles.mentionHighlight}
+                data-mode={mention.mode.id}
+                data-active={mention.active ? "true" : "false"}
+              >
+                {mention.token}
+              </span>
+            </div>
+          )}
+          <input
+            ref={(el) => el?.focus()}
+            class={styles.input}
+            placeholder="Open, calculate or search — try @ or !"
+            spellcheck={false}
+            autocomplete="off"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="results"
+            aria-activedescendant={`row-${rows.value.findIndex((row) => row.key === selected.value)}`}
+            value={input.value}
+            onInput={(e) => type(e.currentTarget.value, true)}
+          />
+        </div>
+        {mention && !mention.active && (
+          <span class={styles.mentionHint}>
+            <Kbd>↵</Kbd> {mention.mode.name}
+          </span>
+        )}
+      </div>
       <div class={fileMeta ? styles.split : styles.single}>
         <div class={styles.resultsCol}>
           <div id="results" role="listbox" class={styles.list}>
@@ -333,12 +421,25 @@ const Launcher = () => {
               </div>
               <div class={styles.aiBody}>
                 {aiStatus.value === "error"
-                  ? aiError.value
+                  ? <span class={styles.aiError}>{aiError.value}</span>
                   : aiStatus.value === "waiting"
-                    ? `Pause typing to ask ${aiModel.value}…`
+                    ? <span class={styles.aiStatusLine}>{`Pause typing to ask ${aiModel.value}…`}</span>
                     : aiText.value
                       ? <InlineMessage />
-                      : "Thinking…"}
+                      : (
+                        <div class={styles.aiStatusBlock}>
+                          <div class={styles.aiStatusLine}>
+                            <span>{aiStatusMessage.value || "Thinking…"}</span>
+                            {aiElapsed.value > 0 && <span class={styles.aiElapsed}>{aiElapsed.value}s</span>}
+                          </div>
+                          {aiStatusDetail.value && (
+                            <div class={styles.aiReasoning}>{aiStatusDetail.value}</div>
+                          )}
+                          {aiElapsed.value >= 5 && !aiStatusDetail.value && (
+                            <div class={styles.aiReasoning}>Model is taking longer than usual…</div>
+                          )}
+                        </div>
+                      )}
               </div>
             </div>
           )}
@@ -353,7 +454,7 @@ const Launcher = () => {
           />
         )}
       </div>
-      <Flex align="center" gap="3" px="4" py="2" className={styles.footer}>
+      <Flex align="center" gap="3" px="3" py="1" className={styles.footer}>
         <Footer />
       </Flex>
     </div>

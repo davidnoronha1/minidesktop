@@ -1,5 +1,5 @@
 const std = @import("std");
-const sysinfo_mod = @import("../src/sysinfo/sysinfo.zig");
+const sysinfo_mod = @import("sysinfo");
 const Command = sysinfo_mod.Command;
 const Topic = sysinfo_mod.Topic;
 const Allocator = std.mem.Allocator;

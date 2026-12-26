@@ -212,6 +212,7 @@ def inline_answer():
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert self.headers["Authorization"] == "Bearer test"
             assert body["model"] == "lazy-test-model" and body["stream"]
+            assert body["chat_template_kwargs"] == {"enable_thinking": False}
             assert body["messages"][-1] == {"role": "user", "content": "render this?"}
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

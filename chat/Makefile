@@ -1,5 +1,4 @@
 ZIG ?= $(HOME)/.local/bin/zig
-OPTIMIZE ?= ReleaseSmall
 PRODUCTION ?= 0
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
@@ -9,40 +8,61 @@ DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 PROXY := $(AEROGEL_SRC)/zig-out/bin/md-layer-proxy
 
 ifeq ($(PRODUCTION),1)
+OPTIMIZE ?= ReleaseSmall
 BUILD_FLAGS := -Dproduction=true
 BUILD_UI_DEP := build-ui
 else
+OPTIMIZE ?= Debug
 BUILD_FLAGS := -Dproduction=false -Ddev-ui-dir=$(CURDIR)/dist
 BUILD_UI_DEP := $(if $(wildcard dist/index.html),,build-ui)
 endif
 
+include ../common.mk
+
 .PHONY: all build build-ui install uninstall run reload test clean watch
 
 all: build
+	$(call md_done,md-chat built)
 
-build-ui:
-	bun run build
+build-ui: | _md-banner
+	$(call md_step,UI,bun run build)
+	$(Q)bun run build
+	$(call md_done,md-chat UI built)
 
-build: $(BUILD_UI_DEP)
-	$(ZIG) build -Doptimize=$(OPTIMIZE) $(BUILD_FLAGS)
+build: $(BUILD_UI_DEP) | _md-banner
+	$(call md_step,Build,zig build -Doptimize=$(OPTIMIZE))
+	$(Q)$(ZIG) build -Doptimize=$(OPTIMIZE) $(BUILD_FLAGS)
+	$(call md_done,md-chat built)
 
-install: build
-	install -Dm755 $(BIN) $(BINDIR)/md-chat
+install: build | _md-banner
+	$(call md_step,Install,$(call md_tilde,$(BINDIR)/md-chat))
+	$(Q)install -Dm755 $(BIN) $(BINDIR)/md-chat
+	$(call md_done,md-chat installed)
 
-uninstall:
-	rm -f $(BINDIR)/md-chat
+uninstall: | _md-banner
+	$(call md_step,Uninstall,$(call md_tilde,$(BINDIR)/md-chat))
+	$(Q)rm -f $(BINDIR)/md-chat
+	$(call md_done,md-chat uninstalled)
 
-run: build
-	AEROGEL_LAYER_PROXY="$(PROXY)" AEROGEL_DAEMON="$(DAEMON)" ./$(BIN)
+run: build | _md-banner
+	$(call md_step,Run,./$(BIN))
+	$(Q)AEROGEL_LAYER_PROXY="$(PROXY)" AEROGEL_DAEMON="$(DAEMON)" ./$(BIN)
 
-reload: install
-	pkill -x md-chat || true
+reload: install | _md-banner
+	$(call md_step,Reload,stop md-chat (next launch uses new build))
+	$(Q)pkill -x md-chat || true
+	$(call md_done,md-chat reloaded)
 
-watch:
-	$(ZIG) build check --watch -fincremental
+watch: | _md-banner
+	$(call md_step,Watch,zig build check --watch -fincremental)
+	$(Q)$(ZIG) build check --watch -fincremental
 
-test: build-ui
-	$(ZIG) build test
+test: build-ui | _md-banner
+	$(call md_step,Test,zig build test)
+	$(Q)$(ZIG) build test
+	$(call md_done,md-chat tests passed)
 
-clean:
-	rm -rf zig-out .zig-cache dist
+clean: | _md-banner
+	$(call md_step,Clean,zig-out .zig-cache dist)
+	$(Q)rm -rf zig-out .zig-cache dist
+	$(call md_done,md-chat cleaned)

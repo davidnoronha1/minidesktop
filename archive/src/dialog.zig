@@ -7,25 +7,9 @@ const sz = @import("sevenzip.zig");
 
 /// Runs md-dialog, or zenity if there is none, and returns its exit code and output, which
 /// the caller frees with `zutil.freeSecret`. The error is FileNotFound if there is neither.
-fn run(allocator: std.mem.Allocator, args: []const []const u8) !struct { code: u8, out: []u8 } {
-    // Room for any answer from the start, so that a password isn't left behind in smaller buffers.
-    const limit = 8192;
-    const argv = try std.mem.concat(allocator, []const u8, &.{ &.{""}, args });
-    defer allocator.free(argv);
-    for ([_][]const u8{ "md-dialog", "zenity" }) |name| {
-        argv[0] = name;
-        const result = std.process.run(allocator, zutil.io, .{
-            .argv = argv,
-            .stdout_limit = .limited(limit),
-            .reserve_amount = limit,
-        }) catch |err| switch (err) {
-            error.FileNotFound => continue,
-            else => return err,
-        };
-        allocator.free(result.stderr);
-        return .{ .code = if (result.term == .exited) result.term.exited else 255, .out = result.stdout };
-    }
-    return error.FileNotFound;
+const desktop = @import("desktop_actions");
+fn run(allocator: std.mem.Allocator, args: []const []const u8) !desktop.Result {
+    return desktop.runDialog(allocator, zutil.io, &.{ "md-dialog", "zenity" }, args);
 }
 
 pub fn showError(allocator: std.mem.Allocator, title: []const u8, text: []const u8) void {
@@ -58,11 +42,7 @@ pub fn confirmQuestion(allocator: std.mem.Allocator, title: []const u8, text: []
 
 /// Asks for a folder. Null if cancelled.
 pub fn selectFolder(allocator: std.mem.Allocator, title: []const u8) ?[]u8 {
-    const res = run(allocator, &.{ "--file-selection", "--title", title, "--directory" }) catch return null;
-    defer allocator.free(res.out);
-    const path = std.mem.trimEnd(u8, res.out, "\r\n");
-    if (res.code != 0 or path.len == 0) return null;
-    return allocator.dupe(u8, path) catch null;
+    return desktop.pickFolder(allocator, zutil.io, title, &.{ .md_dialog, .zenity }, "/") catch null;
 }
 
 /// Shows `--forms` with one entry and one combo. Returns owned entry string and combo string, or null on cancel/unavailable.

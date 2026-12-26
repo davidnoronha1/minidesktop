@@ -1,5 +1,5 @@
 const std = @import("std");
-const devices = @import("../src/sysinfo/devices.zig");
+const devices = @import("sysinfo").devices;
 const Changes = devices.Changes;
 
 test "Changes.add picks out the subsystem" {

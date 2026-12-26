@@ -29,6 +29,15 @@ export const contentHeight = signal(0);
 const armed = signal("");
 export const leaving = signal(false);
 
+// Enable on-demand focus before the third press so the compositor can focus the game.
+const gameFocus = signal(false);
+let focusTimer = 0;
+export function gameKeyboard(mode: "prepare" | "play" | "off") {
+  clearTimeout(focusTimer);
+  gameFocus.value = mode !== "off";
+  if (mode === "prepare") focusTimer = window.setTimeout(() => gameKeyboard("off"), 800);
+}
+
 let leaveTimer = 0;
 let openTimer = 0;
 let closeTimer = 0;
@@ -151,7 +160,7 @@ export function watchPanels() {
     if (open && at && contentHeight.value) {
       // Measure at the animation's destination, including both borders.
       panel.show({ left: at.x, width: at.w, height: contentHeight.value + 2 });
-    } else if (open || armed.value) {
+    } else if (open || armed.value || gameFocus.value) {
       panel.prepare();
     } else {
       panel.hide();

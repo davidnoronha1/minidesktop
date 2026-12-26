@@ -26,31 +26,9 @@ pub fn build(b: *std.Build) void {
     exe_module.addOptions("build_options", build_opts);
     if (production) addUi(b, exe_module);
 
-    const dbus_headers = b.addTranslateC(.{
-        .root_source_file = b.path("src/dbus/libdbus.h"),
-        .target = target,
-        .optimize = optimize,
-    });
-    dbus_headers.linkSystemLibrary("dbus-1", .{});
-    const dbus = b.createModule(.{
-        .root_source_file = b.path("src/dbus/dbus.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    dbus.addImport("libdbus", dbus_headers.createModule());
-    exe_module.addImport("dbus", dbus);
-
-    // A module of its own, so it can't reach into the bar.
-    const sysinfo = b.createModule(.{
-        .root_source_file = b.path("src/sysinfo/sysinfo.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    });
-    sysinfo.addImport("aerogel", aerogel_dep.module("aerogel"));
-    sysinfo.addImport("dbus", dbus);
-    exe_module.addImport("sysinfo", sysinfo);
+    const shared = b.dependency("md_shared", .{ .target = target, .optimize = optimize });
+    const sysinfo = shared.module("sysinfo");
+    inline for (.{ "sysinfo", "tray", "niri" }) |name| exe_module.addImport(name, shared.module(name));
 
     const exe = b.addExecutable(.{
         .name = "md-bar",
@@ -91,9 +69,8 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         });
         module.addImport("aerogel", aerogel_dep.module("aerogel"));
-        // The sysinfo suite imports individual implementation files by path.
-        if (suite != .sysinfo) module.addImport("sysinfo", sysinfo);
-        module.addImport("dbus", dbus);
+        module.addImport("md-shared", shared.module("md-shared"));
+        inline for (.{ "dbus", "sysinfo", "tray", "niri" }) |name| module.addImport(name, shared.module(name));
         if (suite != .sysinfo) {
             const options = b.addOptions();
             options.addOption(TestSuite, "suite", suite);
@@ -118,7 +95,7 @@ pub fn build(b: *std.Build) void {
     }
 }
 
-/// Vite builds the page into dist/, which main.zig embeds.
+/// The UI build writes the page into dist/, which main.zig embeds.
 fn addUi(b: *std.Build, module: *std.Build.Module) void {
     for ([_][]const u8{ "index.html", "app.js", "app.css" }) |name| {
         module.addAnonymousImport(name, .{ .root_source_file = b.path(b.fmt("dist/{s}", .{name})) });

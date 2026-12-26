@@ -21,8 +21,9 @@ import {
 } from "./icons";
 import { Popout } from "./panels/Popout";
 import { PowerMenu } from "./PowerMenu";
+import { DinoRun } from "./DinoRun";
 import { RainbowCat } from "./RainbowCat";
-import { readout, shown, watchPanels } from "../../bar/src/popout";
+import { gameKeyboard, readout, shown, watchPanels } from "../../bar/src/popout";
 import styles from "./bar.module.css";
 import "../widget.css";
 import "./page.css";
@@ -52,7 +53,7 @@ function calendar(year: number, month: number) {
   return lines.join("\n");
 }
 
-function Clock({ onTripleClick }: { onTripleClick: () => void }) {
+function Clock({ onDate, onTime }: { onDate: () => void; onTime: () => void }) {
   const [now, setNow] = useState(() => new Date());
   const [shift, setShift] = useState(0);
   useEffect(() => {
@@ -64,15 +65,18 @@ function Clock({ onTripleClick }: { onTripleClick: () => void }) {
   return (
     <div
       class={styles.clock}
-      onClick={(event) => {
-        if (event.detail === 3) onTripleClick();
-      }}
       title={calendar(now.getFullYear(), now.getMonth() + shift)}
       onWheel={onWheel((dir) => setShift((n) => n + dir))}
       onMouseLeave={() => setShift(0)}
     >
-      <span class={styles.date}>{date}</span>
-      <span class={styles.time}>{time}</span>
+      <span class={styles.date} onClick={(e) => e.detail === 3 && onDate()}>{date}</span>
+      <span class={styles.time} onClick={(e) => {
+        if (e.detail === 2) gameKeyboard("prepare");
+        if (e.detail === 3) {
+          gameKeyboard("play");
+          onTime();
+        }
+      }}>{time}</span>
     </div>
   );
 }
@@ -357,6 +361,7 @@ function Battery() {
 }
 
 function App() {
+  const [playing, setPlaying] = useState(false);
   const [flying, setFlying] = useState(false);
   const [christmas, setChristmas] = useState(false);
   useEffect(() => {
@@ -373,7 +378,7 @@ function App() {
     <>
       <div class={styles.bar}>
         <div class={styles.left}>
-          <Item tone="subtle" title="Open app launcher" onClick={() => call("niri.launcher")}>
+          <Item tone="subtle" title="Open app launcher" onClick={() => call("shortcuts.launcher")}>
             <AppsIcon />
             <span>Apps</span>
           </Item>
@@ -388,7 +393,7 @@ function App() {
           <Workspaces />
           <Taskbar />
         </div>
-        <Clock onTripleClick={() => setFlying(true)} />
+        <Clock onDate={() => setFlying(true)} onTime={() => setPlaying(true)} />
         <div class={styles.right}>
           <Tray />
           <System />
@@ -404,13 +409,17 @@ function App() {
             className={styles.iconOnly}
             iconColor="var(--bar-muted)"
             aria-label="Power menu"
-            onClick={() => call("niri.power_menu")}
+            onClick={() => call("shortcuts.power_menu")}
           >
             <Glyph>
               <PowerIcon />
             </Glyph>
           </Item>
         </div>
+        {playing && <DinoRun onClose={() => {
+          gameKeyboard("off");
+          setPlaying(false);
+        }} />}
       </div>
       {flying && (
         <RainbowCat christmas={christmas} onFinish={() => {

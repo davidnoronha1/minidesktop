@@ -36,6 +36,7 @@ minidesktop/
   tests/     shared desktop tests and headless browser helpers
   viewers/   shared launcher and install rules for md-pdf and md-image-viewer
   wallpaper/ md-wallpaper: a cellular automaton as the wallpaper, drawn in Zig (no aerogel daemon)
+  lock/      md-lock: native Wayland session lock with a separate PAM worker
   archive/   md-archive: streaming archive library + FUSE mounts + Thunar integration (no aerogel)
   dialog/    md-dialog: tiny zenity-compatible dialogs (aerogel daemon windows)
   launch/    md-launch: applications, math and web searches from one input (aerogel daemon window)

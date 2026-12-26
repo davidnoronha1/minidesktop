@@ -1,7 +1,7 @@
 // Open files from launch grants, the browser pickers, drops or the recent list.
 
 import { ensurePermission } from "@aerogel/ui/storage";
-import { fileName, type LaunchFile } from "../../viewers/files";
+import { fileName, type LaunchFile } from "../../md-shared/ui/files";
 import { app, load, ready } from "./pdfjs";
 import { addRecent, getRecent } from "./recent";
 import { ask, dirty, doc, errorText, type ListedFile, name, showToast, start } from "./state";

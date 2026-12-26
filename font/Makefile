@@ -3,15 +3,22 @@ NAME := md-font
 .PHONY: all build test clean
 
 all: build
+	$(call md_done,$(NAME) built)
 
-build:
-	bun run build
+build: | _md-banner
+	$(call md_step,Build,bun run build)
+	$(Q)bun run build
+	$(call md_done,$(NAME) built)
 
 include $(CURDIR)/../viewers/app.mk
 
-test: build aerogel-build
-	bun run typecheck
-	AEROGEL_DAEMON="$(DAEMON)" $(PYTHON) ../viewers/test_launch.py font
+test: build aerogel-build | _md-banner
+	$(call md_step,Test,bun run typecheck && test_launch.py font)
+	$(Q)bun run typecheck
+	$(Q)AEROGEL_DAEMON="$(DAEMON)" $(PYTHON) ../viewers/test_launch.py font
+	$(call md_done,$(NAME) tests passed)
 
-clean:
-	rm -rf dist
+clean: | _md-banner
+	$(call md_step,Clean,dist)
+	$(Q)rm -rf dist
+	$(call md_done,$(NAME) cleaned)

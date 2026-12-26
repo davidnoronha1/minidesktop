@@ -1,16 +1,8 @@
 // What the bar and its panels share: the channels md-bar's capabilities publish, and calls to them.
 
-import { signal } from "@aerogel/ui/signals";
+import { follow } from "../../md-shared/ui/signals";
 
-// Missing under `bun run dev`, where there is no native side.
 const { aerogel } = window as any;
-
-/** Undefined until the first value arrives, and null when the computer has no such thing. */
-function follow(name: string) {
-  const value = signal<any>(undefined);
-  if (aerogel) new aerogel.Channel(name).onmessage = (event: MessageEvent) => (value.value = event.data);
-  return value;
-}
 
 // One signal per channel: each component reads only its own.
 export const state = {

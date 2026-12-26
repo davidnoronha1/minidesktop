@@ -1,5 +1,5 @@
 const std = @import("std");
-const nothing_earbuds = @import("../src/sysinfo/vendor/nothing_earbuds.zig");
+const nothing_earbuds = @import("sysinfo").nothing_earbuds;
 const parseReply = nothing_earbuds.parseReply;
 const request = nothing_earbuds.request;
 

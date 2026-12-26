@@ -1,0 +1,934 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tectonic Dither — Interactive Mouse Effects</title>
+<style>
+@font-face {
+  font-family: "Inter Local";
+  src: url("../../aerogel/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+}
+:root {
+  --valley: #141a18;
+  --panel: #1b2421;
+  --panel-hi: #24302c;
+  --line: #3a4a44;
+  --line-dim: #2a3732;
+  --bone: #ebefe8;
+  --muted: #93a39a;
+  --lichen: #94b39c;
+  --orange: #e3713c;
+  --amber: #e2b462;
+  --mono: "EnvyCodeR Nerd Font", "DejaVu Sans Mono", monospace;
+  --ui: "Inter Local", "DejaVu Sans", sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 1920px; height: 1080px; overflow: hidden;
+  background: var(--valley); color: var(--bone);
+  font-family: var(--ui); font-size: 14px;
+  user-select: none;
+}
+#wall {
+  position: absolute; inset: 0; width: 1920px; height: 1080px;
+  image-rendering: pixelated; cursor: crosshair;
+}
+#overlay {
+  position: absolute; inset: 0; width: 1920px; height: 1080px;
+  pointer-events: none;
+}
+svg.i {
+  width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* Top bar */
+.bar {
+  position: absolute; top: 10px; left: 14px; right: 14px; height: 38px;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  padding: 0 8px; z-index: 4;
+  background: rgba(24, 32, 29, 0.93);
+  border: 1px solid var(--line); border-radius: 3px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.42);
+  font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+.bar-left, .bar-right { display: flex; align-items: center; gap: 5px; }
+.bar-right { justify-content: flex-end; gap: 4px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 8px; border-radius: 2px;
+  color: var(--bone); white-space: nowrap;
+}
+.chip.apps {
+  background: var(--panel-hi); border: 1px solid var(--line);
+  font-family: var(--mono); font-size: 11.5px; letter-spacing: 0.06em;
+}
+.chip.ws {
+  width: 24px; justify-content: center; padding: 0;
+  font-family: var(--mono); font-size: 11.5px; color: var(--muted);
+}
+.chip.ws.active { background: var(--orange); color: #16100c; font-weight: 700; }
+.chip.win { color: var(--muted); padding: 0 9px; font-size: 12.5px; }
+.chip.win.active {
+  color: var(--bone); background: rgba(148,179,156,0.14);
+  border: 1px solid rgba(148,179,156,0.28);
+}
+.sep { width: 1px; height: 16px; background: var(--line-dim); margin: 0 3px; }
+.clock {
+  font-family: var(--mono); font-size: 12.5px; letter-spacing: 0.06em;
+  color: var(--bone); display: flex; align-items: center; gap: 8px;
+}
+.clock .tri {
+  width: 0; height: 0;
+  border-left: 5px solid transparent; border-right: 5px solid transparent;
+  border-bottom: 8px solid var(--orange);
+}
+.low { background: var(--orange); color: #16100c; font-weight: 700; }
+
+/* Terminal */
+.term {
+  position: absolute; left: 36px; top: 76px; width: 576px; bottom: 52px; z-index: 3;
+  display: flex; flex-direction: column;
+  background: rgba(20, 26, 24, 0.94);
+  border: 1px solid var(--line); border-radius: 3px;
+  box-shadow: 0 18px 46px rgba(0,0,0,0.52);
+}
+.term-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line-dim);
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--muted);
+}
+.term-head b { color: var(--orange); }
+.term pre {
+  padding: 19px 19px; font-family: var(--mono);
+  font-size: 12.3px; line-height: 1.56; white-space: pre; flex: 1; color: var(--bone);
+}
+.p { color: var(--lichen); }
+.d { color: var(--orange); }
+.y { color: var(--amber); }
+.m { color: #7e8f86; }
+.cur {
+  display: inline-block; width: 8px; height: 14px; vertical-align: -2px;
+  background: var(--orange);
+}
+.term-foot {
+  display: flex; justify-content: space-between;
+  padding: 7px 14px; border-top: 1px solid var(--line-dim);
+  background: var(--panel); font-family: var(--mono); font-size: 10.5px; color: var(--muted);
+}
+.state-dot {
+  display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  margin-right: 6px; vertical-align: 1px; background: var(--lichen);
+}
+.state-dot.live { background: var(--orange); box-shadow: 0 0 8px var(--orange); }
+
+/* Interactive Effect Switcher Plaque */
+.plaque {
+  position: absolute; left: 650px; top: 76px; width: 540px; z-index: 3;
+  background: rgba(21, 28, 25, 0.92);
+  border: 1px solid var(--line); border-radius: 3px;
+  padding: 16px 19px 15px;
+  box-shadow: 0 14px 36px rgba(0,0,0,0.46);
+}
+.plaque-kicker {
+  display: flex; justify-content: space-between;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--orange); margin-bottom: 5px;
+}
+.plaque h1 {
+  font-size: 26px; font-weight: 600; letter-spacing: -0.02em; color: var(--bone);
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+}
+.plaque h1 span {
+  font-family: var(--mono); font-size: 11px; font-weight: 500;
+  color: var(--lichen); letter-spacing: 0.08em;
+}
+.plaque p {
+  margin-top: 7px; font-size: 13px; line-height: 1.44; color: #b8c6be;
+}
+.mode-bar {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+  margin-top: 13px;
+}
+.mode-btn {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 8px 10px; border: 1px solid var(--line-dim); border-radius: 2px;
+  background: rgba(16, 22, 20, 0.85); color: var(--muted);
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em;
+  cursor: pointer; text-align: left;
+  transition: border-color 120ms, background 120ms, color 120ms;
+}
+.mode-btn small { font-size: 9.5px; color: #6e8076; letter-spacing: 0.04em; }
+.mode-btn:hover { border-color: var(--lichen); color: var(--bone); }
+.mode-btn.active {
+  background: #27352f; border-color: var(--orange); color: var(--bone);
+  box-shadow: inset 0 2px 0 var(--orange);
+}
+.mode-btn.active small { color: var(--orange); }
+
+/* Right status badge */
+.coord {
+  position: absolute; right: 36px; top: 76px; z-index: 3;
+  font-family: var(--mono); font-size: 11px; letter-spacing: 0.09em;
+  color: var(--bone); text-align: right; line-height: 1.65;
+  background: rgba(20,26,24,0.88); border: 1px solid var(--line);
+  padding: 9px 13px; border-radius: 3px;
+}
+.coord b { color: var(--orange); }
+.coord .dim { color: var(--muted); }
+
+/* Popout */
+.pop {
+  position: absolute; left: 1236px; top: 56px; width: 326px; z-index: 3;
+  background: rgba(23, 31, 28, 0.96);
+  border: 1px solid var(--line); border-radius: 3px;
+  box-shadow: 0 18px 42px rgba(0,0,0,0.56);
+}
+.pop-head {
+  display: flex; justify-content: space-between;
+  padding: 8px 14px; background: var(--panel-hi);
+  border-bottom: 1px solid var(--line-dim);
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.13em;
+  text-transform: uppercase; color: var(--bone);
+}
+.pop-head span:last-child { color: var(--orange); }
+.pop-body { padding: 11px 14px; display: grid; gap: 9px; }
+.gauge { display: grid; grid-template-columns: 74px 1fr 48px; align-items: center; gap: 10px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.gauge b { text-align: right; color: var(--bone); }
+.bar-track { height: 7px; background: #101614; border: 1px solid var(--line-dim); position: relative; }
+.bar-track i { position: absolute; inset: 0 auto 0 0; background: var(--lichen); }
+.bar-track i.warn { background: var(--orange); }
+
+/* Elevation profile widget (bottom center) */
+.profile-card {
+  position: absolute; left: 650px; bottom: 52px; width: 650px; z-index: 3;
+  background: rgba(21, 28, 25, 0.94);
+  border: 1px solid var(--line); border-radius: 3px;
+  padding: 12px 16px 13px;
+  box-shadow: 0 18px 42px rgba(0,0,0,0.54);
+}
+.prof-head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--muted); margin-bottom: 8px;
+}
+.prof-head b { color: var(--orange); }
+#profile {
+  display: block; width: 100%; height: 92px;
+  background: rgba(14, 19, 17, 0.9); border: 1px solid var(--line-dim);
+}
+.prof-foot {
+  display: flex; justify-content: space-between; margin-top: 8px;
+  font-family: var(--mono); font-size: 10.5px; color: var(--muted);
+}
+.prof-foot span b { color: var(--bone); font-weight: 500; }
+
+/* Notifications */
+.notices {
+  position: absolute; right: 36px; bottom: 52px; width: 356px; z-index: 3;
+  display: grid; gap: 11px;
+}
+.notice {
+  background: rgba(22, 30, 27, 0.95);
+  border: 1px solid var(--line); border-left: 3px solid var(--lichen);
+  border-radius: 3px; padding: 10px 14px 11px;
+  box-shadow: 0 12px 30px rgba(0,0,0,0.48);
+}
+.notice.accent { border-left-color: var(--orange); }
+.notice-head {
+  display: flex; justify-content: space-between;
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em;
+  color: var(--lichen); margin-bottom: 4px;
+}
+.accent .notice-head { color: var(--orange); }
+.notice h3 { font-size: 13.5px; font-weight: 600; margin-bottom: 2px; }
+.notice p { font-size: 12px; color: #b5c3ba; line-height: 1.38; }
+
+.hint {
+  position: absolute; left: 650px; top: 268px; z-index: 3;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em;
+  color: var(--muted); display: flex; gap: 14px;
+  padding: 5px 10px; background: rgba(20,26,24,0.82);
+  border: 1px solid var(--line-dim); border-radius: 2px;
+}
+.hint kbd {
+  color: var(--orange); font-family: inherit; font-weight: 700;
+}
+</style>
+</head>
+<body>
+<canvas id="wall" width="1920" height="1080"></canvas>
+<canvas id="overlay" width="1920" height="1080"></canvas>
+
+<header class="bar">
+  <div class="bar-left">
+    <span class="chip apps">APPS</span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></span>
+    <span class="sep"></span>
+    <span class="chip ws active">01</span>
+    <span class="chip ws">02</span>
+    <span class="chip ws">03</span>
+    <span class="chip ws">04</span>
+    <span class="sep"></span>
+    <span class="chip win active">foot — md-wallpaper</span>
+    <span class="chip win">Chromium</span>
+  </div>
+  <div class="clock"><span class="tri"></span>FRI 25 DEC &ensp;15:30</div>
+  <div class="bar-right">
+    <span class="chip" id="bar-cpu">CPU 06%</span>
+    <span class="chip">MEM 29%</span>
+    <span class="chip">VRAM 11%</span>
+    <span class="sep"></span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="1.5"/><circle cx="19" cy="5" r="1.5"/><circle cx="5" cy="19" r="1.5"/><circle cx="19" cy="19" r="1.5"/></svg></span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg></span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 010 7"/></svg>40%</span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>68%</span>
+    <span class="chip low">14%</span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 11-12.73 0"/><path d="M12 2v10"/></svg></span>
+  </div>
+</header>
+
+<div class="coord">
+  <b id="hud-elev">▲ 1,842 m</b><br>
+  <span id="hud-coord">N 46.84° · E 08.12°</span><br>
+  <span class="dim" id="hud-mode">HYBRID .STILL / POINTER</span>
+</div>
+
+<section class="term">
+  <div class="term-head">
+    <span><b>TRK-04</b> · INTERACTIVE PROTO</span>
+    <span>wl_pointer + DAMAGE</span>
+  </div>
+  <pre><span class="p">david@niri</span> <span class="y">~/.../wallpaper</span> <span class="m">$</span> git diff --stat
+<span class="m">wallpaper/src/main.zig  |  bind wl_seat → wl_pointer</span>
+<span class="m">wallpaper/src/draw.zig  |  onPointer() + dirtyRect</span>
+
+<span class="m">// Keep idle cost at 0%: only redraw inside the</span>
+<span class="m">// cursor's bounding box, then return .still once</span>
+<span class="m">// the elevation bump or ripple finishes settling.</span>
+<span class="p">pub fn</span> heightAt(x: f32, y: f32, p: Pointer) f32 {
+    <span class="p">var</span> h = base_field(x, y);
+    <span class="p">const</span> d2 = dist2(x, y, p.x, p.y);
+    <span class="p">if</span> (d2 &lt; radius * radius) {
+        <span class="m">// Gauss bump lifts (or Shift carves) isolines</span>
+        h += p.lift * @exp(-d2 / (2.0 * sigma * sigma));
+    }
+    <span class="p">for</span> (ripples) |r| {
+        <span class="p">const</span> d = @sqrt(dist2(x, y, r.x, r.y)) - r.rad;
+        h += r.amp * @sin(d * 0.11) * @exp(-d * d / 2600);
+    }
+    <span class="p">return</span> std.math.clamp(h, 0.0, 0.999);
+}
+
+<span class="m">// Only tell compositor the touched rectangle changed</span>
+<span class="d">wl_surface.damage_buffer</span>(dirty.x, dirty.y, dirty.w, dirty.h);
+<span class="p">return if</span> (settled) <span class="y">.still</span> <span class="p">else</span> .{ .after = 1.0 / 60.0 };
+
+<span class="p">david@niri</span> <span class="y">~/.../wallpaper</span> <span class="m">$</span> <span class="cur"></span></pre>
+  <div class="term-foot">
+    <span><span class="state-dot live" id="state-dot"></span><span id="state-label">ACTIVE · DIRTY RECT 520×520</span></span>
+    <span id="state-fps">60 FPS → .STILL ON IDLE</span>
+  </div>
+</section>
+
+<aside class="plaque">
+  <div class="plaque-kicker"><span>TECTONIC DITHER · MOUSE EFFECTS</span><span>CLICK OR HOVER MAP</span></div>
+  <h1>Interactive Relief <span id="effect-badge">MODE: LENS</span></h1>
+  <p id="effect-desc">Move the pointer across the bare map to push the terrain upward like a rubber relief model. Isolines flow around the cursor in real time; clicking fires a seismic contour ripple, and resting drops back to <strong>0% CPU</strong>.</p>
+  <div class="mode-bar">
+    <button class="mode-btn active" data-mode="lens"><span>1 · LENS</span><small>raise / carve</small></button>
+    <button class="mode-btn" data-mode="ripple"><span>2 · RIPPLE</span><small>seismic wave</small></button>
+    <button class="mode-btn" data-mode="lamp"><span>3 · LAMP</span><small>survey beam</small></button>
+    <button class="mode-btn" data-mode="route"><span>4 · ROUTE</span><small>trail profile</small></button>
+  </div>
+</aside>
+
+<div class="hint">
+  <span><kbd>MOVE</kbd> interact</span>
+  <span><kbd>CLICK</kbd> ripple</span>
+  <span><kbd>SHIFT</kbd> carve valley</span>
+  <span><kbd>D</kbd> dirty rect</span>
+  <span><kbd>1-4</kbd> mode</span>
+</div>
+
+<section class="pop">
+  <div class="pop-head"><span>FIELD MONITOR</span><span id="pop-state">REACTIVE</span></div>
+  <div class="pop-body">
+    <div class="gauge"><span>CPU IDLE</span><div class="bar-track"><i style="width:4%"></i></div><b>0.0%</b></div>
+    <div class="gauge"><span>CPU MOVE</span><div class="bar-track"><i class="warn" id="g-cpu" style="width:12%"></i></div><b id="g-cpu-txt">1.8%</b></div>
+    <div class="gauge"><span>DAMAGE</span><div class="bar-track"><i id="g-dmg" style="width:14%"></i></div><b id="g-dmg-txt">14%</b></div>
+    <div class="gauge"><span>ELEV</span><div class="bar-track"><i style="width:72%" id="g-elev"></i></div><b id="g-elev-txt">1,734m</b></div>
+  </div>
+</section>
+
+<section class="profile-card">
+  <div class="prof-head">
+    <span id="prof-title">LIVE ELEVATION CROSS-SECTION · CURSOR SLICE</span>
+    <b id="prof-stat">MIN 812m · MAX 1,924m · +112m Δ</b>
+  </div>
+  <canvas id="profile" width="618" height="92"></canvas>
+  <div class="prof-foot">
+    <span><b id="prof-left">LOCAL DAMAGE BOX:</b> <span id="prof-dirty">520×520 px (13% of screen)</span></span>
+    <span>PRESS <b>D</b> TO TOGGLE OVERLAY</span>
+  </div>
+</section>
+
+<div class="notices">
+  <div class="notice accent">
+    <div class="notice-head"><span>WAYLAND · WL_POINTER</span><span>HYBRID</span></div>
+    <h3>Zero idle cost preserved</h3>
+    <p>When windows cover the desktop or the cursor leaves the wallpaper, <code>wl_pointer.leave</code> lets effects settle and return <code>.still</code>.</p>
+  </div>
+  <div class="notice">
+    <div class="notice-head"><span>MD-WALLPAPER</span><span>PROTOTYPE</span></div>
+    <h3>Scoped buffer damage</h3>
+    <p>Only the pixels inside the active lens, ripple, or lamp radius are redrawn and passed to <code>damage_buffer</code>.</p>
+  </div>
+</div>
+
+<script>
+const wall = document.getElementById("wall");
+const ctx = wall.getContext("2d");
+const ov = document.getElementById("overlay");
+const octx = ov.getContext("2d");
+const prof = document.getElementById("profile");
+const pctx = prof.getContext("2d");
+
+const W = 1920, H = 1080;
+const S = 2;
+const SW = W / S, SH = H / S;
+
+const bayer4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+];
+
+const bands = [
+  [0x11, 0x17, 0x15],
+  [0x15, 0x1d, 0x1a],
+  [0x1a, 0x24, 0x20],
+  [0x20, 0x2c, 0x27],
+  [0x27, 0x36, 0x2f],
+  [0x30, 0x41, 0x38],
+  [0x39, 0x4d, 0x42],
+  [0x44, 0x5b, 0x4d],
+  [0x53, 0x6d, 0x5c],
+  [0x66, 0x82, 0x6e],
+];
+const LEVELS = 10;
+
+// Precompute static base heightfield once at half-res (960x540)
+const base = new Float32Array(SW * SH);
+function computeBase(x, y) {
+  const nx = (x - 1340) / 520;
+  const ny = (y - 590) / 420;
+  const p1 = Math.exp(-((nx + 0.08) ** 2 * 1.65 + (ny + 0.02) ** 2 * 2.15)) * 0.58;
+  const p2 = Math.exp(-((nx - 0.72) ** 2 * 2.2 + (ny + 0.05) ** 2 * 1.95)) * 0.48;
+  const p3 = Math.exp(-((nx + 1.45) ** 2 * 0.9 + (ny - 0.35) ** 2 * 1.2)) * 0.36;
+  const u = x * 0.0042, v = y * 0.0042;
+  const ridge =
+    0.14 * Math.sin(u * 1.3 + v * 0.8 + 0.4 * Math.cos(u * 2.1 - v * 1.7)) +
+    0.08 * Math.sin(u * 2.8 - v * 2.4 + 0.9) +
+    0.038 * Math.cos(u * 5.3 + v * 4.7) +
+    0.02 * Math.sin(u * 9.1 - v * 7.3);
+  return Math.max(0, Math.min(0.76, p1 + p2 + p3 + ridge * 0.82 + 0.14));
+}
+for (let y = 0; y < SH; y++) {
+  for (let x = 0; x < SW; x++) base[y * SW + x] = computeBase(x * S, y * S);
+}
+
+// URL query parameter lets headless Chromium snapshot each mode cleanly
+const params = new URLSearchParams(location.search);
+let mode = params.get("mode") || "lens";
+let showDirty = params.get("dirty") !== "0";
+if (mode === "lamp" || mode === "route") showDirty = params.get("dirty") === "1";
+
+const modeInfo = {
+  lens: {
+    badge: "MODE: LENS",
+    desc: "Move the pointer across the bare map to push terrain upward like a rubber relief model (hold <strong>Shift</strong> to carve). Contour isolines flow outward in real time; click to send a seismic ripple.",
+    cpu: "1.8%", cpuW: "12%", dmg: "13%", dmgW: "13%",
+    dirtyTxt: "520×520 px (13% of screen)",
+  },
+  ripple: {
+    badge: "MODE: RIPPLE",
+    desc: "Clicking anywhere sends a damped concentric seismic wave across the mountain range. Real Bayer-dithered isolines bend with the wave and a faint orange wavefront marks the peak.",
+    cpu: "2.4%", cpuW: "18%", dmg: "21%", dmgW: "21%",
+    dirtyTxt: "660×660 px (21% of screen)",
+  },
+  lamp: {
+    badge: "MODE: LAMP",
+    desc: "The range rests in quiet low-contrast slate while the cursor carries a warm survey lamp that reveals hidden Bayer contours, elevation ticks, and ridge lines—zero heightfield recompute.",
+    cpu: "0.9%", cpuW: "7%", dmg: "11%", dmgW: "11%",
+    dirtyTxt: "480×480 px (11% of screen)",
+  },
+  route: {
+    badge: "MODE: ROUTE",
+    desc: "Hover or drag across the terrain to plot a dashed trig-point orange hiking route with automatic waypoint elevation labels and a live cross-section profile below.",
+    cpu: "0.3%", cpuW: "4%", dmg: "4%", dmgW: "4%",
+    dirtyTxt: "vector trail overlay only",
+  },
+};
+
+// State
+let pointer = { x: 1335, y: 560, inside: true, shift: false };
+let ripples = [];
+let routePts = [];
+let liveUser = false;
+
+function seedDemoForMode(m) {
+  ripples = [];
+  routePts = [];
+  if (m === "lens") {
+    pointer = { x: 1345, y: 585, inside: true, shift: false };
+    ripples = [{ x: 1345, y: 585, rad: 185, amp: 0.14 }];
+  } else if (m === "ripple") {
+    pointer = { x: 1365, y: 590, inside: true, shift: false };
+    ripples = [
+      { x: 1365, y: 590, rad: 135, amp: 0.21 },
+      { x: 1365, y: 590, rad: 265, amp: 0.10 },
+      { x: 1620, y: 470, rad: 95, amp: 0.13 },
+    ];
+  } else if (m === "lamp") {
+    pointer = { x: 1360, y: 590, inside: true, shift: false };
+  } else if (m === "route") {
+    pointer = { x: 1655, y: 470, inside: true, shift: false };
+    routePts = [
+      { x: 740, y: 695 }, { x: 840, y: 650 }, { x: 955, y: 622 },
+      { x: 1085, y: 595 }, { x: 1190, y: 558 }, { x: 1315, y: 572 },
+      { x: 1435, y: 530 }, { x: 1550, y: 505 }, { x: 1655, y: 470 },
+    ];
+  }
+}
+seedDemoForMode(mode);
+
+const img = ctx.createImageData(W, H);
+const data = img.data;
+const field = new Float32Array(SW * SH);
+
+function elevMeters(h) { return Math.round(620 + h * 1480); }
+function sampleElev(px, py) {
+  const sx = Math.max(0, Math.min(SW - 1, Math.floor(px / S)));
+  const sy = Math.max(0, Math.min(SH - 1, Math.floor(py / S)));
+  return field[sy * SW + sx];
+}
+
+function updateField() {
+  const px = pointer.x / S, py = pointer.y / S;
+  const doLens = mode === "lens" && pointer.inside;
+  const sigma2 = 2 * 56 * 56;
+  const maxR2 = 135 * 135;
+  const lift = pointer.shift ? -0.34 : 0.30;
+
+  for (let y = 0; y < SH; y++) {
+    const dy = y - py;
+    const rowOff = y * SW;
+    for (let x = 0; x < SW; x++) {
+      let h = base[rowOff + x];
+      if (doLens) {
+        const dx = x - px;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < maxR2) h += lift * Math.exp(-d2 / sigma2);
+      }
+      if (ripples.length) {
+        for (let i = 0; i < ripples.length; i++) {
+          const r = ripples[i];
+          const rdx = x - r.x / S, rdy = y - r.y / S;
+          const dist = Math.sqrt(rdx * rdx + rdy * rdy);
+          const diff = dist - r.rad / S;
+          if (Math.abs(diff) < 55) {
+            h += r.amp * Math.sin(diff * 0.21) * Math.exp(-(diff * diff) / 340);
+          }
+        }
+      }
+      field[rowOff + x] = h < 0 ? 0 : (h > 0.999 ? 0.999 : h);
+    }
+  }
+}
+
+function renderWall() {
+  updateField();
+  const isLamp = mode === "lamp";
+  const lpx = pointer.x, lpy = pointer.y;
+  const lampR = 290;
+
+  for (let y = 0; y < SH; y++) {
+    const rowOff = y * SW;
+    for (let x = 0; x < SW; x++) {
+      const h = field[rowOff + x];
+      const scaled = h * (LEVELS - 1);
+      const bi = scaled | 0;
+      const frac = scaled - bi;
+      const hr = x + 1 < SW ? field[rowOff + x + 1] : h;
+      const hd = y + 1 < SH ? field[rowOff + SW + x] : h;
+      const bR = (hr * (LEVELS - 1)) | 0;
+      const bD = (hd * (LEVELS - 1)) | 0;
+      const isLine = bi !== bR || bi !== bD;
+      const isMajor = isLine && (Math.max(bi, bR, bD) % 3 === 0);
+
+      let cr, cg, cb;
+      if (isMajor) { cr = 0xc6; cg = 0xd7; cb = 0xc2; }
+      else if (isLine) { cr = 0x50; cg = 0x6b; cb = 0x5c; }
+      else {
+        const thresh = (bayer4[y & 3][x & 3] + 0.5) / 16;
+        const pick = Math.min(LEVELS - 1, bi + (frac > thresh ? 1 : 0));
+        const b = bands[pick];
+        cr = b[0]; cg = b[1]; cb = b[2];
+      }
+
+      if (!isLine && (x * S) % 120 === 0 && (y * S) % 120 === 0) {
+        cr = 0x63; cg = 0x7b; cb = 0x6d;
+      }
+
+      if (isLamp) {
+        const dx = x * S - lpx, dy = y * S - lpy;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        const t = Math.max(0, 1 - d / lampR);
+        const glow = t * t * (3 - 2 * t);
+        // Dark quiet slate outside beam, warm amber-lit relief inside beam
+        const baseDim = isMajor ? 0.30 : (isLine ? 0.18 : 0.48);
+        const lum = baseDim + glow * (1.28 - baseDim);
+        cr = Math.min(255, cr * lum + glow * (isMajor ? 48 : 26));
+        cg = Math.min(255, cg * lum + glow * (isMajor ? 22 : 10));
+        cb = Math.min(255, cb * lum - glow * 10);
+        if (cb < 0) cb = 0;
+      }
+
+      for (let dy = 0; dy < S; dy++) {
+        const baseY = (y * S + dy) * W;
+        for (let dx = 0; dx < S; dx++) {
+          const o = (baseY + x * S + dx) * 4;
+          data[o] = cr; data[o + 1] = cg; data[o + 2] = cb; data[o + 3] = 255;
+        }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function renderOverlay() {
+  octx.clearRect(0, 0, W, H);
+  const px = pointer.x, py = pointer.y;
+
+  // Ripple wavefront accents
+  for (const r of ripples) {
+    const alpha = Math.min(0.65, Math.max(0.08, r.amp * 3.1));
+    octx.strokeStyle = `rgba(227, 113, 60, ${alpha.toFixed(3)})`;
+    octx.lineWidth = 1.6;
+    octx.setLineDash([7, 5]);
+    octx.beginPath();
+    octx.arc(r.x, r.y, r.rad, 0, Math.PI * 2);
+    octx.stroke();
+    octx.setLineDash([]);
+  }
+
+  // Optional debug damage_buffer rectangle
+  if (showDirty && (mode === "lens" || mode === "ripple" || mode === "lamp")) {
+    const half = mode === "ripple" ? 320 : (mode === "lamp" ? 245 : 260);
+    const rx = Math.max(620, Math.min(W - half * 2 - 10, px - half));
+    const ry = Math.max(60, Math.min(H - half * 2 - 10, py - half));
+    octx.strokeStyle = "rgba(148, 179, 156, 0.55)";
+    octx.lineWidth = 1.2;
+    octx.setLineDash([5, 5]);
+    octx.strokeRect(rx + 0.5, ry + 0.5, half * 2, half * 2);
+    octx.setLineDash([]);
+    // Corner brackets
+    const b = 12;
+    octx.strokeStyle = "#e3713c";
+    octx.lineWidth = 2;
+    for (const [cx, cy, sx, sy] of [
+      [rx, ry, 1, 1], [rx + half * 2, ry, -1, 1],
+      [rx, ry + half * 2, 1, -1], [rx + half * 2, ry + half * 2, -1, -1]
+    ]) {
+      octx.beginPath();
+      octx.moveTo(cx, cy + sy * b); octx.lineTo(cx, cy); octx.lineTo(cx + sx * b, cy);
+      octx.stroke();
+    }
+    octx.fillStyle = "rgba(20, 26, 24, 0.88)";
+    octx.fillRect(rx + 8, ry + 8, 224, 22);
+    octx.font = '11px "EnvyCodeR Nerd Font", "DejaVu Sans Mono", monospace';
+    octx.fillStyle = "#94b39c";
+    octx.fillText(`damage_buffer ${half * 2}×${half * 2}px`, rx + 16, ry + 23);
+  }
+
+  // Lamp ring
+  if (mode === "lamp") {
+    octx.strokeStyle = "rgba(226, 180, 98, 0.45)";
+    octx.lineWidth = 1;
+    octx.setLineDash([4, 6]);
+    octx.beginPath();
+    octx.arc(px, py, 240, 0, Math.PI * 2);
+    octx.stroke();
+    octx.setLineDash([]);
+  }
+
+  // Route mode: dashed orange hiking path + waypoint elevations
+  if (mode === "route" && routePts.length > 1) {
+    octx.strokeStyle = "#141a18";
+    octx.lineWidth = 5;
+    octx.lineCap = "round";
+    octx.lineJoin = "round";
+    octx.beginPath();
+    routePts.forEach((p, i) => i ? octx.lineTo(p.x, p.y) : octx.moveTo(p.x, p.y));
+    octx.stroke();
+
+    octx.strokeStyle = "#e3713c";
+    octx.lineWidth = 2.6;
+    octx.setLineDash([10, 7]);
+    octx.beginPath();
+    routePts.forEach((p, i) => i ? octx.lineTo(p.x, p.y) : octx.moveTo(p.x, p.y));
+    octx.stroke();
+    octx.setLineDash([]);
+
+    routePts.forEach((p, i) => {
+      const isEnd = i === 0 || i === routePts.length - 1;
+      octx.fillStyle = isEnd ? "#e3713c" : "#ebefe8";
+      octx.strokeStyle = "#141a18";
+      octx.lineWidth = 2;
+      octx.beginPath();
+      octx.arc(p.x, p.y, isEnd ? 6.5 : 4, 0, Math.PI * 2);
+      octx.fill(); octx.stroke();
+      if (isEnd || i === 4) {
+        const m = elevMeters(sampleElev(p.x, p.y));
+        const isLast = i === routePts.length - 1;
+        const lbl = i === 0 ? `START ${m}m` : (isLast ? `CAMP ${m}m` : `PASS ${m}m`);
+        const lx = isLast ? p.x - 124 : p.x + 10;
+        const ly = isLast ? p.y + 18 : p.y - 24;
+        octx.fillStyle = "rgba(20, 26, 24, 0.92)";
+        octx.fillRect(lx, ly, 114, 21);
+        octx.strokeStyle = "#e3713c";
+        octx.lineWidth = 1;
+        octx.strokeRect(lx + 0.5, ly + 0.5, 113, 20);
+        octx.font = '700 10.5px "EnvyCodeR Nerd Font", "DejaVu Sans Mono", monospace';
+        octx.fillStyle = "#ebefe8";
+        octx.fillText(lbl, lx + 7, ly + 14);
+      }
+    });
+  }
+
+  // Cursor survey reticle + live elevation tooltip
+  if (pointer.inside) {
+    const h = sampleElev(px, py);
+    const elev = elevMeters(h);
+    const lat = (46.50 + (1 - py / H) * 0.68).toFixed(2);
+    const lon = (7.75 + (px / W) * 0.85).toFixed(2);
+
+    octx.strokeStyle = "#e3713c";
+    octx.lineWidth = 1.5;
+    octx.beginPath();
+    octx.arc(px, py, mode === "lens" ? 20 : 12, 0, Math.PI * 2);
+    octx.stroke();
+    octx.beginPath();
+    octx.moveTo(px - 28, py); octx.lineTo(px - 8, py);
+    octx.moveTo(px + 8, py); octx.lineTo(px + 28, py);
+    octx.moveTo(px, py - 28); octx.lineTo(px, py - 8);
+    octx.moveTo(px, py + 8); octx.lineTo(px, py + 28);
+    octx.stroke();
+
+    // Small fake mouse arrow cursor pointing right into the reticle for static screenshot clarity
+    if (!liveUser) {
+      octx.save();
+      octx.translate(px, py);
+      octx.fillStyle = "#ebefe8";
+      octx.strokeStyle = "#141a18";
+      octx.lineWidth = 2;
+      octx.beginPath();
+      octx.moveTo(0, 0); octx.lineTo(0, 21); octx.lineTo(5.5, 16);
+      octx.lineTo(9.5, 24); octx.lineTo(13, 22); octx.lineTo(9, 14.5);
+      octx.lineTo(15.5, 14); octx.closePath();
+      octx.fill(); octx.stroke();
+      octx.restore();
+    }
+
+    // Crisp elevation readout card beside cursor
+    const tx = px + 32 > W - 190 ? px - 198 : px + 32;
+    const ty = py - 52;
+    octx.fillStyle = "rgba(20, 26, 24, 0.94)";
+    octx.strokeStyle = "#e3713c";
+    octx.lineWidth = 1.2;
+    octx.fillRect(tx, ty, 164, 44);
+    octx.strokeRect(tx + 0.5, ty + 0.5, 163, 43);
+    octx.font = '700 13px "EnvyCodeR Nerd Font", "DejaVu Sans Mono", monospace';
+    octx.fillStyle = "#ebefe8";
+    const liftLbl = mode === "lens" ? (pointer.shift ? "−CARVE" : "+LIFT") : mode.toUpperCase();
+    octx.fillText(`▲ ${elev.toLocaleString()} m`, tx + 10, ty + 18);
+    octx.font = '10px "EnvyCodeR Nerd Font", "DejaVu Sans Mono", monospace';
+    octx.fillStyle = "#e3713c";
+    octx.fillText(liftLbl, tx + 114, ty + 17);
+    octx.fillStyle = "#94b39c";
+    octx.fillText(`${lat}°N · ${lon}°E`, tx + 10, ty + 35);
+
+    document.getElementById("hud-elev").textContent = `▲ ${elev.toLocaleString()} m`;
+    document.getElementById("hud-coord").textContent = `N ${lat}° · E ${lon}°`;
+    document.getElementById("g-elev-txt").textContent = `${elev.toLocaleString()}m`;
+    document.getElementById("g-elev").style.width = `${Math.round(h * 100)}%`;
+  }
+}
+
+function renderProfile() {
+  const pw = prof.width, ph = prof.height;
+  pctx.clearRect(0, 0, pw, ph);
+
+  // Grid lines
+  pctx.strokeStyle = "rgba(58, 74, 68, 0.45)";
+  pctx.lineWidth = 1;
+  for (let y = 18; y < ph; y += 22) {
+    pctx.beginPath(); pctx.moveTo(0, y + 0.5); pctx.lineTo(pw, y + 0.5); pctx.stroke();
+  }
+
+  const samples = 96;
+  const vals = [];
+  let minE = 9999, maxE = 0;
+
+  if (mode === "route" && routePts.length > 1) {
+    for (let i = 0; i < samples; i++) {
+      const t = (i / (samples - 1)) * (routePts.length - 1);
+      const i0 = Math.floor(t), i1 = Math.min(routePts.length - 1, i0 + 1), f = t - i0;
+      const sx = routePts[i0].x + (routePts[i1].x - routePts[i0].x) * f;
+      const sy = routePts[i0].y + (routePts[i1].y - routePts[i0].y) * f;
+      const e = elevMeters(sampleElev(sx, sy));
+      vals.push(e);
+      if (e < minE) minE = e; if (e > maxE) maxE = e;
+    }
+    document.getElementById("prof-title").textContent = "HIKING ROUTE ELEVATION PROFILE · 9 WAYPOINTS";
+  } else {
+    // Horizontal cross-section passing right through the cursor!
+    for (let i = 0; i < samples; i++) {
+      const sx = 640 + (i / (samples - 1)) * 1240;
+      const e = elevMeters(sampleElev(sx, pointer.y));
+      vals.push(e);
+      if (e < minE) minE = e; if (e > maxE) maxE = e;
+    }
+    document.getElementById("prof-title").textContent = `LIVE ELEVATION CROSS-SECTION · Y = ${Math.round(pointer.y)} px`;
+  }
+
+  const span = Math.max(200, maxE - minE);
+  pctx.beginPath();
+  vals.forEach((e, i) => {
+    const x = (i / (samples - 1)) * pw;
+    const y = ph - 10 - ((e - minE) / span) * (ph - 24);
+    i ? pctx.lineTo(x, y) : pctx.moveTo(x, y);
+  });
+  pctx.strokeStyle = "#94b39c";
+  pctx.lineWidth = 2;
+  pctx.stroke();
+
+  pctx.lineTo(pw, ph); pctx.lineTo(0, ph); pctx.closePath();
+  const grad = pctx.createLinearGradient(0, 0, 0, ph);
+  grad.addColorStop(0, "rgba(148, 179, 156, 0.32)");
+  grad.addColorStop(1, "rgba(20, 26, 24, 0.02)");
+  pctx.fillStyle = grad;
+  pctx.fill();
+
+  // Cursor marker on horizontal slice
+  if (mode !== "route") {
+    const cx = Math.max(0, Math.min(pw, ((pointer.x - 640) / 1240) * pw));
+    const ce = elevMeters(sampleElev(pointer.x, pointer.y));
+    const cy = ph - 10 - ((ce - minE) / span) * (ph - 24);
+    pctx.strokeStyle = "#e3713c";
+    pctx.lineWidth = 1.2;
+    pctx.setLineDash([3, 3]);
+    pctx.beginPath(); pctx.moveTo(cx, 0); pctx.lineTo(cx, ph); pctx.stroke();
+    pctx.setLineDash([]);
+    pctx.fillStyle = "#e3713c";
+    pctx.beginPath(); pctx.arc(cx, cy, 4, 0, Math.PI * 2); pctx.fill();
+  }
+
+  document.getElementById("prof-stat").textContent = `MIN ${minE}m · MAX ${maxE}m · ${maxE - minE}m Δ`;
+}
+
+function applyModeUI() {
+  const info = modeInfo[mode];
+  document.getElementById("effect-badge").textContent = info.badge;
+  document.getElementById("effect-desc").innerHTML = info.desc;
+  document.getElementById("g-cpu-txt").textContent = info.cpu;
+  document.getElementById("g-cpu").style.width = info.cpuW;
+  document.getElementById("g-dmg-txt").textContent = info.dmg;
+  document.getElementById("g-dmg").style.width = info.dmgW;
+  document.getElementById("prof-dirty").textContent = info.dirtyTxt;
+  document.getElementById("state-label").textContent = `ACTIVE · ${info.dirtyTxt.toUpperCase()}`;
+  document.querySelectorAll(".mode-btn").forEach(b => b.classList.toggle("active", b.dataset.mode === mode));
+}
+
+function drawAll() {
+  applyModeUI();
+  renderWall();
+  renderOverlay();
+  renderProfile();
+}
+
+// Interactive mouse handlers when opened live in a browser
+let raf = null;
+function scheduleFrame() {
+  if (raf) return;
+  raf = requestAnimationFrame(tick);
+}
+function tick() {
+  raf = null;
+  // Advance ripples gently
+  if (liveUser && ripples.length) {
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      ripples[i].rad += 4.2;
+      ripples[i].amp *= 0.962;
+      if (ripples[i].amp < 0.008) ripples.splice(i, 1);
+    }
+  }
+  drawAll();
+  if (liveUser && ripples.length) scheduleFrame();
+}
+
+wall.addEventListener("mousemove", (e) => {
+  liveUser = true;
+  const rect = wall.getBoundingClientRect();
+  pointer.x = (e.clientX - rect.left) * (W / rect.width);
+  pointer.y = (e.clientY - rect.top) * (H / rect.height);
+  pointer.shift = e.shiftKey;
+  pointer.inside = true;
+  if (mode === "route" && e.buttons === 1) {
+    const last = routePts[routePts.length - 1];
+    if (!last || Math.hypot(pointer.x - last.x, pointer.y - last.y) > 36) {
+      routePts.push({ x: pointer.x, y: pointer.y });
+    }
+  }
+  scheduleFrame();
+});
+
+wall.addEventListener("mousedown", (e) => {
+  liveUser = true;
+  if (mode === "route") {
+    routePts = [{ x: pointer.x, y: pointer.y }];
+  } else {
+    ripples.push({ x: pointer.x, y: pointer.y, rad: 12, amp: 0.24 });
+  }
+  scheduleFrame();
+});
+
+document.querySelectorAll(".mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    mode = btn.dataset.mode;
+    liveUser = false;
+    seedDemoForMode(mode);
+    drawAll();
+  });
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "d" || e.key === "D") { showDirty = !showDirty; drawAll(); }
+  const map = { "1": "lens", "2": "ripple", "3": "lamp", "4": "route" };
+  if (map[e.key]) { mode = map[e.key]; liveUser = false; seedDemoForMode(mode); drawAll(); }
+  if (e.key === "Shift") { pointer.shift = true; if (liveUser) scheduleFrame(); }
+});
+window.addEventListener("keyup", (e) => {
+  if (e.key === "Shift") { pointer.shift = false; if (liveUser) scheduleFrame(); }
+});
+
+// Initial render
+drawAll();
+</script>
+</body>
+</html>

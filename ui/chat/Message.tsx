@@ -6,7 +6,7 @@ import { Renderer, type Tokens } from "marked";
 import mermaid from "mermaid";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { ChatMessage } from "../../chat/src/app";
-import { copyText } from "../clipboard";
+import { copyText } from "../../md-shared/ui/clipboard";
 import { escapeHtml } from "../format";
 import { createMarkdownRenderer } from "../markdown";
 import styles from "./chat.module.css";

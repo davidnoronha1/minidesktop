@@ -64,10 +64,10 @@ started per dialog.
 - [src/dialog.zig](src/dialog.zig): the server, progress input, timeout, and writing the answer.
 - [ui/dialog/](../ui/dialog/): the page and its styles.
 
-The answer comes back over `POST /_md/submit`; progress goes to the page over aerogel's bridge.
-The page URL carries a random token that every request needs, because the page holds the bridge
-secret and the file chooser can list the whole filesystem. When `md-dialog` exits, the daemon
-closes the window; when the window closes, `md-dialog` exits `1`.
+The [shared dialog capability](../md-shared/src/dialog.zig) exposes `dialog.spec`, `dialog.submit`
+and `dialog.cancel` on Aerogel's authenticated bridge. The page URL carries a random token
+to protect the bridge secret. Only the file chooser gets filesystem commands.
+When `md-dialog` exits, the daemon closes its window. Closing the window exits with code 1.
 
 The daemon binary is found as for any aerogel launcher: `AEROGEL_DAEMON`, then `aerogel-prod`
 next to `md-dialog`, then `PATH`.

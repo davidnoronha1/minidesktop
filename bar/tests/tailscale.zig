@@ -1,5 +1,5 @@
 const std = @import("std");
-const tailscale = @import("../src/sysinfo/tailscale.zig");
+const tailscale = @import("sysinfo").tailscale;
 const parse = tailscale.parse;
 const Watcher = tailscale.Watcher;
 
@@ -80,7 +80,7 @@ test "the watcher follows the service as it starts, changes and stops" {
         /// 'n'ull, 'o'ff, 'c'onnected.
         last: u8 = '?',
 
-        fn onEvent(ctx: ?*anyopaque, event: @import("../src/sysinfo/sysinfo.zig").Event) void {
+        fn onEvent(ctx: ?*anyopaque, event: @import("sysinfo").Event) void {
             const self: *@This() = @ptrCast(@alignCast(ctx.?));
             const state = event.tailscale;
             self.mutex.lockUncancelable(io);

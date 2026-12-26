@@ -11,9 +11,11 @@ rendered with Preact, signals and Radix Themes.
 
 | Capability | Channels | Commands |
 |---|---|---|
-| `niri` (`src/niri/`) | `workspaces`, `windows` | `focus_workspace`, `focus_window`, `close_window`, `maximize_window`, `overview`, `launcher` (md-launch), `power_menu`, `lock` (swaylock), `logout` (niri), `suspend`, `reboot`, `poweroff` (loginctl) |
-| `tray` (`src/tray/`) | `items` | `activate`, `secondary`, `scroll`, `menu`, `menu_close`, `menu_click` |
-| `sysinfo` (`src/sysinfo/`) | [below](#system-information-srcsysinfo) | `Command` in `sysinfo.zig` |
+| [`niri`](../md-shared/src/niri/niri.zig) | `workspaces`, `windows` | `focus_workspace`, `focus_window`, `close_window`, `maximize_window`, `overview` |
+| [`shortcuts`](src/actions.zig) | | `launcher`, `power_menu` |
+| [`session`](src/actions.zig) (power menu only) | | `lock` ([md-lock](../lock/README.md), install separately for Lock), `logout`, `suspend`, `reboot`, `poweroff` |
+| [`tray`](../md-shared/src/tray/tray.zig) | `items` | `activate`, `secondary`, `scroll`, `menu`, `menu_close`, `menu_click` |
+| [`sysinfo`](../md-shared/src/sysinfo/sysinfo.zig) | [below](#system-information) | `Command` in `sysinfo.zig` |
 
 The page calls `call("niri.focus_window", id)` and reads `state.windows` (`src/common.ts`).
 
@@ -22,6 +24,10 @@ change, run `make reload`, which installs and restarts only the bar through niri
 serves the page from that folder instead of the built-in copy.
 
 To start it with niri: `spawn-at-startup "md-bar" "--ui" "/path/to/minidesktop/bar/dist"`.
+
+Triple-click the time to open Dino Run. Click anywhere on the bar or press Space or ↑ to
+start, jump over cacti or retry. Escape or right-click returns to the bar. Triple-click the date
+for Rainbow Cat.
 
 ## Power menu
 
@@ -65,10 +71,10 @@ panels use the shared desktop palette and font in [desktop.css](../ui/desktop.cs
 
 - Nothing a page asks for waits on the system: requests return what has already
   been collected, and newer figures follow.
-- Processes are grouped by application (`src/sysinfo/groups.zig`): each belongs to its topmost ancestor
+- Processes are grouped by application (`../md-shared/src/sysinfo/groups.zig`): each belongs to its topmost ancestor
   below a shell, terminal, compositor or supervisor.
 - CPU is a share of all threads. Memory per application is proportional (PSS).
-- Nothing and CMF earbuds also report left, right and case (`src/sysinfo/vendor/nothing_earbuds.zig`). A part
+- Nothing and CMF earbuds also report left, right and case (`../md-shared/src/sysinfo/vendor/nothing_earbuds.zig`). A part
   they can't currently see shows as "not seen".
 - VRAM comes from `nvidia-smi`; without it that readout is hidden. Loading NVIDIA's library
   instead would add about 25 MB to md-bar.
@@ -114,7 +120,7 @@ Environment variables:
   applications can be slow to answer, on its worker.
 - Exits cleanly when the bar browser window exits.
 
-## System information (`src/sysinfo/`)
+## System information
 
 A separate Zig module that knows nothing about the bar and can't import from it. A program gives
 `System.start` a listener, gets a typed `Event` when something changes, and changes things with a

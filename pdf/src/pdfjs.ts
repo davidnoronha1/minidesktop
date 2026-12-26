@@ -3,7 +3,7 @@
 // @ts-expect-error served from the vendored pdf.js, not bundled
 import { AnnotationEditorType, PDFDataRangeTransport } from "/build/pdf.mjs";
 import { signal } from "@aerogel/ui/signals";
-import { fileName, fileUrl, type LaunchFile } from "../../viewers/files";
+import { fileName, fileUrl, type LaunchFile } from "../../md-shared/ui/files";
 import { dirty } from "./state";
 
 const RANGE_CHUNK_SIZE = 256 * 1024;

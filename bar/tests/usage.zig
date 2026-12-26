@@ -1,5 +1,5 @@
 const std = @import("std");
-const usage = @import("../src/sysinfo/usage.zig");
+const usage = @import("sysinfo").usage;
 const parseCpu = usage.parseCpu;
 const parseKb = usage.parseKb;
 const parsePidStat = usage.parsePidStat;
@@ -24,7 +24,7 @@ test "parseKb finds a line" {
 
 test "recordSample keeps 2-minute buckets while updating the live tip" {
     const noop = struct {
-        fn send(_: ?*anyopaque, _: @import("../src/sysinfo/sysinfo.zig").Event) void {}
+        fn send(_: ?*anyopaque, _: @import("sysinfo").Event) void {}
     }.send;
     var monitor = usage.Monitor.init(std.testing.allocator, std.testing.io, .{ .ctx = null, .on_event = noop });
     defer monitor.deinit();
@@ -49,7 +49,7 @@ test "recordSample keeps 2-minute buckets while updating the live tip" {
 
 test "watch pulls sample deadline forward to watch_interval_ms" {
     const noop = struct {
-        fn send(_: ?*anyopaque, _: @import("../src/sysinfo/sysinfo.zig").Event) void {}
+        fn send(_: ?*anyopaque, _: @import("sysinfo").Event) void {}
     }.send;
     var monitor = usage.Monitor.init(std.testing.allocator, std.testing.io, .{ .ctx = null, .on_event = noop });
     defer monitor.deinit();

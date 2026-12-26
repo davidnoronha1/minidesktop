@@ -1,13 +1,11 @@
 // The filesystem, through aerogel's built-in fs_* functions.
 export { formatSize } from "../../ui/format";
 
-const call = (name: string, request = {}): Promise<any> => (window as any).aerogel.call(name, request);
+import { connect } from "../../md-shared/ui/capabilities";
+import type { FileCommands, DirEntry } from "../../md-shared/ui/files";
 
-export interface Entry {
-  name: string;
-  kind: string;
-  size: number;
-}
+const call = connect<Pick<FileCommands, "fs_list" | "fs_mkdir" | "fs_stat" | "fs_roots">>();
+export type Entry = DirEntry;
 
 const byKindThenName = (a: Entry, b: Entry) =>
   Number(b.kind === "directory") - Number(a.kind === "directory") ||

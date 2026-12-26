@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Phosphor Dish — md-wallpaper rice</title>
+<style>
+@font-face {
+  font-family: "Inter Local";
+  src: url("../../aerogel/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+}
+:root {
+  --bg: #110e0a;
+  --glass: #18130d;
+  --panel: #1b1610;
+  --panel-hi: #241d15;
+  --line: #4d3b23;
+  --line-dim: #332717;
+  --amber: #ffb648;
+  --amber-hot: #fff0c7;
+  --amber-mid: #c77d24;
+  --amber-dim: #8a6a42;
+  --text: #f3e2c2;
+  --muted: #a68c67;
+  --alert: #ef6342;
+  --ok: #98b96d;
+  --mono: "EnvyCodeR Nerd Font", "DejaVu Sans Mono", monospace;
+  --ui: "Inter Local", "DejaVu Sans", sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 1920px; height: 1080px; overflow: hidden;
+  background: var(--bg); color: var(--text);
+  font-family: var(--mono);
+  font-size: 14px;
+}
+#wall {
+  position: absolute; inset: 0; width: 1920px; height: 1080px;
+  image-rendering: pixelated;
+}
+/* Subtle CRT phosphor glass vignette */
+.glass-vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse at 54% 48%, transparent 52%, rgba(8, 5, 2, 0.58) 100%),
+    repeating-linear-gradient(0deg, rgba(0,0,0,0.16) 0 1px, transparent 1px 3px);
+}
+svg.i {
+  width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* Top bar — oscilloscope bezel */
+.bar {
+  position: absolute; top: 0; left: 0; right: 0; height: 40px;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  padding: 0 10px;
+  background: rgba(21, 16, 11, 0.94);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 0 rgba(255, 182, 72, 0.08), 0 8px 24px rgba(0, 0, 0, 0.55);
+  font-size: 13px; letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.bar-left, .bar-right { display: flex; align-items: center; gap: 6px; }
+.bar-right { justify-content: flex-end; gap: 4px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 9px;
+  border: 1px solid transparent; border-radius: 2px;
+  color: var(--text); white-space: nowrap;
+}
+.chip.btn { border-color: var(--line-dim); background: rgba(255,182,72,0.03); }
+.chip.active {
+  background: var(--amber); color: #161009;
+  font-weight: 700; border-color: var(--amber);
+  box-shadow: 0 0 12px rgba(255, 182, 72, 0.35);
+}
+.chip.ws { width: 28px; justify-content: center; padding: 0; border-color: var(--line-dim); color: var(--muted); }
+.chip.ws.active { color: #161009; }
+.chip.win { border-bottom: 2px solid transparent; border-radius: 0; height: 38px; padding: 0 11px; color: var(--muted); }
+.chip.win.active {
+  color: var(--amber-hot); border-bottom-color: var(--amber);
+  background: linear-gradient(to top, rgba(255,182,72,0.12), transparent 65%);
+  box-shadow: none; font-weight: 600;
+}
+.sep { width: 1px; height: 18px; background: var(--line-dim); margin: 0 3px; }
+.clock {
+  display: flex; align-items: center; gap: 10px;
+  height: 28px; padding: 0 16px;
+  border: 1px solid var(--line);
+  background: #14100b;
+  color: var(--amber-hot);
+  font-size: 13px; letter-spacing: 0.08em;
+}
+.clock .dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--amber);
+  box-shadow: 0 0 8px var(--amber);
+}
+.low { color: #161009; background: var(--alert); font-weight: 700; border-color: var(--alert); }
+.warn { color: var(--amber); }
+
+/* Terminal — amber CRT bench monitor */
+.term {
+  position: absolute; left: 36px; top: 72px; width: 602px; bottom: 48px;
+  display: flex; flex-direction: column;
+  background: rgba(18, 14, 9, 0.94);
+  border: 1px solid var(--amber-mid);
+  box-shadow: 0 0 0 1px #0d0a07, 0 0 0 4px rgba(255,182,72,0.06), 0 18px 44px rgba(0,0,0,0.65);
+}
+.term-head {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 30px; padding: 0 12px;
+  background: #221a11; border-bottom: 1px solid var(--line);
+  font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--amber-dim);
+}
+.term-head b { color: var(--amber); font-weight: 600; }
+.term pre {
+  padding: 20px 20px; font-family: var(--mono);
+  font-size: 12.6px; line-height: 1.58; white-space: pre;
+  color: var(--text); flex: 1;
+}
+.p { color: var(--amber); }
+.d { color: var(--amber-hot); }
+.m { color: var(--muted); }
+.ok { color: var(--ok); }
+.er { color: var(--alert); }
+.cur {
+  display: inline-block; width: 8px; height: 15px; vertical-align: -2px;
+  background: var(--amber); box-shadow: 0 0 10px rgba(255,182,72,0.7);
+}
+.term-foot {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 7px 14px; border-top: 1px solid var(--line-dim);
+  background: #15100b; font-size: 11px; color: var(--muted); letter-spacing: 0.08em;
+}
+.meter-inline { display: inline-flex; gap: 2px; vertical-align: middle; margin-left: 6px; }
+.meter-inline i { display: inline-block; width: 5px; height: 9px; background: var(--line-dim); }
+.meter-inline i.on { background: var(--amber); box-shadow: 0 0 4px rgba(255,182,72,0.5); }
+
+/* Specimen label plaque showing md-wallpaper recipe */
+.plaque {
+  position: absolute; left: 682px; top: 82px; width: 492px;
+  background: rgba(18, 14, 9, 0.88);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  padding: 16px 20px 18px;
+  box-shadow: 0 14px 34px rgba(0,0,0,0.55);
+}
+.plaque-kicker {
+  display: flex; justify-content: space-between;
+  font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--amber-dim); margin-bottom: 6px;
+}
+.plaque h1 {
+  font-family: var(--ui); font-size: 30px; font-weight: 600;
+  letter-spacing: -0.02em; color: var(--amber-hot); line-height: 1.05;
+}
+.plaque p {
+  margin-top: 8px; font-family: var(--ui); font-size: 13.5px; line-height: 1.45;
+  color: #cab38d;
+}
+.spec-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line-dim);
+}
+.spec small {
+  display: block; font-size: 10px; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--muted);
+}
+.spec b { display: block; margin-top: 3px; font-size: 13px; color: var(--amber); font-weight: 600; }
+
+/* Swatch strip */
+.swatches {
+  display: flex; gap: 6px; margin-top: 12px;
+}
+.sw {
+  flex: 1; height: 8px; border: 1px solid rgba(255,255,255,0.12);
+}
+
+/* System popout */
+.pop {
+  position: absolute; left: 1236px; top: 52px; width: 332px;
+  background: rgba(21, 16, 11, 0.96);
+  border: 1px solid var(--amber-mid);
+  box-shadow: 0 18px 40px rgba(0,0,0,0.68);
+}
+.pop::before {
+  content: ""; position: absolute; top: -6px; left: 148px; width: 10px; height: 10px;
+  background: #221a11; border-top: 1px solid var(--amber-mid); border-left: 1px solid var(--amber-mid);
+  transform: rotate(45deg);
+}
+.pop-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 9px 14px; background: #221a11; border-bottom: 1px solid var(--line);
+  font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--amber);
+}
+.pop-body { padding: 10px 14px 12px; display: grid; gap: 10px; }
+.gauge { display: grid; grid-template-columns: 74px 1fr 44px; align-items: center; gap: 10px; font-size: 12.5px; }
+.gauge b { text-align: right; color: var(--amber-hot); font-variant-numeric: tabular-nums; }
+.leds { display: grid; grid-template-columns: repeat(16, 1fr); gap: 2px; height: 12px; }
+.leds i { background: #2a2117; border: 1px solid #35291a; }
+.leds i.on { background: var(--amber); border-color: var(--amber); box-shadow: 0 0 6px rgba(255,182,72,0.4); }
+.leds i.hot { background: var(--alert); border-color: var(--alert); }
+.pop-note {
+  padding: 8px 14px; border-top: 1px solid var(--line-dim);
+  background: #14100b; font-size: 11.5px; color: var(--muted);
+  display: flex; justify-content: space-between;
+}
+.pop-note span:last-child { color: var(--ok); }
+
+/* md-launch overlay */
+.launcher {
+  position: absolute; left: 682px; bottom: 48px; width: 656px;
+  background: rgba(20, 15, 10, 0.96);
+  border: 1px solid var(--amber-mid);
+  box-shadow: 0 0 0 1px #0d0a07, 0 22px 54px rgba(0,0,0,0.75);
+}
+.launch-top {
+  display: flex; align-items: center; gap: 12px;
+  padding: 13px 16px; border-bottom: 1px solid var(--line);
+  background: #18130d;
+}
+.launch-tag {
+  font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+  padding: 3px 7px; border: 1px solid var(--line); color: var(--amber);
+}
+.launch-input { font-size: 18px; color: var(--amber-hot); flex: 1; }
+.launch-kbd { font-size: 11px; color: var(--muted); letter-spacing: 0.1em; }
+.launch-list { list-style: none; }
+.launch-list li {
+  display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 12px;
+  padding: 10px 16px; border-bottom: 1px solid var(--line-dim);
+}
+.launch-list li.sel {
+  background: var(--amber); color: #161009;
+  box-shadow: inset 0 0 18px rgba(255,240,199,0.35);
+}
+.launch-ico {
+  width: 30px; height: 30px; display: grid; place-items: center;
+  border: 1px solid var(--line); color: var(--amber); font-size: 13px;
+}
+.sel .launch-ico { border-color: rgba(22,16,9,0.35); color: #161009; }
+.launch-copy strong { display: block; font-size: 14px; font-weight: 700; }
+.launch-copy span { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; }
+.sel .launch-copy span { color: #3a2a14; }
+.launch-meta { font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.sel .launch-meta { color: #2b1f0d; font-weight: 600; }
+.launch-foot {
+  display: flex; justify-content: space-between;
+  padding: 7px 16px; background: #14100b;
+  font-size: 11px; letter-spacing: 0.09em; color: var(--muted);
+}
+
+/* Notifications */
+.notices {
+  position: absolute; right: 36px; bottom: 48px; width: 356px;
+  display: grid; gap: 12px;
+}
+.notice {
+  background: rgba(21, 16, 11, 0.95);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  padding: 11px 14px 12px;
+  box-shadow: 0 12px 30px rgba(0,0,0,0.62);
+}
+.notice.crit { border-left-color: var(--alert); border-color: #6b3325; }
+.notice-head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--amber-dim); margin-bottom: 6px;
+}
+.crit .notice-head { color: var(--alert); }
+.notice h3 { font-size: 14.5px; color: var(--amber-hot); margin-bottom: 3px; }
+.crit h3 { color: #ffd4c9; }
+.notice p { font-family: var(--ui); font-size: 12.5px; color: #c7b18e; line-height: 1.38; }
+
+/* Corner registration ticks (oscilloscope frame vibe) */
+.reticle {
+  position: absolute; right: 36px; top: 72px;
+  font-size: 11px; letter-spacing: 0.14em; color: rgba(255,182,72,0.88);
+  text-align: right; line-height: 1.65;
+  padding: 8px 12px;
+  background: rgba(17, 14, 10, 0.86);
+  border: 1px solid var(--line);
+}
+</style>
+</head>
+<body>
+<canvas id="wall" width="1920" height="1080"></canvas>
+<div class="glass-vignette"></div>
+
+<header class="bar">
+  <div class="bar-left">
+    <span class="chip btn">Apps</span>
+    <span class="chip btn"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></span>
+    <span class="sep"></span>
+    <span class="chip ws active">1</span>
+    <span class="chip ws">2</span>
+    <span class="chip ws">3</span>
+    <span class="chip ws">4</span>
+    <span class="sep"></span>
+    <span class="chip win active">foot — ~/Projects/minidesktop</span>
+    <span class="chip win">Chromium</span>
+    <span class="chip win">draw.zig</span>
+  </div>
+  <div class="clock"><span class="dot"></span>FRI 25 DEC &ensp;00:14</div>
+  <div class="bar-right">
+    <span class="chip">CPU <b>18%</b></span>
+    <span class="chip">MEM <b>42%</b></span>
+    <span class="chip">VRAM <b>23%</b></span>
+    <span class="sep"></span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="1.5"/><circle cx="19" cy="5" r="1.5"/><circle cx="5" cy="19" r="1.5"/><circle cx="19" cy="19" r="1.5"/></svg></span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg></span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 010 7"/></svg>62%</span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>75%</span>
+    <span class="chip low">BAT 14%</span>
+    <span class="chip btn"><svg class="i" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 11-12.73 0"/><path d="M12 2v10"/></svg></span>
+  </div>
+</header>
+
+<div class="reticle">
+  eDP-1 · 1920×1080<br>
+  SCHED_IDLE · NICE 19<br>
+  ZERO-COPY UDMABUF
+</div>
+
+<section class="term">
+  <div class="term-head">
+    <span><b>CH-1</b> · FOOT TERMINAL</span>
+    <span>B3/S23 · PX=5 · 24 FPS</span>
+  </div>
+  <pre><span class="p">david@niri</span> <span class="d">~/.../wallpaper</span> <span class="m">$</span> make run PX=5 FPS=24 STATS=1
+<span class="m">building md-wallpaper (ReleaseFast, static)...</span>
+<span class="ok">24 pictures/s, 0.71 ms each, 2.6% of a CPU core</span>
+<span class="ok">24 pictures/s, 0.68 ms each, 2.4% of a CPU core</span>
+<span class="m">19 pictures/s, 0.74 ms each, 2.1% core  # zig build running</span>
+<span class="ok">24 pictures/s, 0.69 ms each, 2.5% of a CPU core</span>
+
+<span class="p">david@niri</span> <span class="d">~/.../wallpaper</span> <span class="m">$</span> cat src/draw.zig
+<span class="m">// Phosphor Dish: Life with dot-matrix mask &amp; birth flash</span>
+const rule: Automaton.Rule = .{
+    .born = &amp;.{3},
+    .survives = &amp;.{ 2, 3 },
+};
+const fade       = 5;
+const background = 0x110e0a;
+const trail      = 0x7d4914;
+const live       = 0xffb648;
+const birth      = 0xfff0c7;  <span class="m">// 1-frame hot phosphor spike</span>
+
+<span class="m">// 4×4 lit dot inside each 5×5 cell leaves a 1px shadow grille</span>
+if (px_x == cell - 1 or px_y == cell - 1) return background;
+const scan = if (y &amp; 1 == 1) 82 else 100;  <span class="m">// CRT scanline</span>
+return shade(palette[val], scan);
+
+<span class="p">david@niri</span> <span class="d">~/.../wallpaper</span> <span class="m">$</span> git status -s
+ M wallpaper/src/draw.zig
+<span class="p">david@niri</span> <span class="d">~/.../wallpaper</span> <span class="m">$</span> <span class="cur"></span></pre>
+  <div class="term-foot">
+    <span>MODE: DMABUF · 17.2 MB RSS</span>
+    <span>WALLPAPER PACE <span class="meter-inline"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></span> 24/24</span>
+  </div>
+</section>
+
+<aside class="plaque">
+  <div class="plaque-kicker"><span>RICE IDEA 01 / 04</span><span>DARK · ANIMATED · CRT LAB</span></div>
+  <h1>Phosphor Dish</h1>
+  <p>Conway's Game of Life rendered as an amber CRT petri dish. Newborn cells flash white-amber for one tick, then decay into warm phosphor persistence. Because <code>md-wallpaper</code> runs under <code>SCHED_IDLE</code>, the culture visibly slows when builds spike.</p>
+  <div class="spec-grid">
+    <div class="spec"><small>Rule</small><b>Life B3/S23</b></div>
+    <div class="spec"><small>Cell / Rate</small><b>5px · 24 fps</b></div>
+    <div class="spec"><small>CPU Cost</small><b>~2.5% core</b></div>
+  </div>
+  <div class="swatches">
+    <div class="sw" style="background:#110e0a"></div>
+    <div class="sw" style="background:#3e2b14"></div>
+    <div class="sw" style="background:#7d4914"></div>
+    <div class="sw" style="background:#c77d24"></div>
+    <div class="sw" style="background:#ffb648"></div>
+    <div class="sw" style="background:#fff0c7"></div>
+    <div class="sw" style="background:#ef6342"></div>
+  </div>
+</aside>
+
+<section class="pop">
+  <div class="pop-head"><span>SYSTEM TELEMETRY</span><span>0.7 ms/f</span></div>
+  <div class="pop-body">
+    <div class="gauge"><span>CPU</span><div class="leds"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><b>18%</b></div>
+    <div class="gauge"><span>MEMORY</span><div class="leds"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><b>42%</b></div>
+    <div class="gauge"><span>VRAM</span><div class="leds"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><b>23%</b></div>
+  </div>
+  <div class="pop-note"><span>md-wallpaper · udmabuf</span><span>IDLE PRIO</span></div>
+</section>
+
+<section class="launcher">
+  <div class="launch-top">
+    <span class="launch-tag">MD-LAUNCH</span>
+    <span class="launch-input">wall<span class="cur" style="margin-left:2px;height:18px;vertical-align:-3px"></span></span>
+    <span class="launch-kbd">ESC</span>
+  </div>
+  <ul class="launch-list">
+    <li class="sel">
+      <div class="launch-ico">◈</div>
+      <div class="launch-copy"><strong>md-wallpaper --px 5 --fps 24</strong><span>Phosphor Dish preset · amber aperture mask</span></div>
+      <div class="launch-meta">ACTIVE</div>
+    </li>
+    <li>
+      <div class="launch-ico">◧</div>
+      <div class="launch-copy"><strong>md-wallpaper --px 3 --fps 60</strong><span>Fine microscope dish · high persistence</span></div>
+      <div class="launch-meta">PRESET</div>
+    </li>
+    <li>
+      <div class="launch-ico">▤</div>
+      <div class="launch-copy"><strong>md-image-viewer ~/Pictures</strong><span>Inspect stills &amp; swaybg framing previews</span></div>
+      <div class="launch-meta">APP</div>
+    </li>
+    <li>
+      <div class="launch-ico">≡</div>
+      <div class="launch-copy"><strong>foot -e nvim wallpaper/src/draw.zig</strong><span>Edit palette, rule, and scanline shader</span></div>
+      <div class="launch-meta">FILE</div>
+    </li>
+  </ul>
+  <div class="launch-foot"><span>↑↓ SELECT · ↵ LAUNCH</span><span>4 MATCHES</span></div>
+</section>
+
+<div class="notices">
+  <div class="notice">
+    <div class="notice-head"><span>MD-WALLPAPER</span><span>00:12</span></div>
+    <h3>dmabuf attached on eDP-1</h3>
+    <p>Zero-copy rendering active via <code>/dev/udmabuf</code>. Culture running at 24 gen/s.</p>
+  </div>
+  <div class="notice crit">
+    <div class="notice-head"><span>POWER</span><span>00:14</span></div>
+    <h3>Battery low — 14%</h3>
+    <p>Connect charger soon, or switch <code>md-wallpaper</code> to <code>--fps 6</code>.</p>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("wall");
+const ctx = canvas.getContext("2d");
+const W = 1920, H = 1080, PX = 5;
+const cols = Math.ceil(W / PX), rows = Math.ceil(H / PX);
+let cur = new Uint8Array(cols * rows);
+let prev = new Uint8Array(cols * rows);
+let next = new Uint8Array(cols * rows);
+
+// Deterministic PRNG so screenshots look richly populated every time
+let seed = 0x51a7c3d;
+function rnd() {
+  seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+  return (seed >>> 0) / 4294967296;
+}
+function scatter(cx, cy, w, h, p = 0.45) {
+  for (let y = 0; y < h; y++) {
+    const ry = ((cy + y) % rows + rows) % rows;
+    for (let x = 0; x < w; x++) {
+      const rx = ((cx + x) % cols + cols) % cols;
+      if (rnd() < p) cur[ry * cols + rx] = 255;
+    }
+  }
+}
+// Seed organic clusters across the visible right/center region
+for (let i = 0; i < 48; i++) {
+  scatter(Math.floor(rnd() * cols), Math.floor(rnd() * rows), 10 + Math.floor(rnd() * 14), 10 + Math.floor(rnd() * 14), 0.36);
+}
+function step() {
+  prev.set(cur);
+  for (let y = 0; y < rows; y++) {
+    const ym = ((y - 1 + rows) % rows) * cols;
+    const y0 = y * cols;
+    const yp = ((y + 1) % rows) * cols;
+    for (let x = 0; x < cols; x++) {
+      const xm = (x - 1 + cols) % cols;
+      const xp = (x + 1) % cols;
+      const n =
+        (cur[ym + xm] === 255) + (cur[ym + x] === 255) + (cur[ym + xp] === 255) +
+        (cur[y0 + xm] === 255) +                         (cur[y0 + xp] === 255) +
+        (cur[yp + xm] === 255) + (cur[yp + x] === 255) + (cur[yp + xp] === 255);
+      const old = cur[y0 + x];
+      const lives = old === 255 ? (n === 2 || n === 3) : (n === 3);
+      next[y0 + x] = lives ? 255 : Math.max(0, old - 6);
+    }
+  }
+  const tmp = cur; cur = next; next = tmp;
+}
+// Warm it up so trails form glowing comet tails
+for (let g = 0; g < 68; g++) {
+  step();
+  if (g % 14 === 0) scatter(Math.floor(rnd() * cols), Math.floor(rnd() * rows), 14, 14, 0.42);
+}
+
+const bg = [0x11, 0x0e, 0x0a];
+const trail1 = [0x58, 0x34, 0x10];
+const trail2 = [0xc7, 0x7d, 0x24];
+const live = [0xff, 0xb6, 0x48];
+const hot = [0xff, 0xf0, 0xc7];
+
+function mix(a, b, t) {
+  return [
+    (a[0] + (b[0] - a[0]) * t) | 0,
+    (a[1] + (b[1] - a[1]) * t) | 0,
+    (a[2] + (b[2] - a[2]) * t) | 0,
+  ];
+}
+const pal = [];
+for (let v = 0; v < 256; v++) {
+  const t = v / 255;
+  pal[v] = v === 255 ? live : (t < 0.72 ? mix(bg, trail1, t / 0.72) : mix(trail1, trail2, (t - 0.72) / 0.28));
+}
+
+const img = ctx.createImageData(W, H);
+const data = img.data;
+function render() {
+  for (let y = 0; y < rows; y++) {
+    const py0 = y * PX;
+    for (let x = 0; x < cols; x++) {
+      const idx = y * cols + x;
+      const v = cur[idx];
+      const newborn = v === 255 && prev[idx] < 255;
+      const c = newborn ? hot : pal[v];
+      const px0 = x * PX;
+      // Subtle glow in gap for live cells
+      const gap = v === 255 ? mix(bg, live, 0.22) : bg;
+      for (let dy = 0; dy < PX; dy++) {
+        const yy = py0 + dy; if (yy >= H) break;
+        const scan = (yy & 1) ? 0.88 : 1.0;
+        const isYGap = dy === PX - 1;
+        for (let dx = 0; dx < PX; dx++) {
+          const xx = px0 + dx; if (xx >= W) break;
+          const isGap = isYGap || dx === PX - 1;
+          const col = isGap ? gap : c;
+          const o = (yy * W + xx) * 4;
+          data[o] = col[0] * scan;
+          data[o + 1] = col[1] * scan;
+          data[o + 2] = col[2] * scan;
+          data[o + 3] = 255;
+        }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+render();
+// Live animation when viewed directly in a browser
+let gen = 68;
+setInterval(() => {
+  step(); gen++;
+  if (gen % 15 === 0) scatter(Math.floor(rnd() * cols), Math.floor(rnd() * rows), 12, 12, 0.45);
+  render();
+}, 100);
+</script>
+</body>
+</html>

@@ -1,3 +1,4 @@
+import { copyOrThrow } from "../../../md-shared/ui/clipboard";
 // A calculator: `2+2`, `sqrt(2)`, `5 km to miles`, or anything after `=`.
 
 import { modeIcons } from "../../../ui/launch/ModeIcons";
@@ -24,7 +25,7 @@ export const math = defineMode({
         subtitle: query,
         score: score.answer,
         actions: [
-          { label: "Copy", run: () => navigator.clipboard.writeText(answer) },
+          { label: "Copy", run: () => copyOrThrow(answer) },
           { label: "Continue with this", run: () => ({ input: answer }) },
         ],
       },

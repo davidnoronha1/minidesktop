@@ -1,9 +1,9 @@
 const std = @import("std");
-const niri = @import("../src/niri/niri.zig");
-const ipc = @import("../src/niri/ipc.zig");
-const Model = @import("../src/niri/model.zig").Model;
+const niri = @import("niri");
+const ipc = @import("niri").ipc;
+const Model = @import("niri").model.Model;
 const aerogel = @import("aerogel");
-const TestApp = @import("test_app.zig").TestApp;
+const TestApp = @import("md-shared").TestApp;
 
 const io = std.testing.io;
 
@@ -109,9 +109,17 @@ test "the capability publishes niri's state and passes commands on" {
         \\{"niri.workspaces":[{"id":1,"idx":1,"name":null,"output":"eDP-1","active":true,"focused":true}],"niri.windows":[{"id":7,"title":"Term","app_id":"foot","icon":null,"focused":true,"workspace_id":1,"pos":null}]}
     );
 
-    for ([_]niri.Niri.Command{ .{ .focus_workspace = 1 }, .{ .focus_window = 7 }, .{ .close_window = 7 }, .{ .maximize_window = 7 }, .overview, .launcher, .power_menu, .lock, .@"suspend", .logout, .reboot, .poweroff }) |command| {
+    for ([_]niri.Niri.Command{ .{ .focus_workspace = 1 }, .{ .focus_window = 7 }, .{ .close_window = 7 }, .{ .maximize_window = 7 }, .overview }) |command| {
         try capability.run(command);
     }
+    const actions = @import("../src/actions.zig");
+    var shortcuts: actions.Shortcuts = .{};
+    try shortcuts.start(app.host("shortcuts"));
+    try shortcuts.run(.launcher);
+    try shortcuts.run(.power_menu);
+    var session: actions.Session = .{};
+    try session.start(app.host("session"));
+    for ([_]actions.Session.Command{ .lock, .@"suspend", .logout, .reboot, .poweroff }) |cmd| try session.run(cmd);
     thread.join();
     for ([_][]const u8{
         "\"EventStream\"",
@@ -123,7 +131,7 @@ test "the capability publishes niri's state and passes commands on" {
         "{\"Action\":{\"ToggleOverview\":{}}}",
         "{\"Action\":{\"Spawn\":{\"command\":[\"md-launch\"]}}}",
         "{\"Action\":{\"Spawn\":{\"command\":[\"md-bar\",\"--power\"]}}}",
-        "{\"Action\":{\"Spawn\":{\"command\":[\"swaylock\",\"-f\",\"-c\",\"1e1e2e\"]}}}",
+        "{\"Action\":{\"Spawn\":{\"command\":[\"md-lock\",\"-f\"]}}}",
         "{\"Action\":{\"Spawn\":{\"command\":[\"loginctl\",\"suspend\"]}}}",
         "{\"Action\":{\"Spawn\":{\"command\":[\"niri\",\"msg\",\"action\",\"quit\",\"-s\"]}}}",
         "{\"Action\":{\"Spawn\":{\"command\":[\"loginctl\",\"reboot\"]}}}",

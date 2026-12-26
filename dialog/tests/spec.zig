@@ -34,6 +34,16 @@ test "parse info with common options and equals syntax" {
     try std.testing.expectEqual(@as(?u32, 5), s.timeout);
 }
 
+test "legacy frontend names select the same dialog" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{ "gtk", "web", "auto" }) |name| {
+        const result = try parseArgs(arena.allocator(), &.{ "--info", "--frontend", name });
+        try std.testing.expect(result == .spec and result.spec.mode == .info);
+    }
+    try std.testing.expect((try parseArgs(arena.allocator(), &.{ "--info", "--frontend=bogus" })) == .err);
+}
+
 test "parse all modes" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();

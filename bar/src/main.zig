@@ -2,8 +2,8 @@ const std = @import("std");
 const aerogel = @import("aerogel");
 const build_options = @import("build_options");
 const sysinfo = @import("sysinfo");
-const Niri = @import("niri/niri.zig").Niri;
-const Tray = @import("tray/tray.zig").Tray;
+const Niri = @import("niri").Niri;
+const Tray = @import("tray").Tray;
 
 // The last row exposes the transparency key. See ui/bar/page.css.
 const visible_height = 34;
@@ -29,7 +29,7 @@ const browser_args = "--disable-gpu --in-process-gpu" ++
     ",Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,BackForwardCache" ++
     ",AutofillServerCommunication,SegmentationPlatform,HistoryEmbeddings,Compose,LensOverlay";
 
-/// The page, built by Vite (embedded in production builds only).
+/// The page, built into dist/ (embedded in production builds only).
 const assets: []const aerogel.Asset = if (build_options.production) &.{
     .{ .path = "index.html", .bytes = @embedFile("index.html") },
     .{ .path = "app.js", .bytes = @embedFile("app.js") },
@@ -64,8 +64,10 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     const icons: aerogel.utils.icons.Icons = try .init(arena, init.io, init.environ_map);
+    var session: @import("actions.zig").Session = .{};
+    var shortcuts: @import("actions.zig").Shortcuts = .{};
     var niri: Niri = .{ .icons = &icons };
-    var system: sysinfo.Capability = .{ .icons = &icons };
+    var system: sysinfo.Capability = .{ .icons = &icons, .grouping = @import("groups.zig").policy };
     var tray: Tray = .{ .icons = &icons };
 
     const name = if (power) "md-power" else "md-bar";
@@ -84,7 +86,7 @@ pub fn main(init: std.process.Init) !u8 {
         .watch_ui = ui_dir != null,
         .allow_embedded_package = false,
         .default_installer = false,
-        .capabilities = if (power) &.{.init("niri", &niri)} else &.{ .init("niri", &niri), .init("sysinfo", &system), .init("tray", &tray) },
+        .capabilities = if (power) &.{.init("session", &session)} else &.{ .init("shortcuts", &shortcuts), .init("niri", &niri), .init("sysinfo", &system), .init("tray", &tray) },
     });
     defer app.deinit();
 

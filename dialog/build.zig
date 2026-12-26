@@ -44,9 +44,11 @@ fn dialogModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarge
     });
     const aerogel = b.dependency("aerogel", .{ .target = target, .optimize = optimize });
     module.addImport("aerogel", aerogel.module("aerogel"));
+    const shared = b.dependency("md_shared", .{ .target = target, .optimize = optimize });
+    module.addImport("md-shared", shared.module("md-shared"));
     module.addOptions("build_options", build_opts);
 
-    // Vite builds the frontend (TSX + @aerogel/ui) into dist/; production embeds those 3 files.
+    // The UI build writes the frontend (TSX + @aerogel/ui) into dist/; production embeds those 3 files.
     if (production) {
         const dist_ui = [_][2][]const u8{
             .{ "dialog_html", "dist/index.html" },

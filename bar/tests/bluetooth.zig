@@ -1,5 +1,5 @@
 const std = @import("std");
-const bluetooth = @import("../src/sysinfo/bluetooth.zig");
+const bluetooth = @import("sysinfo").bluetooth;
 const isAddress = bluetooth.isAddress;
 const devicePath = bluetooth.devicePath;
 

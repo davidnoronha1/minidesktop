@@ -1,5 +1,5 @@
 const std = @import("std");
-const processor = @import("../src/sysinfo/processor.zig");
+const processor = @import("sysinfo").processor;
 
 test "record measures each thread between readings" {
     var monitor: processor.Monitor = .{ .allocator = std.testing.allocator, .io = std.testing.io, .listener = undefined };

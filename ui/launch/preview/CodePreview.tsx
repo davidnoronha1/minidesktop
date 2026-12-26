@@ -1,8 +1,9 @@
 import "highlight.js/styles/github-dark.css";
 import { useMemo, useState } from "preact/hooks";
-import { copyText } from "../../clipboard";
+import { copyText } from "../../../md-shared/ui/clipboard";
 import { escapeHtml } from "../../format";
 import hljs from "./hljs";
+import { type PreviewHeaderInfo, PreviewShell } from "./PreviewHeader";
 import styles from "./preview.module.css";
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
   size: number;
   kind: string;
   mime?: string;
+  header: PreviewHeaderInfo;
 }
 
 function parseCsvRows(text: string, delimiter: string): string[][] {
@@ -43,7 +45,7 @@ function parseCsvRows(text: string, delimiter: string): string[][] {
   return rows;
 }
 
-export function CodePreview({ text, language, size, kind, mime }: Props) {
+export function CodePreview({ text, language, size, kind, mime, header }: Props) {
   const [copied, setCopied] = useState(false);
   const [rawView, setRawView] = useState(false);
   const tableDelim = mime === "text/csv" ? "," : mime === "text/tab-separated-values" ? "\t" : null;
@@ -77,62 +79,71 @@ export function CodePreview({ text, language, size, kind, mime }: Props) {
     setTimeout(() => setCopied(false), 1400);
   }
 
-  return (
-    <div class={styles.codeWrap}>
-      <div class={styles.subBar}>
-        <span>{tableDelim ? (tableDelim === "\t" ? "TSV" : "CSV") : (resolvedLang || (kind === "archive" ? "archive entries" : kind === "binary" ? "hex dump" : "plain text"))}</span>
-        <span>·</span>
-        <span>{lines.length} {lines.length === 1 ? "line" : "lines"}</span>
-        <div class={styles.subBarRight}>
-          {tableDelim && (
-            <>
-              <button type="button" class={styles.toolBtn} aria-pressed={!rawView} onClick={() => setRawView(false)}>Table</button>
-              <button type="button" class={styles.toolBtn} aria-pressed={rawView} onClick={() => setRawView(true)}>Raw</button>
-            </>
-          )}
-          <button type="button" class={styles.toolBtn} onClick={() => void copyAll()}>
-            {copied ? "Copied" : "Copy"}
-          </button>
+  const label = tableDelim
+    ? (tableDelim === "\t" ? "TSV" : "CSV")
+    : (resolvedLang || (kind === "archive" ? "archive" : kind === "binary" ? "hex" : "text"));
+
+  const metaExtra = [
+    label,
+    `${lines.length} ${lines.length === 1 ? "line" : "lines"}`,
+  ];
+
+  const controls = (
+    <>
+      {tableDelim && (
+        <div class={styles.segmented}>
+          <button type="button" class={styles.segBtn} aria-pressed={!rawView} onClick={() => setRawView(false)}>Table</button>
+          <button type="button" class={styles.segBtn} aria-pressed={rawView} onClick={() => setRawView(true)}>Raw</button>
         </div>
-      </div>
-      <div class={styles.codeScroll}>
-        {csvRows && csvRows.length > 0 ? (
-          <table class={styles.sheetTable}>
-            <thead>
-              <tr>
-                <th class={styles.sheetRowHdr}>#</th>
-                {csvRows[0].map((col, i) => <th key={i}>{col || `Col ${i + 1}`}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {csvRows.slice(1).map((row, r) => (
-                <tr key={r}>
-                  <td class={styles.sheetRowHdr}>{r + 1}</td>
-                  {row.map((cell, c) => <td key={c} title={cell}>{cell}</td>)}
+      )}
+      <button type="button" class={styles.toolBtn} onClick={() => void copyAll()}>
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </>
+  );
+
+  return (
+    <PreviewShell header={header} metaExtra={metaExtra} controls={controls} showBadge={false} compactMeta>
+      <div class={styles.codeWrap}>
+        <div class={styles.codeScroll}>
+          {csvRows && csvRows.length > 0 ? (
+            <table class={styles.sheetTable}>
+              <thead>
+                <tr>
+                  <th class={styles.sheetRowHdr}>#</th>
+                  {csvRows[0].map((col, i) => <th key={i}>{col || `Col ${i + 1}`}</th>)}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : kind === "binary" || kind === "archive" ? (
-          <pre class={styles.plainText}>{text || "(empty)"}</pre>
-        ) : (
-          <table class={styles.codeTable}>
-            <tbody>
-              {lines.map((line, i) => (
-                <tr key={i}>
-                  <td class={styles.lineNum}>{i + 1}</td>
-                  {resolvedLang
-                    ? <td class={styles.codeLine} dangerouslySetInnerHTML={{ __html: line || " " }} />
-                    : <td class={styles.codeLine}>{line || " "}</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {csvRows.slice(1).map((row, r) => (
+                  <tr key={r}>
+                    <td class={styles.sheetRowHdr}>{r + 1}</td>
+                    {row.map((cell, c) => <td key={c} title={cell}>{cell}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : kind === "binary" || kind === "archive" ? (
+            <pre class={styles.plainText}>{text || "(empty)"}</pre>
+          ) : (
+            <table class={styles.codeTable}>
+              <tbody>
+                {lines.map((line, i) => (
+                  <tr key={i}>
+                    <td class={styles.lineNum}>{i + 1}</td>
+                    {resolvedLang
+                      ? <td class={styles.codeLine} dangerouslySetInnerHTML={{ __html: line || " " }} />
+                      : <td class={styles.codeLine}>{line || " "}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        {truncated && (
+          <div class={styles.notice}>Showing first 256 KB of file. Press Enter to open full file.</div>
         )}
       </div>
-      {truncated && (
-        <div class={styles.notice}>Showing first 256 KB of file. Press Enter to open full file.</div>
-      )}
-    </div>
+    </PreviewShell>
   );
 }

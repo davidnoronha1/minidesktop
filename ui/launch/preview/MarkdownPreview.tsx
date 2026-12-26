@@ -4,9 +4,12 @@ import { type Tokens } from "marked";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import hljs from "./hljs";
 import type { Host } from "../../../launch/src/host";
-import { escapeHtml, fileUrlOf } from "../../format";
+import { copyText } from "../../../md-shared/ui/clipboard";
+import { fileUrlOf, grantScope } from "../../../md-shared/ui/files";
+import { escapeHtml } from "../../format";
 import { createMarkdownRenderer } from "../../markdown";
 import { resolveLocalImagePath } from "./markdownPaths";
+import { type PreviewHeaderInfo, PreviewShell } from "./PreviewHeader";
 import styles from "./preview.module.css";
 
 export { resolveLocalImagePath };
@@ -16,6 +19,7 @@ interface Props {
   size: number;
   filePath: string;
   host: Host;
+  header: PreviewHeaderInfo;
 }
 
 function rewriteLocalImgAttrs(html: string): string {
@@ -52,8 +56,9 @@ const renderMarkdown = createMarkdownRenderer({
   },
 });
 
-export function MarkdownPreview({ text, size, filePath, host }: Props) {
+export function MarkdownPreview({ text, size, filePath, host, header }: Props) {
   const [source, setSource] = useState(false);
+  const [copied, setCopied] = useState(false);
   const bodyRef = useRef<HTMLElement>(null);
 
   const html = useMemo(() => (source ? "" : renderMarkdown(text)), [text, source]);
@@ -63,21 +68,14 @@ export function MarkdownPreview({ text, size, filePath, host }: Props) {
     const root = bodyRef.current;
     if (!root || source) return;
     let cancelled = false;
-    const tokens: string[] = [];
+    const grants = grantScope(host);
     const grantedByPath = new Map<string, Promise<string | null>>();
 
     const grant = (absPath: string): Promise<string | null> => {
       const existing = grantedByPath.get(absPath);
       if (existing) return existing;
       const promise = host("fs_open", { path: absPath })
-        .then((res) => {
-          if (cancelled) {
-            if (res.token) void host("fs_revoke", { token: res.token }).catch(() => {});
-            return null;
-          }
-          tokens.push(res.token);
-          return fileUrlOf(res.token);
-        })
+        .then(({ token }) => grants.keep(token) ? fileUrlOf(token) : null)
         .catch(() => null);
       grantedByPath.set(absPath, promise);
       return promise;
@@ -104,43 +102,44 @@ export function MarkdownPreview({ text, size, filePath, host }: Props) {
 
     return () => {
       cancelled = true;
-      for (const token of tokens) {
-        void host("fs_revoke", { token }).catch(() => {});
-      }
+      grants.dispose();
     };
   }, [html, filePath, source, host]);
 
+  async function copyAll() {
+    await copyText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1400);
+  }
+
+  const controls = (
+    <>
+      <div class={styles.segmented}>
+        <button type="button" class={styles.segBtn} aria-pressed={!source} onClick={() => setSource(false)}>
+          Preview
+        </button>
+        <button type="button" class={styles.segBtn} aria-pressed={source} onClick={() => setSource(true)}>
+          Source
+        </button>
+      </div>
+      <button type="button" class={styles.toolBtn} onClick={() => void copyAll()}>
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </>
+  );
+
   return (
-    <div class={styles.codeWrap}>
-      <div class={styles.subBar}>
-        <span>Markdown</span>
-        <div class={styles.subBarRight}>
-          <button
-            type="button"
-            class={styles.toolBtn}
-            aria-pressed={!source}
-            onClick={() => setSource(false)}
-          >
-            Preview
-          </button>
-          <button
-            type="button"
-            class={styles.toolBtn}
-            aria-pressed={source}
-            onClick={() => setSource(true)}
-          >
-            Source
-          </button>
+    <PreviewShell header={header} metaExtra={["md"]} controls={controls} showBadge={false}>
+      <div class={styles.codeWrap}>
+        <div class={styles.codeScroll}>
+          {source
+            ? <pre class={styles.plainText}>{text}</pre>
+            : <article ref={bodyRef} class={styles.mdBody} dangerouslySetInnerHTML={{ __html: html }} />}
         </div>
+        {size > 256 * 1024 && (
+          <div class={styles.notice}>Showing first 256 KB of document. Press Enter to open full file.</div>
+        )}
       </div>
-      <div class={styles.codeScroll}>
-        {source
-          ? <pre class={styles.plainText}>{text}</pre>
-          : <article ref={bodyRef} class={styles.mdBody} dangerouslySetInnerHTML={{ __html: html }} />}
-      </div>
-      {size > 256 * 1024 && (
-        <div class={styles.notice}>Showing first 256 KB of document. Press Enter to open full file.</div>
-      )}
-    </div>
+    </PreviewShell>
   );
 }

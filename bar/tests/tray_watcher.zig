@@ -1,5 +1,5 @@
 const std = @import("std");
-const Watcher = @import("../src/tray/watcher.zig").Watcher;
+const Watcher = @import("tray").watcher.Watcher;
 
 test "items and hosts are listed once and leave with their bus name" {
     var watcher: Watcher = .{ .allocator = std.testing.allocator, .conn = undefined };

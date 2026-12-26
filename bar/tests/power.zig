@@ -1,5 +1,5 @@
 const std = @import("std");
-const power = @import("../src/sysinfo/power.zig");
+const power = @import("sysinfo").power;
 const Battery = power.Battery;
 const derive = power.derive;
 

@@ -1,6 +1,6 @@
 const std = @import("std");
-const Host = @import("../src/tray/host.zig").Host;
-const Item = @import("../src/tray/item.zig").Item;
+const Host = @import("tray").Host;
+const Item = @import("tray").item.Item;
 
 test "its JSON is what the page expects" {
     const alloc = std.testing.allocator;

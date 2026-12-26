@@ -59,9 +59,9 @@ export function createRouter(modes: readonly AnyMode[], host: Host, show: (rows:
   }
 
   /** An array if the mode can answer at once. */
-  function ask({ mode, query }: Route, signal: AbortSignal): Item[] | Promise<Item[]> {
+  function ask({ mode, query }: Route, signal: AbortSignal, prefixed: boolean): Item[] | Promise<Item[]> {
     const { host, data } = load(mode);
-    const results = (data: unknown) => mode.results(query, { host, signal, data });
+    const results = (data: unknown) => mode.results(query, { host, signal, data, prefixed });
     return isPromise(data) ? data.then((ready) => (signal.aborted ? [] : results(ready))) : results(data);
   }
 
@@ -91,7 +91,7 @@ export function createRouter(modes: readonly AnyMode[], host: Host, show: (rows:
       };
       for (const r of routes) {
         try {
-          const found = ask(r, signal);
+          const found = ask(r, signal, asked.has(r.mode));
           if (!isPromise(found)) {
             items.set(r.mode, found);
             continue;

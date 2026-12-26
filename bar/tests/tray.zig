@@ -1,6 +1,6 @@
 const std = @import("std");
-const Tray = @import("../src/tray/tray.zig").Tray;
-const TestApp = @import("test_app.zig").TestApp;
+const Tray = @import("tray").Tray;
+const TestApp = @import("md-shared").TestApp;
 
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 

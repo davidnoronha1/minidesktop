@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loom & Indigo — md-wallpaper rice</title>
+<style>
+@font-face {
+  font-family: "Inter Local";
+  src: url("../../aerogel/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+}
+:root {
+  --cloth: #131c2e;
+  --panel: #19243a;
+  --panel-hi: #21304c;
+  --thread: #435c82;
+  --linen: #efe8d6;
+  --linen-dim: #9fb0c8;
+  --blue-hi: #7aa3d4;
+  --persimmon: #d96b43;
+  --moss: #8fb185;
+  --mono: "EnvyCodeR Nerd Font", "DejaVu Sans Mono", monospace;
+  --serif: "DejaVu Serif", Georgia, serif;
+  --ui: "Inter Local", "DejaVu Sans", sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  width: 1920px; height: 1080px; overflow: hidden;
+  background: var(--cloth); color: var(--linen);
+  font-family: var(--ui); font-size: 14px;
+}
+#wall { position: absolute; inset: 0; width: 1920px; height: 1080px; image-rendering: pixelated; }
+svg.i {
+  width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.65;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* Top bar — stitched indigo ribbon */
+.bar {
+  position: absolute; top: 0; left: 0; right: 0; height: 44px;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  padding: 0 14px;
+  background: rgba(20, 29, 46, 0.96);
+  border-bottom: 1px solid var(--thread);
+  box-shadow: inset 0 -3px 0 rgba(239,232,214,0.06), 0 8px 22px rgba(7,11,20,0.45);
+  font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.stitch-line {
+  position: absolute; left: 0; right: 0; bottom: 2px; height: 1px;
+  background: repeating-linear-gradient(90deg, rgba(239,232,214,0.38) 0 6px, transparent 6px 11px);
+  pointer-events: none;
+}
+.bar-left, .bar-right { display: flex; align-items: center; gap: 6px; }
+.bar-right { justify-content: flex-end; gap: 5px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 27px; padding: 0 9px; color: var(--linen); white-space: nowrap;
+}
+.seal {
+  background: var(--persimmon); color: #fff6ed;
+  font-family: var(--serif); font-weight: 700; font-size: 12.5px;
+  letter-spacing: 0.08em; padding: 0 11px; border-radius: 2px;
+}
+.ws {
+  width: 26px; justify-content: center; padding: 0;
+  border: 1px dashed rgba(159,176,200,0.45); border-radius: 2px; color: var(--linen-dim);
+}
+.ws.active {
+  background: var(--linen); color: var(--cloth);
+  border: 1px solid var(--linen); font-weight: 700;
+}
+.win { color: var(--linen-dim); padding: 0 10px; border-radius: 2px; }
+.win.active {
+  color: var(--linen); background: rgba(122,163,212,0.16);
+  box-shadow: inset 0 -2px var(--persimmon);
+}
+.sep { width: 1px; height: 18px; background: var(--thread); margin: 0 3px; opacity: 0.6; }
+.clock {
+  font-family: var(--serif); font-size: 14.5px; letter-spacing: 0.06em; color: var(--linen);
+  padding: 0 16px;
+}
+.low { background: var(--persimmon); color: #fff6ed; font-weight: 600; border-radius: 2px; }
+
+/* Terminal — stitched linen-bordered indigo card */
+.term {
+  position: absolute; left: 40px; top: 76px; width: 598px; bottom: 52px;
+  display: flex; flex-direction: column;
+  background: rgba(17, 25, 41, 0.94);
+  border: 1px solid var(--thread);
+  box-shadow: 0 0 0 5px rgba(25,36,58,0.65), 0 0 0 6px rgba(239,232,214,0.22), 0 20px 44px rgba(6,10,18,0.58);
+}
+.term-head {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 9px 15px; background: var(--panel);
+  border-bottom: 1px dashed rgba(239,232,214,0.28);
+  font-family: var(--serif); font-size: 12.5px; letter-spacing: 0.06em; color: var(--linen-dim);
+}
+.term-head b { color: var(--linen); font-style: italic; }
+.term pre {
+  padding: 20px 20px; font-family: var(--mono);
+  font-size: 12.6px; line-height: 1.58; white-space: pre; flex: 1; color: var(--linen);
+}
+.p { color: var(--blue-hi); }
+.d { color: var(--persimmon); }
+.g { color: var(--moss); }
+.m { color: #8296b4; }
+.cur {
+  display: inline-block; width: 8px; height: 15px; vertical-align: -2px;
+  background: var(--persimmon);
+}
+.term-foot {
+  display: flex; justify-content: space-between;
+  padding: 8px 15px; border-top: 1px dashed rgba(239,232,214,0.25);
+  background: rgba(25,36,58,0.9); font-family: var(--mono); font-size: 11px; color: var(--linen-dim);
+}
+
+/* Woven title plaque */
+.plaque {
+  position: absolute; left: 682px; top: 82px; width: 492px;
+  background: rgba(25, 36, 58, 0.91);
+  border: 1px solid rgba(239, 232, 214, 0.35);
+  padding: 18px 22px;
+  box-shadow: 0 16px 36px rgba(6,10,18,0.48);
+  position: relative;
+}
+.plaque-wrap {
+  position: absolute; left: 682px; top: 82px; width: 492px;
+  background: rgba(23, 33, 53, 0.93);
+  border: 1px solid var(--thread);
+  padding: 6px;
+  box-shadow: 0 16px 36px rgba(6,10,18,0.5);
+}
+.plaque-inner {
+  border: 1px dashed rgba(239,232,214,0.38);
+  padding: 15px 18px 16px;
+}
+.plaque-kicker {
+  display: flex; justify-content: space-between;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--persimmon); margin-bottom: 6px;
+}
+.plaque-inner h1 {
+  font-family: var(--serif); font-size: 32px; font-weight: 400;
+  color: var(--linen); line-height: 1.08;
+}
+.plaque-inner h1 em { color: var(--blue-hi); font-style: italic; }
+.plaque-inner p {
+  margin-top: 8px; font-size: 13.5px; line-height: 1.46; color: #c9d3e2;
+}
+.spec-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  margin-top: 14px; padding-top: 11px; border-top: 1px dashed rgba(239,232,214,0.26);
+}
+.spec small {
+  display: block; font-family: var(--mono); font-size: 10px;
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--linen-dim);
+}
+.spec b { display: block; margin-top: 2px; font-family: var(--mono); font-size: 12.5px; color: var(--linen); }
+.swatches { display: flex; gap: 6px; margin-top: 12px; }
+.sw { flex: 1; height: 8px; border: 1px solid rgba(255,255,255,0.16); }
+
+/* Right textile loom tag */
+.loom-tag {
+  position: absolute; right: 40px; top: 82px;
+  background: var(--linen); color: var(--cloth);
+  padding: 12px 14px; width: 152px;
+  border: 1px solid #cfc4ab;
+  box-shadow: 0 12px 28px rgba(6,10,18,0.45);
+  text-align: center;
+}
+.loom-tag .stamp {
+  width: 34px; height: 34px; margin: 0 auto 8px;
+  border: 2px solid var(--persimmon); color: var(--persimmon);
+  display: grid; place-items: center;
+  font-family: var(--serif); font-size: 15px; font-weight: 700;
+}
+.loom-tag small { display: block; font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; color: #566071; }
+.loom-tag b { display: block; margin-top: 3px; font-family: var(--serif); font-size: 13.5px; color: var(--cloth); }
+
+/* Popout */
+.pop {
+  position: absolute; left: 1236px; top: 54px; width: 326px;
+  background: var(--panel); border: 1px solid var(--thread);
+  padding: 5px; box-shadow: 0 18px 40px rgba(6,10,18,0.55);
+}
+.pop-inner { border: 1px dashed rgba(239,232,214,0.3); }
+.pop-head {
+  display: flex; justify-content: space-between;
+  padding: 8px 13px; border-bottom: 1px dashed rgba(239,232,214,0.28);
+  font-family: var(--serif); font-size: 13px; color: var(--linen);
+}
+.pop-head span:last-child { font-family: var(--mono); font-size: 11px; color: var(--persimmon); }
+.pop-body { padding: 11px 13px; display: grid; gap: 11px; }
+.gauge { display: grid; grid-template-columns: 70px 1fr 42px; align-items: center; gap: 10px; font-size: 12.5px; color: var(--linen-dim); }
+.gauge b { text-align: right; font-family: var(--mono); color: var(--linen); }
+.thread-bar {
+  height: 9px; background: #101726; border: 1px solid var(--thread); position: relative;
+}
+.thread-bar i {
+  position: absolute; inset: 1px auto 1px 1px;
+  background: repeating-linear-gradient(90deg, var(--linen) 0 7px, rgba(19,28,46,0.35) 7px 9px);
+}
+
+/* Launcher — warm linen index card! */
+.launcher {
+  position: absolute; left: 682px; bottom: 52px; width: 652px;
+  background: var(--linen); color: var(--cloth);
+  border: 1px solid #c9beaa; padding: 6px;
+  box-shadow: 0 22px 54px rgba(6,10,18,0.6);
+}
+.launch-inner { border: 1px dashed rgba(25,36,58,0.35); }
+.launch-top {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 15px; border-bottom: 1px solid rgba(25,36,58,0.18);
+  background: #f5efe1;
+}
+.launch-tag {
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.13em;
+  background: var(--cloth); color: var(--linen); padding: 3px 8px;
+}
+.launch-input { flex: 1; font-family: var(--mono); font-size: 17px; color: var(--cloth); }
+.launch-list { list-style: none; }
+.launch-list li {
+  display: grid; grid-template-columns: 32px 1fr auto; align-items: center; gap: 12px;
+  padding: 10px 15px; border-bottom: 1px dashed rgba(25,36,58,0.2);
+}
+.launch-list li.sel { background: var(--cloth); color: var(--linen); }
+.launch-ico {
+  width: 26px; height: 26px; display: grid; place-items: center;
+  border: 1px solid rgba(25,36,58,0.35); font-size: 12px; font-family: var(--mono);
+}
+.sel .launch-ico { border-color: var(--persimmon); color: var(--persimmon); }
+.launch-copy strong { display: block; font-size: 14px; font-weight: 600; }
+.launch-copy span { display: block; font-size: 12px; color: #546072; margin-top: 1px; }
+.sel .launch-copy span { color: #b5c3d6; }
+.launch-meta { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.1em; color: #5f6c80; }
+.sel .launch-meta { color: var(--persimmon); }
+.launch-foot {
+  display: flex; justify-content: space-between;
+  padding: 7px 15px; background: #e6dec9;
+  font-family: var(--mono); font-size: 10.5px; color: #4f5b6e; letter-spacing: 0.08em;
+}
+
+/* Notifications — cloth slips */
+.notices {
+  position: absolute; right: 40px; bottom: 52px; width: 356px;
+  display: grid; gap: 12px;
+}
+.notice {
+  background: rgba(23, 33, 53, 0.95);
+  border: 1px solid var(--thread);
+  border-left: 4px solid var(--linen);
+  padding: 11px 14px 12px;
+  box-shadow: 0 12px 30px rgba(6,10,18,0.5);
+}
+.notice.crit { border-left-color: var(--persimmon); }
+.notice-head {
+  display: flex; justify-content: space-between;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.13em;
+  color: var(--linen-dim); margin-bottom: 5px;
+}
+.crit .notice-head { color: var(--persimmon); }
+.notice h3 { font-family: var(--serif); font-size: 15.5px; font-weight: 400; color: var(--linen); margin-bottom: 3px; }
+.notice p { font-size: 12.5px; color: #c4cfe0; line-height: 1.38; }
+</style>
+</head>
+<body>
+<canvas id="wall" width="1920" height="1080"></canvas>
+
+<header class="bar">
+  <div class="bar-left">
+    <span class="chip seal">APPS</span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></span>
+    <span class="sep"></span>
+    <span class="chip ws active">1</span>
+    <span class="chip ws">2</span>
+    <span class="chip ws">3</span>
+    <span class="chip ws">4</span>
+    <span class="sep"></span>
+    <span class="chip win active">foot — loom</span>
+    <span class="chip win">md-pdf</span>
+    <span class="chip win">Chromium</span>
+  </div>
+  <div class="clock">Fri 25 Dec &ensp;·&ensp; 19:08</div>
+  <div class="bar-right">
+    <span class="chip">CPU 9%</span>
+    <span class="chip">MEM 36%</span>
+    <span class="chip">VRAM 18%</span>
+    <span class="sep"></span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="1.5"/><circle cx="19" cy="5" r="1.5"/><circle cx="5" cy="19" r="1.5"/><circle cx="19" cy="19" r="1.5"/></svg></span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg></span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 010 7"/></svg>54%</span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>60%</span>
+    <span class="chip low">14%</span>
+    <span class="chip"><svg class="i" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 11-12.73 0"/><path d="M12 2v10"/></svg></span>
+  </div>
+  <div class="stitch-line"></div>
+</header>
+
+<div class="loom-tag">
+  <div class="stamp">織</div>
+  <small>RULE 110 · WEFT</small>
+  <b>Aizome Cloth</b>
+</div>
+
+<section class="term">
+  <div class="term-head">
+    <span><b>Foot</b> · ~/Projects/minidesktop/wallpaper</span>
+    <span>rule110 · 6px</span>
+  </div>
+  <pre><span class="p">david@niri</span> <span class="d">~/.../wallpaper</span> <span class="m">$</span> make run PX=6 FPS=4
+<span class="m">loom: 320 warps · Rule 110 scrolling upward at 4 rows/s</span>
+<span class="m">cost: 0.08 ms/frame · 0.3% of one CPU core</span>
+
+<span class="p">david@niri</span> <span class="d">~/.../wallpaper</span> <span class="m">$</span> cat src/loom.zig
+<span class="m">// 1D elementary cellular automaton — 15 lines of Zig</span>
+pub fn nextRow(prev: []const u1, out: []u1, rule: u8) void {
+    const n = prev.len;
+    for (0..n) |i| {
+        const l = prev[(i + n - 1) % n];
+        const c = prev[i];
+        const r = prev[(i + 1) % n];
+        const pat: u3 = (@as(u3, l) &lt;&lt; 2) | (@as(u3, c) &lt;&lt; 1) | r;
+        out[i] = @truncate((rule &gt;&gt; pat) &amp; 1);
+    }
+}
+
+<span class="m">// Sashiko thread shading: warp/weft offset on linen stitches</span>
+const warp = (x &amp; 1) == 0;
+const stitch = if (cell == 1)
+    (if (dy == 2 or dy == 3) <span class="d">0xefe8d6</span> else <span class="p">0x4f6d96</span>)
+else
+    (if (warp) 0x152035 else 0x11192a);
+
+<span class="p">david@niri</span> <span class="d">~/.../wallpaper</span> <span class="m">$</span> <span class="cur"></span></pre>
+  <div class="term-foot">
+    <span>RULE 110 · TURING COMPLETE</span>
+    <span>SHUTTLE ROW: 142</span>
+  </div>
+</section>
+
+<aside class="plaque-wrap">
+  <div class="plaque-inner">
+    <div class="plaque-kicker"><span>RICE IDEA 03 / 04</span><span>INDIGO · TEXTILE · 1D CA</span></div>
+    <h1>Loom &amp; <em>Indigo</em></h1>
+    <p>Instead of a 2D soup, <code>md-wallpaper</code> weaves an infinite <strong>Rule 110</strong> sashiko tapestry off a quiet indigo loom. One persimmon shuttle thread marks the active weft row as the pattern scrolls calmly upward at 4 rows/s—tactile, rhythmic, and effortless to read over.</p>
+    <div class="spec-grid">
+      <div class="spec"><small>Automaton</small><b>1D Rule 110</b></div>
+      <div class="spec"><small>Stitch / Rate</small><b>6px · 4 fps</b></div>
+      <div class="spec"><small>CPU Cost</small><b>~0.3% core</b></div>
+    </div>
+    <div class="swatches">
+      <div class="sw" style="background:#131c2e"></div>
+      <div class="sw" style="background:#1f2d47"></div>
+      <div class="sw" style="background:#435c82"></div>
+      <div class="sw" style="background:#7aa3d4"></div>
+      <div class="sw" style="background:#efe8d6"></div>
+      <div class="sw" style="background:#8fb185"></div>
+      <div class="sw" style="background:#d96b43"></div>
+    </div>
+  </div>
+</aside>
+
+<section class="pop">
+  <div class="pop-inner">
+    <div class="pop-head"><span>System Load</span><span>0.08 ms/f</span></div>
+    <div class="pop-body">
+      <div class="gauge"><span>CPU</span><div class="thread-bar"><i style="width:9%"></i></div><b>9%</b></div>
+      <div class="gauge"><span>Memory</span><div class="thread-bar"><i style="width:36%"></i></div><b>36%</b></div>
+      <div class="gauge"><span>VRAM</span><div class="thread-bar"><i style="width:18%"></i></div><b>18%</b></div>
+    </div>
+  </div>
+</section>
+
+<section class="launcher">
+  <div class="launch-inner">
+    <div class="launch-top">
+      <span class="launch-tag">MD-LAUNCH</span>
+      <span class="launch-input">rule<span class="cur" style="margin-left:2px;height:18px;vertical-align:-3px"></span></span>
+      <span style="font-family:var(--mono);font-size:11px;color:#627086">ESC</span>
+    </div>
+    <ul class="launch-list">
+      <li class="sel">
+        <div class="launch-ico">110</div>
+        <div class="launch-copy"><strong>Rule 110 — Asymmetric Sashiko</strong><span>Active weaving pattern · persimmon shuttle row</span></div>
+        <div class="launch-meta">ACTIVE</div>
+      </li>
+      <li>
+        <div class="launch-ico">90</div>
+        <div class="launch-copy"><strong>Rule 90 — Diamond Kasuri Lace</strong><span>Symmetric Sierpinski triangles on indigo warp</span></div>
+        <div class="launch-meta">WEAVE</div>
+      </li>
+      <li>
+        <div class="launch-ico">30</div>
+        <div class="launch-copy"><strong>Rule 30 — Chaotic Ikat Band</strong><span>Dense central chevron with drifting borders</span></div>
+        <div class="launch-meta">WEAVE</div>
+      </li>
+      <li>
+        <div class="launch-ico">184</div>
+        <div class="launch-copy"><strong>Rule 184 — Traffic Ribbon</strong><span>Crisp alternating diagonal twill motion</span></div>
+        <div class="launch-meta">WEAVE</div>
+      </li>
+    </ul>
+    <div class="launch-foot"><span>↑↓ SELECT · ↵ WEAVE</span><span>4 PATTERNS</span></div>
+  </div>
+</section>
+
+<div class="notices">
+  <div class="notice">
+    <div class="notice-head"><span>MD-ARCHIVE</span><span>19:04</span></div>
+    <h3>Mounted patterns.tar.zst</h3>
+    <p>Ready to browse in Thunar via FUSE. Zero temp extraction.</p>
+  </div>
+  <div class="notice crit">
+    <div class="notice-head"><span>POWER</span><span>19:08</span></div>
+    <h3>Battery low — 14%</h3>
+    <p>Loom runs at 0.3% CPU; plug in when convenient.</p>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("wall");
+const ctx = canvas.getContext("2d");
+const W = 1920, H = 1080, PX = 6;
+const cols = Math.ceil(W / PX), rows = Math.ceil(H / PX);
+
+// Generate Rule 110 tapestry ribbon on the right + a delicate secondary Rule 90 band
+const rowData = [];
+let r1 = new Uint8Array(cols);
+let seed = 0x91e10da;
+function rnd() {
+  seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+  return (seed >>> 0) / 4294967296;
+}
+// Seed a few right-leaning Rule 110 gliders and dense ribbon on the right side
+for (let x = 0; x < cols; x++) {
+  if (x === 215 || x === 248 || x === 286 || (x > 165 && x < 295 && rnd() < 0.28)) r1[x] = 1;
+}
+function nextRule(prev, rule) {
+  const out = new Uint8Array(cols);
+  for (let x = 0; x < cols; x++) {
+    const l = prev[(x - 1 + cols) % cols];
+    const c = prev[x];
+    const r = prev[(x + 1) % cols];
+    out[x] = (rule >> ((l << 2) | (c << 1) | r)) & 1;
+  }
+  return out;
+}
+for (let y = 0; y < rows + 60; y++) {
+  rowData.push(r1);
+  r1 = nextRule(r1, 110);
+}
+const history = rowData.slice(60);
+
+const img = ctx.createImageData(W, H);
+const data = img.data;
+const shuttleRow = Math.floor(rows * 0.56);
+
+function put(x, y, r, g, b) {
+  const o = (y * W + x) * 4;
+  data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = 255;
+}
+
+function render() {
+  for (let y = 0; y < H; y++) {
+    const cy = Math.floor(y / PX);
+    const dy = y % PX;
+    const isShuttle = cy === shuttleRow;
+    const rArr = history[cy];
+    // Below shuttle row fades gently like freshly laid warp threads
+    const weftAlpha = cy > shuttleRow ? 0.14 : 1.0;
+    for (let x = 0; x < W; x++) {
+      const cx = Math.floor(x / PX);
+      const dx = x % PX;
+      // Subtle aizome woven cloth base everywhere
+      const warp = ((x >> 1) & 1) === 0;
+      const weft = ((y >> 1) & 1) === 0;
+      let r = warp === weft ? 0x16 : 0x12;
+      let g = warp === weft ? 0x22 : 0x1a;
+      let b = warp === weft ? 0x37 : 0x2b;
+
+      // Selvedge vertical stitching borders framing the tapestry band
+      if (cx === 106 || cx === 306) {
+        if ((dy === 1 || dy === 2 || dy === 3) && (dx === 2 || dx === 3)) {
+          r = 0xd9; g = 0x6b; b = 0x43;
+        }
+      } else if (cx === 108 || cx === 304) {
+        if (dy < 4 && (dx === 2 || dx === 3)) {
+          r = 0x5c; g = 0x79; b = 0xa3;
+        }
+      }
+
+      // Shuttle persimmon thread across the woven band (with tiny overhang fringe)
+      if (isShuttle && cx >= 104 && cx <= 308 && (dy === 2 || dy === 3)) {
+        r = 0xd9; g = 0x6b; b = 0x43;
+        put(x, y, r, g, b);
+        continue;
+      }
+
+      // Jacquard Rule 110 band framed between the selvedges
+      if (cx > 110 && cx < 302 && rArr[cx] === 1) {
+        // Horizontal dashed sashiko stitch motif
+        const stitchMain = (dy === 2 || dy === 3) && (dx >= 1 && dx <= 4);
+        const stitchHalo = (dy === 1 || dy === 4) && (dx >= 1 && dx <= 4);
+        // Subtle fade near left & right margins of band for organic softness
+        const edgeFade = Math.min(1, (cx - 110) / 14, (302 - cx) / 14);
+        const a = weftAlpha * edgeFade;
+        if (stitchMain) {
+          r = r + (0xef - r) * (0.86 * a);
+          g = g + (0xe8 - g) * (0.86 * a);
+          b = b + (0xd6 - b) * (0.86 * a);
+        } else if (stitchHalo) {
+          r = r + (0x5d - r) * (0.48 * a);
+          g = g + (0x83 - g) * (0.48 * a);
+          b = b + (0xb5 - b) * (0.48 * a);
+        }
+      }
+      put(x, y, r | 0, g | 0, b | 0);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+render();
+// Gentle scroll when opened in a live browser
+setInterval(() => {
+  history.shift();
+  const last = history[history.length - 1];
+  history.push(nextRule(last, 110));
+  render();
+}, 260);
+</script>
+</body>
+</html>

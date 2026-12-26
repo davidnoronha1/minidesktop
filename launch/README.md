@@ -42,7 +42,7 @@ export const colour = defineMode({
 - **In what order.** By `score`: `score.answer`, then `score.match(0 to 1)`, then `score.fallback`.
 - **When.** An array is drawn at once. A promise joins the list when it resolves, and is dropped if the
   text has changed; pass `signal` to `fetch` to stop the request too. `load` runs once, for data or a
-  large library (`import()`; host.zig serves built files by name, so a second one needs an entry there).
+  large library (`import()`).
 - **Chaining.** An action that returns `{ input: "!gh " }` puts that in the box instead of closing.
 
 A mode reaches the system through `host`, only for the functions named in its `needs`:
@@ -54,18 +54,18 @@ results: (query, { host }) => [... run: () => host("open.url", { url }) ...]
 
 TypeScript and the page both check that. It keeps modes honest, but isn't a sandbox, since they share a page.
 
-To add a host function, write it in [src/host.zig](src/host.zig), add it to `functions` there, and give
-its type in [src/host.ts](src/host.ts).
+Register [shared capabilities](../CAPABILITIES.md) and allow their functions in [src/main.zig](src/main.zig).
+Expose the types needed by modes in [src/host.ts](src/host.ts).
 
 ## How it works
 
 `md-launch` serves its page on a free localhost port and asks the shared
 [aerogel daemon](../aerogel/docs/daemon.md) for a window, as [md-dialog](../dialog/README.md) does.
-Every call to the host needs the random token in the page's address.
+Pages call capabilities through the authenticated Aerogel bridge.
 
 - [src/main.zig](src/main.zig): one instance at a time, and the window
-- [src/host.zig](src/host.zig) exposes the functions the page can call.
-- [src/apps.zig](src/apps.zig): `.desktop` files, starting programs, and use counts
+- [src/host.zig](src/host.zig) handles chat handoff and launcher-specific shortcut filtering.
+- [apps.zig](../md-shared/src/apps.zig): `.desktop` files, starting programs, and use counts
   (`~/.local/share/aerogel/md-launch/usage.json`)
 - [src/router.ts](src/router.ts): sends the text to the modes and merges their answers
 
@@ -82,7 +82,7 @@ It starts from nothing each time, so what runs before the first paint matters. W
 - [trimCss.ts](trimCss.ts) leaves out the styles of Radix components the page doesn't use. A component
   you add later gets its styles by itself.
 
-Vite writes ordinary web assets into `dist/`. After linking, `aerogel-tool package` attaches
+The UI build writes ordinary web assets into `dist/`. After linking, `aerogel-tool package` attaches
 that directory to the executable as a plain tar. The launcher supplies its own configuration,
 memory-maps the package and serves assets over loopback without gzip. UI changes only require
 rebuilding the frontend and repackaging the cached native executable.

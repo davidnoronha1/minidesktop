@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assemble the files the daemon serves: vendored pdf.js and the Vite UI.
+# Assemble the files the daemon serves: vendored pdf.js and the UI.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

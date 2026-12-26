@@ -15,25 +15,37 @@ endef
 .PHONY: all build dist testdata test e2e clean
 
 all: build
+	$(call md_done,$(NAME) built)
 
-build: dist
+build: dist | _md-banner
+	$(call md_done,$(NAME) built)
 
-dist:
-	bun run build
-	cp $(addprefix web/,$(WEB_FILES)) ../ui/image-viewer/icon.svg aerogel.cfg.json dist/
-	cp -Rp web/vendor dist/
+dist: | _md-banner
+	$(call md_step,Build,bun run build & copy web assets)
+	$(Q)bun run build
+	$(Q)cp $(addprefix web/,$(WEB_FILES)) ../ui/image-viewer/icon.svg aerogel.cfg.json dist/
+	$(Q)cp -Rp web/vendor dist/
+	$(call md_done,$(NAME) built)
 
-testdata:
-	$(PYTHON) scripts/make_testdata.py testdata
+testdata: | _md-banner
+	$(call md_step,Data,scripts/make_testdata.py)
+	$(Q)$(PYTHON) scripts/make_testdata.py testdata
+	$(call md_done,testdata generated)
 
 include $(CURDIR)/../viewers/app.mk
 
-test: build aerogel-build
-	$(PYTHON) scripts/unit_test.py
-	AEROGEL_DAEMON="$(DAEMON)" $(PYTHON) ../viewers/test_launch.py image-viewer
+test: build aerogel-build | _md-banner
+	$(call md_step,Test,unit_test.py && test_launch.py image-viewer)
+	$(Q)$(PYTHON) scripts/unit_test.py
+	$(Q)AEROGEL_DAEMON="$(DAEMON)" $(PYTHON) ../viewers/test_launch.py image-viewer
+	$(call md_done,$(NAME) tests passed)
 
-e2e: build testdata
-	$(PYTHON) scripts/e2e_test.py
+e2e: build testdata | _md-banner
+	$(call md_step,E2E,scripts/e2e_test.py)
+	$(Q)$(PYTHON) scripts/e2e_test.py
+	$(call md_done,$(NAME) e2e tests passed)
 
-clean:
-	rm -rf dist testdata
+clean: | _md-banner
+	$(call md_step,Clean,dist testdata)
+	$(Q)rm -rf dist testdata
+	$(call md_done,$(NAME) cleaned)

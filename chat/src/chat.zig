@@ -5,7 +5,7 @@
 const std = @import("std");
 const aerogel = @import("aerogel");
 const build_options = @import("build_options");
-const provider_mod = @import("provider.zig");
+const provider_mod = @import("md-shared").provider;
 
 const assets: []const aerogel.Asset = if (build_options.production) &.{
     .{ .path = "index.html", .bytes = @embedFile("chat_html") },
@@ -24,128 +24,9 @@ const Handoff = struct {
     answer: ?[]const u8 = null,
 };
 
-const ChatCap = struct {
-    host: aerogel.CapabilityHost = undefined,
-    app: *aerogel.App = undefined,
-    provider: provider_mod.Provider,
-    initial_prompt: ?[]const u8 = null,
-    initial_answer: ?[]const u8 = null,
-    mutex: std.Io.Mutex = .init,
-    history: std.ArrayList(provider_mod.Message) = .empty,
-    busy: bool = false,
-
-    pub const Command = union(enum) {
-        init,
-        send: struct { prompt: []const u8 },
-    };
-
-    const InitReply = struct {
-        initialPrompt: ?[]const u8,
-        initialAnswer: ?[]const u8,
-        provider: []const u8,
-        model: []const u8,
-    };
-
-    pub fn start(self: *ChatCap, host: aerogel.CapabilityHost) !void {
-        self.host = host;
-    }
-
-    pub fn stop(_: *ChatCap) void {}
-
-    pub fn run(self: *ChatCap, arena: std.mem.Allocator, command: Command) !aerogel.JsonRaw {
-        switch (command) {
-            .init => {
-                const json = try std.json.Stringify.valueAlloc(arena, InitReply{
-                    .initialPrompt = self.initial_prompt,
-                    .initialAnswer = self.initial_answer,
-                    .provider = "NVIDIA NIM",
-                    .model = self.provider.model,
-                }, .{});
-                return .{ .text = json };
-            },
-            .send => |args| {
-                const prompt = std.mem.trim(u8, args.prompt, " \t\r\n");
-                if (prompt.len == 0) return error.EmptyPrompt;
-
-                self.mutex.lockUncancelable(self.host.io);
-                if (self.busy) {
-                    self.mutex.unlock(self.host.io);
-                    return error.Busy;
-                }
-                self.history.ensureUnusedCapacity(self.host.allocator, 2) catch |err| {
-                    self.mutex.unlock(self.host.io);
-                    return err;
-                };
-                self.busy = true;
-                self.mutex.unlock(self.host.io);
-
-                const prompt_copy = try self.host.allocator.dupe(u8, prompt);
-                const job = try self.host.allocator.create(Job);
-                job.* = .{ .cap = self, .prompt = prompt_copy };
-
-                const th = std.Thread.spawn(.{}, runJob, .{job}) catch |err| {
-                    self.host.allocator.free(prompt_copy);
-                    self.host.allocator.destroy(job);
-                    self.mutex.lockUncancelable(self.host.io);
-                    self.busy = false;
-                    self.mutex.unlock(self.host.io);
-                    return err;
-                };
-                th.detach();
-                return .{ .text = "{\"ok\":true}" };
-            },
-        }
-    }
-};
-
-const Job = struct {
-    cap: *ChatCap,
-    prompt: []u8,
-};
-
-fn onStreamEvent(ctx: *anyopaque, text: []const u8) bool {
-    const cap: *ChatCap = @ptrCast(@alignCast(ctx));
-    const br = cap.app.bridge orelse return false;
-    br.outbox.sendEvent("chat.delta", .{ .text = text });
-    return true;
-}
-
-fn runJob(job: *Job) void {
-    const cap = job.cap;
-    const allocator = cap.host.allocator;
-    const io = cap.host.io;
-    defer {
-        allocator.destroy(job);
-        cap.mutex.lockUncancelable(io);
-        cap.busy = false;
-        cap.mutex.unlock(io);
-    }
-
-    const reply = cap.provider.sendStreaming(
-        allocator,
-        io,
-        job.prompt,
-        cap.history.items,
-        provider_mod.system_prompt,
-        cap,
-        onStreamEvent,
-    ) catch |err| {
-        allocator.free(job.prompt);
-        if (cap.app.bridge) |br| {
-            br.outbox.sendEvent("chat.error", .{ .message = @errorName(err) });
-        }
-        return;
-    };
-    cap.history.appendAssumeCapacity(.{ .role = .user, .content = job.prompt });
-    cap.history.appendAssumeCapacity(.{ .role = .assistant, .content = reply });
-    if (cap.app.bridge) |br| {
-        br.outbox.sendEvent("chat.done", .{});
-    }
-}
-
 pub fn run(init: std.process.Init, opts: Options) !u8 {
     const arena = init.arena.allocator();
-    const cfg = try provider_mod.Provider.load(arena, init.io, init.environ_map);
+    const cfg = try provider_mod.load(arena, init.io, init.environ_map);
 
     var initial_prompt = opts.prompt;
     var initial_answer: ?[]const u8 = null;
@@ -160,21 +41,12 @@ pub fn run(init: std.process.Init, opts: Options) !u8 {
         } else |_| {}
     }
 
-    var cap: ChatCap = .{
+    var cap: @import("md-shared").chat.Capability = .{
+        .instructions = provider_mod.system_prompt,
         .provider = cfg,
         .initial_prompt = initial_prompt,
         .initial_answer = initial_answer,
     };
-    defer {
-        for (cap.history.items) |message| init.gpa.free(message.content);
-        cap.history.deinit(init.gpa);
-    }
-    if (initial_prompt != null and initial_answer != null) {
-        try cap.history.ensureUnusedCapacity(init.gpa, 2);
-        cap.history.appendAssumeCapacity(.{ .role = .user, .content = try init.gpa.dupe(u8, initial_prompt.?) });
-        cap.history.appendAssumeCapacity(.{ .role = .assistant, .content = try init.gpa.dupe(u8, initial_answer.?) });
-    }
-
     var ui_dir: ?[:0]const u8 = null;
     if (opts.ui_dir) |dir| {
         ui_dir = std.Io.Dir.cwd().realPathFileAlloc(init.io, dir, arena) catch |err| {
@@ -198,7 +70,7 @@ pub fn run(init: std.process.Init, opts: Options) !u8 {
             .appDirectory = ui_dir,
             .permissions = .{
                 .strictOrigin = true,
-                .functions = &.{ "chat.init", "chat.send" },
+                .functions = &.{ "chat.init", "chat.send", "chat.cancel" },
                 .csp = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*;",
                 .sandbox = .{ .enabled = false },
             },
@@ -210,7 +82,6 @@ pub fn run(init: std.process.Init, opts: Options) !u8 {
         .capabilities = &.{.init("chat", &cap)},
     });
     defer app.deinit();
-    cap.app = app;
 
     _ = try app.runDesktopWindow(init, .{});
     return 0;

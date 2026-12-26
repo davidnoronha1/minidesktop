@@ -1,5 +1,5 @@
 const std = @import("std");
-const item = @import("../src/tray/item.zig");
+const item = @import("tray").item;
 const splitId = item.splitId;
 const tooltipText = item.tooltipText;
 

@@ -27,8 +27,3 @@ export function formatDuration(sec: number, empty = "0:00"): string {
   const pad = (n: number) => n.toString().padStart(2, "0");
   return h > 0 ? `${h}:${pad(m)}:${pad(rem)}` : `${m}:${pad(rem)}`;
 }
-
-export function fileUrlOf(token: string): string {
-  const bridge = (window as unknown as { aerogel?: { fileUrl?: (t: string) => string } }).aerogel;
-  return bridge?.fileUrl ? bridge.fileUrl(token) : `/_aerogel/file/${token}`;
-}

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "bun ../build.ts font",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

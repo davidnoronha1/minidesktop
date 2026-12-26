@@ -168,6 +168,7 @@ const Option = enum {
     @"--width",
     @"--height",
     @"--timeout",
+    @"--frontend",
     @"--entry-text",
     @"--ok-label",
     @"--cancel-label",
@@ -252,6 +253,9 @@ pub fn parseArgs(arena: Allocator, args: []const []const u8) !ParseResult {
             break :blk args[i];
         };
         switch (option) {
+            // Legacy callers can still request a frontend. All modes use Aerogel.
+            .@"--frontend" => if (std.meta.stringToEnum(enum { gtk, web, auto }, value) == null)
+                return fail(arena, "unknown frontend: {s}", .{value}),
             .@"--title" => out.title = value,
             .@"--text" => out.text = value,
             .@"--width" => out.width = std.fmt.parseInt(u31, value, 10) catch return fail(arena, bad_int, .{ name, value }),

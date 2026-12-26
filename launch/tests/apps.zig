@@ -1,5 +1,5 @@
 const std = @import("std");
-const apps = @import("../src/apps.zig");
+const apps = @import("md-shared").apps;
 const testing = std.testing;
 
 const foot =
@@ -54,11 +54,12 @@ test "regenerated Chromium viewer shortcuts cannot bypass Aerogel" {
     const header = "[Desktop Entry]\nType=Application\nName=";
     const direct = "\nExec=chromium --user-data-dir=/home/test/aerogel/daemon-browser --app-id=abc";
     const id = "chrome-abc-Default.desktop";
-    try testing.expect(apps.parseEntry(id, header ++ "Font Viewer" ++ direct, "") == null);
-    try testing.expect(apps.parseEntry(id, header ++ "md-image-viewer" ++ direct, "") == null);
-    try testing.expect(apps.parseEntry(id, header ++ "Other" ++ direct, "") != null);
-    try testing.expect(apps.parseEntry(id, header ++ "Font Viewer\nExec=chromium --app-id=abc", "") != null);
-    try testing.expect(apps.parseEntry("md-font.desktop", header ++ "Font Viewer\nExec=md-font %F", "") != null);
+    const include = @import("../src/host.zig").includeApplication;
+    try testing.expect(!include(apps.parseEntry(id, header ++ "Font Viewer" ++ direct, "").?));
+    try testing.expect(!include(apps.parseEntry(id, header ++ "md-image-viewer" ++ direct, "").?));
+    try testing.expect(include(apps.parseEntry(id, header ++ "Other" ++ direct, "").?));
+    try testing.expect(include(apps.parseEntry(id, header ++ "Font Viewer\nExec=chromium --app-id=abc", "").?));
+    try testing.expect(include(apps.parseEntry("md-font.desktop", header ++ "Font Viewer\nExec=md-font %F", "").?));
 }
 
 test "commandLine drops field codes for files" {
@@ -108,7 +109,7 @@ test "Apps: the first directory wins, and uses are counted and kept" {
     try env.put("XDG_DATA_HOME", try std.fs.path.join(arena, &.{ root, "home" }));
     try env.put("XDG_DATA_DIRS", try std.fs.path.join(arena, &.{ root, "system" }));
 
-    var first: apps.Apps = try .init(arena, io, &env);
+    var first: apps.Apps = try .init(arena, io, &env, "test");
     try first.load();
     try testing.expect(first.get("hidden.desktop") == null);
     try testing.expect(first.get("gone.desktop") == null);
@@ -117,7 +118,7 @@ test "Apps: the first directory wins, and uses are counted and kept" {
 
     try first.countUse("sub-foot.desktop");
     try first.countUse("sub-foot.desktop");
-    var second: apps.Apps = try .init(arena, io, &env);
+    var second: apps.Apps = try .init(arena, io, &env, "test");
     try second.load();
     try testing.expectEqual(2, second.usage.map.get("sub-foot.desktop").?);
 }

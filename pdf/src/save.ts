@@ -1,7 +1,7 @@
 // Saving in place, and Save As.
 
 import { ensurePermission, writeFile } from "@aerogel/ui/storage";
-import { fileUrl, type LaunchFile } from "../../viewers/files";
+import { grantChanged, writeGrantBytes, type LaunchFile } from "../../md-shared/ui/files";
 import { openHandle, PDF_TYPES, pickFile } from "./open";
 import { app, documentBytes, markClean } from "./pdfjs";
 import { addRecent } from "./recent";
@@ -43,10 +43,8 @@ export async function save() {
     if (!grant.write) return saveAs();
     let conflict = false;
     await saving("Save", async () => {
-      const response = await fetch(fileUrl(grant), { method: "HEAD" });
-      conflict = response.status === 412;
+      conflict = await grantChanged(grant);
       if (conflict) return;
-      if (!response.ok) throw new Error(`File unavailable (HTTP ${response.status})`);
       conflict = !(await writeGrant(grant));
     });
     if (conflict) await resolveConflict(grant);
@@ -70,15 +68,7 @@ async function overwrite() {
 }
 
 async function writeGrant(grant: LaunchFile, force = false) {
-  const response = await fetch(fileUrl(grant), {
-    method: "PUT",
-    headers: force ? { "X-Aerogel-Force": "1" } : { "If-Match": grant.etag },
-    body: await documentBytes(),
-  });
-  if (!force && response.status === 412) return false;
-  if (!response.ok) throw new Error(`Could not write file (HTTP ${response.status})`);
-  const updated = await response.json();
-  Object.assign(grant, { etag: updated.etag, size: updated.size });
+  if (!(await writeGrantBytes(grant, await documentBytes(), force))) return false;
   markClean();
   showToast(`Saved ${name.value}`);
   return true;

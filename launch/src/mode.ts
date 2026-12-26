@@ -62,6 +62,8 @@ export interface Context<Needs extends HostFunction, Data> {
   signal: AbortSignal;
   /** What `load` returned. */
   data: Data;
+  /** True when the mode was explicitly invoked via its `prefix`. */
+  prefixed?: boolean;
 }
 
 export interface Mode<Needs extends HostFunction = never, Data = void> {

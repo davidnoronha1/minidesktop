@@ -40,6 +40,8 @@ fn chatModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarget,
     });
     const aerogel = b.dependency("aerogel", .{ .target = target, .optimize = optimize });
     module.addImport("aerogel", aerogel.module("aerogel"));
+    const shared = b.dependency("md_shared", .{ .target = target, .optimize = optimize });
+    module.addImport("md-shared", shared.module("md-shared"));
     module.addOptions("build_options", build_opts);
 
     if (production) {

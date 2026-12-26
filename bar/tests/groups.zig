@@ -1,5 +1,5 @@
 const std = @import("std");
-const groups = @import("../src/sysinfo/groups.zig");
+const groups = @import("sysinfo").groups;
 const Proc = groups.Proc;
 const Usage = groups.Usage;
 const Group = groups.Group;
@@ -24,7 +24,7 @@ test "group follows parents up to a launcher and merges equal names" {
     };
     var usage: [procs.len]Usage = @splat(.{ .mem = 1 });
     usage[22 - 16].cpu = 5; // the renderer
-    const list = try group(arena.allocator(), &procs, &usage);
+    const list = try group(arena.allocator(), &procs, &usage, @import("../src/groups.zig").policy);
 
     const find = struct {
         fn f(l: []const Group, name: []const u8) Group {

@@ -1,0 +1,10 @@
+.{
+    .name = .md_shared,
+    .fingerprint = 0x6857105acf891061,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .aerogel = .{ .path = "../aerogel" },
+    },
+    .paths = .{""},
+}

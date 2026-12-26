@@ -3,6 +3,7 @@
     .version = "0.0.1",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
+        .md_shared = .{ .path = "../md-shared" },
         .aerogel = .{ .path = "../aerogel" },
     },
     .paths = .{""},

@@ -1,7 +1,7 @@
 const std = @import("std");
 const dbus = @import("dbus");
 const c = dbus.c;
-const Pixmap = @import("../src/tray/icon.zig").Pixmap;
+const Pixmap = @import("tray").icon.Pixmap;
 
 test "Pixmap.best picks the valid size closest to 36px" {
     const pixels: [48 * 48 * 4]u8 = @splat(0);

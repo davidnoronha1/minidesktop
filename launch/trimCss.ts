@@ -2,7 +2,6 @@
 // reading them all takes the browser some 10 ms at every start.
 
 import postcss, { type Rule } from "postcss";
-import type { Plugin } from "vite";
 
 /** Whether `script` can make this class: it has the name, or the start that a value is added to
  * (`rt-r-size` for `rt-r-size-2`). A component used later is found the same way. */
@@ -29,32 +28,21 @@ function canMatch(selector: string, used: (name: string) => boolean): boolean {
   return hasAll(selector, used);
 }
 
-export function trimCss(): Plugin {
-  return {
-    name: "trim-css",
-    enforce: "post",
-    generateBundle(_, bundle) {
-      const files = Object.values(bundle);
-      const script = files.map((file) => (file.type === "chunk" && file.isEntry ? file.code : "")).join("\n");
-      const known = new Map<string, boolean>();
-      const used = (name: string) => {
-        if (!/^(\w+\\:)?-?rt-/.test(name)) return true;
-        if (!known.has(name)) known.set(name, canMake(name, script));
-        return known.get(name);
-      };
-      for (const file of files) {
-        if (file.type !== "asset" || !file.fileName.endsWith(".css")) continue;
-        const root = postcss.parse(file.source as string);
-        root.walkRules((rule: Rule) => {
-          const kept = rule.selectors.filter((selector) => canMatch(selector, used));
-          if (!kept.length) rule.remove();
-          else if (kept.length < rule.selectors.length) rule.selectors = kept;
-        });
-        root.walkAtRules((at) => {
-          if (at.nodes && !at.nodes.length) at.remove();
-        });
-        file.source = root.toString();
-      }
-    },
+export function trimCss(source: string, script: string): string {
+  const known = new Map<string, boolean>();
+  const used = (name: string) => {
+    if (!/^(\w+\\:)?-?rt-/.test(name)) return true;
+    if (!known.has(name)) known.set(name, canMake(name, script));
+    return known.get(name);
   };
+  const root = postcss.parse(source);
+  root.walkRules((rule: Rule) => {
+    const kept = rule.selectors.filter((selector) => canMatch(selector, used));
+    if (!kept.length) rule.remove();
+    else if (kept.length < rule.selectors.length) rule.selectors = kept;
+  });
+  root.walkAtRules((at) => {
+    if (at.nodes && !at.nodes.length) at.remove();
+  });
+  return root.toString();
 }

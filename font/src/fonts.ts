@@ -1,4 +1,4 @@
-import { fileName, fileUrl, launchFiles } from "../../viewers/files";
+import { fileName, fileUrl, launchFiles } from "../../md-shared/ui/files";
 
 export interface Axis {
   tag: string;

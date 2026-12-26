@@ -1,6 +1,6 @@
 // md-pdf: pdf.js in the shared Aerogel daemon.
 
-import { launchFiles } from "../../viewers/files";
+import { launchFiles } from "../../md-shared/ui/files";
 import { render } from "preact";
 import { App } from "../../ui/pdf/App";
 import { openLaunchFile, pickFile, showStart } from "./open";

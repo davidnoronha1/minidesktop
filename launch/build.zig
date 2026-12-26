@@ -17,8 +17,8 @@ pub fn build(b: *std.Build) void {
 
     const run_cmd = std.Build.Step.Run.create(b, "run md-launch");
     if (production) {
-        // Package Vite's output after linking. UI-only changes reuse the native executable.
-        const tools = b.dependency("aerogel", .{ .target = b.graph.host, .optimize = .ReleaseSmall });
+        // Package the UI output after linking. UI-only changes reuse the native executable.
+        const tools = b.dependency("aerogel", .{ .target = b.graph.host, .optimize = .Debug });
         const pack = b.addRunArtifact(tools.artifact("aerogel-tool"));
         // Directory arguments don't track changes to individual chunks. Always repack.
         pack.has_side_effects = true;
@@ -62,13 +62,8 @@ fn launchModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarge
     });
     const aerogel = b.dependency("aerogel", .{ .target = target, .optimize = optimize });
     module.addImport("aerogel", aerogel.module("aerogel"));
+    const shared = b.dependency("md_shared", .{ .target = target, .optimize = optimize });
+    module.addImport("md-shared", shared.module("md-shared"));
     module.addOptions("build_options", build_opts);
-    module.addImport("provider", b.createModule(.{
-        .root_source_file = b.path("../chat/src/provider.zig"),
-        .target = target,
-        .optimize = optimize,
-        .link_libc = true,
-    }));
-
     return module;
 }
