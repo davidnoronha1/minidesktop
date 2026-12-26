@@ -3,6 +3,12 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const production = b.option(bool, "production", "Embed the UI into the binary") orelse true;
+    const dev_ui_dir = b.option([]const u8, "dev-ui-dir", "Default UI directory to serve from disk in dev builds");
+
+    const build_opts = b.addOptions();
+    build_opts.addOption(bool, "production", production);
+    build_opts.addOption(?[]const u8, "dev_ui_dir", dev_ui_dir);
 
     const exe_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
@@ -17,7 +23,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     exe_module.addImport("aerogel", aerogel_dep.module("aerogel"));
-    addUi(b, exe_module);
+    exe_module.addOptions("build_options", build_opts);
+    if (production) addUi(b, exe_module);
 
     const dbus_headers = b.addTranslateC(.{
         .root_source_file = b.path("src/dbus/libdbus.h"),

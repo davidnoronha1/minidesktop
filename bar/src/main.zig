@@ -1,10 +1,12 @@
 const std = @import("std");
 const aerogel = @import("aerogel");
+const build_options = @import("build_options");
 const sysinfo = @import("sysinfo");
 const Niri = @import("niri/niri.zig").Niri;
 const Tray = @import("tray/tray.zig").Tray;
 
-const height = 34;
+// The last row exposes the transparency key. See ui/bar/page.css.
+const visible_height = 34;
 
 /// Chromium flags for the aerogel daemon's browser, which only runs local aerogel apps. They apply
 /// to every app in the daemon, and were chosen by measuring memory:
@@ -13,7 +15,7 @@ const height = 34;
 ///   - one renderer for everything, with site isolation off: apps share a process, so one that
 ///     crashes, hangs or is compromised affects the others
 /// Site isolation is turned off with feature names only: --disable-site-isolation-trials would
-/// put an "unsupported flag" banner over the 34px bar. Chromium keeps only the last
+/// put an "unsupported flag" banner over the 35px bar. Chromium keeps only the last
 /// --enable-features/--disable-features, so these repeat aerogel's own entries.
 const browser_args = "--disable-gpu --in-process-gpu" ++
     " --process-per-site --renderer-process-limit=1" ++
@@ -27,12 +29,12 @@ const browser_args = "--disable-gpu --in-process-gpu" ++
     ",Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,BackForwardCache" ++
     ",AutofillServerCommunication,SegmentationPlatform,HistoryEmbeddings,Compose,LensOverlay";
 
-/// The page, built by Vite.
-const assets = [_]aerogel.Asset{
+/// The page, built by Vite (embedded in production builds only).
+const assets: []const aerogel.Asset = if (build_options.production) &.{
     .{ .path = "index.html", .bytes = @embedFile("index.html") },
     .{ .path = "app.js", .bytes = @embedFile("app.js") },
     .{ .path = "app.css", .bytes = @embedFile("app.css") },
-};
+} else &.{};
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -41,14 +43,22 @@ pub fn main(init: std.process.Init) !u8 {
     var ui_dir: ?[:0]const u8 = null;
     var args = init.minimal.args.iterate();
     _ = args.next();
-    if (args.next()) |arg| {
+    const first = args.next();
+    const power = if (first) |arg| std.mem.eql(u8, arg, "--power") else false;
+    if (if (power) args.next() else first) |arg| {
         const dir = args.next();
         if (!std.mem.eql(u8, arg, "--ui") or dir == null or args.next() != null) {
-            std.debug.print("usage: md-bar [--ui FOLDER]\n", .{});
+            std.debug.print("usage: md-bar [--power] [--ui FOLDER]\n", .{});
             return 2;
         }
         ui_dir = std.Io.Dir.cwd().realPathFileAlloc(init.io, dir.?, arena) catch |err| {
             std.debug.print("md-bar: can't open {s}: {t}\n", .{ dir.?, err });
+            return 1;
+        };
+    } else if (!build_options.production and init.environ_map.get("AEROGEL_DEV_URL") == null) {
+        const default_dir = build_options.dev_ui_dir orelse return error.MissingDevUiDir;
+        ui_dir = std.Io.Dir.cwd().realPathFileAlloc(init.io, default_dir, arena) catch |err| {
+            std.debug.print("md-bar: can't open {s}: {t}\n", .{ default_dir, err });
             return 1;
         };
     }
@@ -58,10 +68,11 @@ pub fn main(init: std.process.Init) !u8 {
     var system: sysinfo.Capability = .{ .icons = &icons };
     var tray: Tray = .{ .icons = &icons };
 
+    const name = if (power) "md-power" else "md-bar";
     const app: *aerogel.App = try .init(init, .{
         .config = .{
-            .appId = "md-bar",
-            .appName = "md-bar",
+            .appId = name,
+            .appName = name,
             .port = 0,
             .appDirectory = ui_dir,
             .browser = "chrome",
@@ -69,19 +80,28 @@ pub fn main(init: std.process.Init) !u8 {
                 .csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*;",
             },
         },
-        .assets = if (ui_dir == null) &assets else null,
+        .assets = if (ui_dir == null) assets else null,
+        .watch_ui = ui_dir != null,
         .allow_embedded_package = false,
         .default_installer = false,
-        .capabilities = &.{ .init("niri", &niri), .init("sysinfo", &system), .init("tray", &tray) },
+        .capabilities = if (power) &.{.init("niri", &niri)} else &.{ .init("niri", &niri), .init("sysinfo", &system), .init("tray", &tray) },
     });
     defer app.deinit();
 
     _ = try app.runDesktopWindow(init, .{
-        .widget = .{
+        .widget = if (power) .{
+            .layer = .overlay,
             .anchor = &.{ .top, .left, .right },
             .width = 0,
-            .height = height,
-            .exclusive = height,
+            .height = visible_height + 1,
+            .exclusive = -1,
+            .keyboard = .exclusive,
+            .transparent = true,
+        } else .{
+            .anchor = &.{ .top, .left, .right },
+            .width = 0,
+            .height = visible_height + 1,
+            .exclusive = visible_height,
             .transparent = true,
             .popouts = true,
         },

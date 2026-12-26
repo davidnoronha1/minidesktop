@@ -26,6 +26,7 @@ install: build aerogel-build
 	cp -R dist/. "$(APP_DIR)/"
 	install -Dm644 "$(NAME).desktop" "$(SHARE)/applications/$(NAME).desktop"
 	install -Dm644 dist/icon.svg "$(SHARE)/icons/hicolor/scalable/apps/$(NAME).svg"
+	"$(LAUNCHER)" "$(NAME)" --repair-shortcuts "$(SHARE)"
 	$(INSTALL_NOTE)
 
 uninstall:

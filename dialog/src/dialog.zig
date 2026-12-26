@@ -8,19 +8,20 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
+const build_options = @import("build_options");
 const spec = @import("spec.zig");
 
-const page_html = @embedFile("dialog_html");
+const page_html = if (build_options.production) @embedFile("dialog_html") else "";
 
 const js_mime = "text/javascript; charset=utf-8";
 const css_mime = "text/css; charset=utf-8";
 const Asset = struct { path: []const u8, mime: []const u8, body: []const u8 };
 
-/// Built frontend assets (Vite outputs index.html, app.js, app.css into dist/).
-const assets = [_]Asset{
+/// Built frontend assets (embedded in production builds only).
+const assets: []const Asset = if (build_options.production) &.{
     .{ .path = "/app.js", .mime = js_mime, .body = @embedFile("dialog_js") },
     .{ .path = "/app.css", .mime = css_mime, .body = @embedFile("dialog_css") },
-};
+} else &.{};
 
 /// The file chooser browses the whole filesystem through aerogel's built-in fs functions.
 /// It never reads or writes a file.
@@ -259,30 +260,35 @@ pub const Host = struct {
         self.finish(.{ .ok = try self.formatOutput(parsed.value.values) });
     }
 
-    fn middleware(ctx: ?*anyopaque, req: *aerogel.Request, res: *aerogel.Response, _: *const aerogel.Next) anyerror!void {
+    fn middleware(ctx: ?*anyopaque, req: *aerogel.Request, res: *aerogel.Response, next: *const aerogel.Next) anyerror!void {
         const self: *Host = @ptrCast(@alignCast(ctx.?));
         const server = self.app.?.server.?;
         const get = std.mem.eql(u8, req.method, "GET");
         const post = std.mem.eql(u8, req.method, "POST");
 
-        for (assets) |asset| {
-            if (get and std.mem.eql(u8, req.path, asset.path)) {
-                return server.sendWithSecurityHeaders(res, asset.mime, asset.body, null);
+        if (build_options.production) {
+            for (assets) |asset| {
+                if (get and std.mem.eql(u8, req.path, asset.path)) {
+                    return server.sendWithSecurityHeaders(res, asset.mime, asset.body, null);
+                }
             }
-        }
 
-        // The page carries the bridge's secret, so it needs the token too (`?k=`).
-        if (get and std.mem.eql(u8, req.path, "/")) {
-            if (!std.mem.startsWith(u8, req.query, "k=") or !self.tokenMatches(req.query["k=".len..])) {
-                return res.send(403, "text/plain; charset=utf-8", "forbidden");
+            // The page carries the bridge's secret, so it needs the token too (`?k=`).
+            if (get and std.mem.eql(u8, req.path, "/")) {
+                if (!std.mem.startsWith(u8, req.query, "k=") or !self.tokenMatches(req.query["k=".len..])) {
+                    return res.send(403, "text/plain; charset=utf-8", "forbidden");
+                }
+                const html = try server.injectShim(page_html);
+                defer self.allocator.free(html);
+                return server.sendWithSecurityHeaders(res, "text/html; charset=utf-8", html, null);
             }
-            const html = try server.injectShim(page_html);
-            defer self.allocator.free(html);
-            return server.sendWithSecurityHeaders(res, "text/html; charset=utf-8", html, null);
-        }
 
-        // Never call `next`: aerogel's file server would expose the current directory.
-        if (!std.mem.startsWith(u8, req.path, "/_md/")) return res.notFound("not found");
+            // Never call `next`: aerogel's file server would expose the current directory.
+            if (!std.mem.startsWith(u8, req.path, "/_md/")) return res.notFound("not found");
+        } else {
+            // In dev mode `appDirectory` points at dist/, so `staticMiddleware` serves UI files with token check.
+            if (!std.mem.startsWith(u8, req.path, "/_md/")) return next.run();
+        }
         if (!self.tokenMatches(req.header("X-MD-Token") orelse "")) {
             return res.send(403, "text/plain; charset=utf-8", "invalid token");
         }
@@ -323,6 +329,15 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
 
     var host = Host.init(init.gpa, io, shown);
 
+    const dev_url_mode = init.environ_map.get("AEROGEL_DEV_URL") != null;
+    const ui_dir: []const u8 = if (build_options.production or dev_url_mode)
+        "."
+    else
+        std.Io.Dir.cwd().realPathFileAlloc(io, build_options.dev_ui_dir orelse return error.MissingDevUiDir, arena) catch |err| {
+            std.debug.print("md-dialog: can't open {s}: {t}\n", .{ build_options.dev_ui_dir.?, err });
+            return err;
+        };
+
     const file_chooser = shown.mode == .file_selection;
     const app = try aerogel.App.init(init, .{
         .config = .{
@@ -330,7 +345,7 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
             .appName = "md-dialog",
             .fileServer = true,
             .port = aerogel.utils.freePort(io),
-            .appDirectory = ".",
+            .appDirectory = ui_dir,
             .builtinFs = if (file_chooser) .{ .roots = &fs_roots } else null,
             .permissions = .{
                 .strictOrigin = true,
@@ -340,6 +355,7 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
                 .sandbox = .{ .enabled = false },
             },
         },
+        .watch_ui = !build_options.production,
         .allow_embedded_package = false,
         .default_installer = false,
     });

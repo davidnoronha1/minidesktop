@@ -1,4 +1,5 @@
 // The filesystem, through aerogel's built-in fs_* functions.
+export { formatSize } from "../../ui/format";
 
 const call = (name: string, request = {}): Promise<any> => (window as any).aerogel.call(name, request);
 
@@ -34,16 +35,4 @@ export async function startAt(filename: string) {
   if (exists && kind === "directory") return { folder: filename, name: "" };
   const cut = filename.lastIndexOf("/") + 1;
   return { folder: filename.slice(0, cut), name: filename.slice(cut) };
-}
-
-export function formatSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let v = bytes / 1024;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
 }

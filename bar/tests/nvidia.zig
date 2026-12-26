@@ -24,3 +24,27 @@ test "parsePmon takes pid and framebuffer columns" {
     try std.testing.expectEqual(@as(usize, 2), map.count());
     try std.testing.expectEqual(@as(?u64, 110 * 1024 * 1024), map.get(983));
 }
+
+test "isDue polls faster while watched and honours busy and idle intervals" {
+    var gpu: nvidia.Gpu = .{ .allocator = std.testing.allocator, .io = std.testing.io, .opened = -1 };
+    try std.testing.expect(gpu.isDue(1000, false, false));
+    gpu.last_query_at = 1000;
+
+    // Idle waits for idle_ms.
+    try std.testing.expect(!gpu.isDue(1000 + nvidia.watch_ms, false, false));
+    try std.testing.expect(!gpu.isDue(1000 + nvidia.idle_ms - 1, false, false));
+    try std.testing.expect(gpu.isDue(1000 + nvidia.idle_ms, false, false));
+
+    // Watched polls every watch_ms.
+    try std.testing.expect(!gpu.isDue(1000 + nvidia.watch_ms - 1, true, false));
+    try std.testing.expect(gpu.isDue(1000 + nvidia.watch_ms, true, false));
+
+    // `wanted` triggers immediately once.
+    gpu.wanted = true;
+    try std.testing.expect(gpu.isDue(1001, true, false));
+    try std.testing.expect(!gpu.isDue(1002, true, false));
+
+    // A GPU open/close event switches to busy_ms for busy_for_ms.
+    try std.testing.expect(!gpu.isDue(1000 + nvidia.busy_ms - 1, false, true));
+    try std.testing.expect(gpu.isDue(1000 + nvidia.busy_ms, false, false));
+}

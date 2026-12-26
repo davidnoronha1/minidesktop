@@ -12,12 +12,14 @@ const os = @import("../os.zig");
 
 /// Opened by every program that uses the GPU, and closed when it exits.
 const gpu_nodes = [_][*:0]const u8{ "/dev/nvidia0", "/dev/nvidiactl" };
-/// Ticks between queries while the GPU's users change; the history repeats in between.
-const gpu_every = 2;
-/// Ticks to go on querying after a change, since programs allocate memory after opening the GPU.
-const gpu_busy_for = 5;
-/// Ticks between queries otherwise, for running programs that grow or shrink.
-const gpu_idle_every = 30;
+/// Between queries while a stats panel is open.
+pub const watch_ms: i64 = 500;
+/// Between queries while the GPU's users change.
+pub const busy_ms: i64 = 4_000;
+/// How long to go on querying after a change, since programs allocate memory after opening the GPU.
+pub const busy_for_ms: i64 = 10_000;
+/// Between queries otherwise, for running programs that grow or shrink.
+pub const idle_ms: i64 = 60_000;
 
 pub const Totals = struct { used: u64, total: u64, busy: u8 };
 
@@ -57,8 +59,10 @@ pub const Gpu = struct {
     present: bool = true,
     totals: ?Totals = null,
     opened: c_int,
-    /// Query until this tick, because the GPU's users have changed.
-    until: u64 = 0,
+    /// Query at the busy cadence until this time (ms), because the GPU's users have changed.
+    busy_until: i64 = 0,
+    /// When the last query started (ms).
+    last_query_at: ?i64 = null,
     /// Someone has just started looking, so don't wait for the next turn.
     wanted: bool = false,
 
@@ -73,8 +77,8 @@ pub const Gpu = struct {
     }
 
     /// Called every sample; queries only when it is due. Null without a GPU.
-    pub fn sample(self: *Gpu, tick: u64, watched: bool) ?Totals {
-        if (self.due(tick, watched)) self.query();
+    pub fn sample(self: *Gpu, now: i64, watched: bool) ?Totals {
+        if (self.due(now, watched)) self.query(now);
         return self.totals;
     }
 
@@ -87,16 +91,27 @@ pub const Gpu = struct {
         return map;
     }
 
-    fn due(self: *Gpu, tick: u64, watched: bool) bool {
-        if (!self.present or self.asleep()) return false;
-        if (os.drain(self.opened)) self.until = tick + gpu_busy_for;
+    pub fn isDue(self: *Gpu, now: i64, watched: bool, changed: bool) bool {
+        if (changed) self.busy_until = now + busy_for_ms;
         defer self.wanted = false;
         if (self.wanted) return true;
-        const every: u64 = if (tick < self.until or watched) gpu_every else gpu_idle_every;
-        return tick % every == 0;
+        const last = self.last_query_at orelse return true;
+        const every: i64 = if (watched)
+            watch_ms
+        else if (now < self.busy_until)
+            busy_ms
+        else
+            idle_ms;
+        return now - last >= every;
     }
 
-    fn query(self: *Gpu) void {
+    fn due(self: *Gpu, now: i64, watched: bool) bool {
+        if (!self.present or self.asleep()) return false;
+        return self.isDue(now, watched, os.drain(self.opened));
+    }
+
+    fn query(self: *Gpu, now: i64) void {
+        self.last_query_at = now;
         const text = spawn.runCapture(self.allocator, self.io, &.{
             "timeout",
             "5",
@@ -114,23 +129,18 @@ pub const Gpu = struct {
         self.ignoreOwnUse();
     }
 
+    fn isSuspended(a: Allocator, io: std.Io, path: []const u8) ?u32 {
+        // The devices are links named by address, like 0000:01:00.0.
+        if (std.mem.indexOfScalar(u8, std.fs.path.basename(path), ':') == null) return null;
+        const status = sysfs.text(a, io, path, "power/runtime_status") orelse return null;
+        return if (std.mem.eql(u8, status, "suspended")) 1 else null;
+    }
+
     /// Laptops switch off a GPU that nothing uses, and asking it anything switches it on again.
     fn asleep(self: *Gpu) bool {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const driver = "/sys/bus/pci/drivers/nvidia";
-        const a = arena.allocator();
-        var dir = std.Io.Dir.openDirAbsolute(self.io, driver, .{ .iterate = true }) catch return false;
-        defer dir.close(self.io);
-        var it = dir.iterate();
-        while (it.next(self.io) catch null) |entry| {
-            // The devices are links named by address, like 0000:01:00.0.
-            if (std.mem.indexOfScalar(u8, entry.name, ':') == null) continue;
-            const path = std.fs.path.join(a, &.{ driver, entry.name }) catch return false;
-            const status = sysfs.text(a, self.io, path, "power/runtime_status") orelse continue;
-            if (std.mem.eql(u8, status, "suspended")) return true;
-        }
-        return false;
+        return sysfs.findDevice(arena.allocator(), self.io, "/sys/bus/pci/drivers/nvidia", isSuspended) != null;
     }
 
     fn watchNodes(self: *Gpu) void {

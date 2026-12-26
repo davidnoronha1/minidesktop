@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import type { AppInfo } from "../src/host";
 import { modes } from "../src/modes";
+import { ai } from "../src/modes/ai";
 import { searcher } from "../src/modes/apps";
 import { bangs, parseBang } from "../src/modes/bangs";
+import { files, rankFiles } from "../src/modes/files";
 import { looksLikeMath } from "../src/modes/math";
 import { calculate } from "../src/modes/mathjs";
 import { web } from "../src/modes/web";
@@ -12,12 +14,56 @@ const asked = (input: string) => route(input, modes).map((r) => r.mode.id);
 
 test("who gets what", () => {
   expect(asked("")).toEqual(["apps"]);
-  expect(asked("fire")).toEqual(["apps", "web"]);
-  expect(asked("2+2")).toEqual(["math", "apps", "web"]);
+  expect(asked("fire")).toEqual(["apps", "ai", "web"]);
+  expect(asked("2+2")).toEqual(["math", "apps", "ai", "web"]);
   expect(asked("=pi")).toEqual(["math"]);
   expect(asked("!gh zig")).toEqual(["bangs"]);
   expect(asked("zig !gh")).toEqual(["bangs"]);
-  expect(asked("hello world!")).toEqual(["apps", "web"]);
+  expect(asked("hello world!")).toEqual(["apps", "ai", "web"]);
+  expect(asked("@ai what is a monad")).toEqual(["ai"]);
+  expect(asked("@fs report")).toEqual(["files"]);
+  expect(asked("PLAN.md")).toEqual(["files", "apps", "ai", "web"]);
+  expect(asked("~/Downloads")).toEqual(["files", "apps", "ai", "web"]);
+});
+
+test("files mode fuzzy-ranks matches and opens via files.open", async () => {
+  expect(files.prefix).toBe("@fs ");
+  expect(files.claim?.("fire")).toBeNull();
+  expect(files.claim?.("report.pdf")).toEqual({ query: "report.pdf" });
+  expect(files.claim?.("song.flac")).toEqual({ query: "song.flac" });
+  expect(files.claim?.("README.markdown")).toEqual({ query: "README.markdown" });
+  expect(files.claim?.("deck.pptx")).toEqual({ query: "deck.pptx" });
+  expect(files.claim?.("~/notes")).toEqual({ query: "~/notes" });
+
+  const sample = [
+    { path: "/home/u/docs/quarterly_report.pdf", name: "quarterly_report.pdf", size: 10, mtimeMs: 0, kind: "pdf", mime: "application/pdf", language: "" },
+    { path: "/home/u/notes/readme.txt", name: "readme.txt", size: 5, mtimeMs: 0, kind: "text", mime: "text/plain", language: "plaintext" },
+  ];
+  const ranked = rankFiles(sample, "qrep");
+  expect(ranked.length).toBe(1);
+  expect(ranked[0].file.name).toBe("quarterly_report.pdf");
+
+  const host = async () => ({ matches: sample });
+  const items = await files.results("qrep", { host: host as any, signal: new AbortController().signal, data: undefined });
+  expect(items[0].meta?.kind).toBe("file");
+  expect(items[0].meta?.fileKind).toBe("pdf");
+  expect(items[0].actions[1]?.label).toBe("Copy path");
+});
+
+test("the model is asked about any text, and answers with one row", async () => {
+  expect(ai.claim?.("   ")).toBeNull();
+  expect(ai.claim?.("  what is a monad  ")).toEqual({ query: "what is a monad" });
+  expect(ai.fallback).toBe(true);
+  expect(ai.prefix).toBe("@ai ");
+
+  const asked: string[] = [];
+  const host = async (name: string, args: { prompt: string }) => { asked.push(`${name}:${args.prompt}`); };
+  const [item] = (await ai.results("what is a monad", { host: host as any, signal: new AbortController().signal, data: undefined }));
+  expect(item.title).toBe("Ask AI: “what is a monad”");
+  expect(item.subtitle).toBe("Alt+↵ to open in md-chat");
+  expect(item.score).toBe(0);
+  await item.actions[0].run();
+  expect(asked).toEqual(["chat.open:what is a monad"]);
 });
 
 test("math", () => {

@@ -59,7 +59,7 @@ test "niri Model handles workspace and window events" {
 /// Answers like niri: events on the first connection, then a reply to each action.
 const FakeNiri = struct {
     server: std.Io.net.Server,
-    requests: [9][128]u8 = @splat(@splat(0)),
+    requests: [14][128]u8 = @splat(@splat(0)),
 
     fn serve(self: *FakeNiri) !void {
         const events = try self.server.accept(io);
@@ -109,7 +109,7 @@ test "the capability publishes niri's state and passes commands on" {
         \\{"niri.workspaces":[{"id":1,"idx":1,"name":null,"output":"eDP-1","active":true,"focused":true}],"niri.windows":[{"id":7,"title":"Term","app_id":"foot","icon":null,"focused":true,"workspace_id":1,"pos":null}]}
     );
 
-    for ([_]niri.Niri.Command{ .{ .focus_workspace = 1 }, .{ .focus_window = 7 }, .{ .close_window = 7 }, .{ .maximize_window = 7 }, .overview, .launcher, .power_menu }) |command| {
+    for ([_]niri.Niri.Command{ .{ .focus_workspace = 1 }, .{ .focus_window = 7 }, .{ .close_window = 7 }, .{ .maximize_window = 7 }, .overview, .launcher, .power_menu, .lock, .@"suspend", .logout, .reboot, .poweroff }) |command| {
         try capability.run(command);
     }
     thread.join();
@@ -121,8 +121,13 @@ test "the capability publishes niri's state and passes commands on" {
         "{\"Action\":{\"FocusWindow\":{\"id\":7}}}",
         "{\"Action\":{\"MaximizeColumn\":{}}}",
         "{\"Action\":{\"ToggleOverview\":{}}}",
-        "{\"Action\":{\"Spawn\":{\"command\":[\"fuzzel\"]}}}",
-        "{\"Action\":{\"Spawn\":{\"command\":[\"wlogout\",\"-b\",\"5\"]}}}",
+        "{\"Action\":{\"Spawn\":{\"command\":[\"md-launch\"]}}}",
+        "{\"Action\":{\"Spawn\":{\"command\":[\"md-bar\",\"--power\"]}}}",
+        "{\"Action\":{\"Spawn\":{\"command\":[\"swaylock\",\"-f\",\"-c\",\"1e1e2e\"]}}}",
+        "{\"Action\":{\"Spawn\":{\"command\":[\"loginctl\",\"suspend\"]}}}",
+        "{\"Action\":{\"Spawn\":{\"command\":[\"niri\",\"msg\",\"action\",\"quit\",\"-s\"]}}}",
+        "{\"Action\":{\"Spawn\":{\"command\":[\"loginctl\",\"reboot\"]}}}",
+        "{\"Action\":{\"Spawn\":{\"command\":[\"loginctl\",\"poweroff\"]}}}",
     }, &fake.requests) |expected, *request| {
         try std.testing.expectEqualStrings(expected, std.mem.sliceTo(request, 0));
     }

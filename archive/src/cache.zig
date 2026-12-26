@@ -372,6 +372,31 @@ pub const CacheManager = struct {
         return true;
     }
 
+    fn failDecodingSlots(cache: *CacheManager, indices: []const u32, err: sz.ExtractError) void {
+        for (indices) |idx| {
+            const s = &cache.slots[idx];
+            s.mu.lockUncancelable(io.*);
+            if (s.state == .decoding) {
+                s.state = .failed;
+                s.err_code = err;
+                s.cond.broadcast(io.*);
+            }
+            s.mu.unlock(io.*);
+        }
+    }
+
+    fn resetSlotForDecode(slot: *EntrySlot) void {
+        slot.state = .decoding;
+        slot.bytes_written = 0;
+        slot.cached_size = 0;
+        slot.err_code = null;
+        slot.last_access_ms = zutil.nowMs();
+        if (slot.fd >= 0) {
+            _ = c.close(slot.fd);
+            slot.fd = -1;
+        }
+    }
+
     /// Decodes `indices` on a worker thread and frees them. `block_state` is set
     /// for a solid block's pass.
     fn workerMain(cache: *CacheManager, indices: []u32, block_state: ?*BlockState) void {
@@ -401,16 +426,7 @@ pub const CacheManager = struct {
                 error.Cancelled => error.Cancelled,
                 else => error.ExtractFailed,
             };
-            for (indices) |idx| {
-                const s = &cache.slots[idx];
-                s.mu.lockUncancelable(io.*);
-                if (s.state == .decoding) {
-                    s.state = .failed;
-                    s.err_code = ex_err;
-                    s.cond.broadcast(io.*);
-                }
-                s.mu.unlock(io.*);
-            }
+            failDecodingSlots(cache, indices, ex_err);
             return;
         };
         defer arc.deinit();
@@ -436,16 +452,7 @@ pub const CacheManager = struct {
                     continue;
                 }
                 // Mark any still-decoding slots as failed
-                for (indices) |idx| {
-                    const s = &cache.slots[idx];
-                    s.mu.lockUncancelable(io.*);
-                    if (s.state == .decoding) {
-                        s.state = .failed;
-                        s.err_code = err;
-                        s.cond.broadcast(io.*);
-                    }
-                    s.mu.unlock(io.*);
-                }
+                failDecodingSlots(cache, indices, err);
                 return;
             };
             break;
@@ -480,15 +487,7 @@ pub const CacheManager = struct {
                 return;
             }
             // Start dedicated non-solid worker thread for this entry
-            slot.state = .decoding;
-            slot.bytes_written = 0;
-            slot.cached_size = 0;
-            slot.err_code = null;
-            slot.last_access_ms = zutil.nowMs();
-            if (slot.fd >= 0) {
-                _ = c.close(slot.fd);
-                slot.fd = -1;
-            }
+            resetSlotForDecode(slot);
             slot.mu.unlock(io.*);
 
             const idxs = try self.allocator.alloc(u32, 1);
@@ -539,17 +538,7 @@ pub const CacheManager = struct {
         for (block_list.items) |idx| {
             const s = &self.slots[idx];
             s.mu.lockUncancelable(io.*);
-            if (s.state != .complete or s.fd < 0) {
-                s.state = .decoding;
-                s.bytes_written = 0;
-                s.cached_size = 0;
-                s.err_code = null;
-                s.last_access_ms = zutil.nowMs();
-                if (s.fd >= 0) {
-                    _ = c.close(s.fd);
-                    s.fd = -1;
-                }
-            }
+            if (s.state != .complete or s.fd < 0) resetSlotForDecode(s);
             s.mu.unlock(io.*);
         }
 

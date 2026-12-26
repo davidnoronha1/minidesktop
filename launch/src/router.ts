@@ -1,7 +1,7 @@
 // Sends the text in the box to the modes that want it, and puts their items in one list.
 
 import { type Host, limit } from "./host";
-import type { AnyMode, Claim, Item } from "./mode";
+import { type AnyMode, type Claim, type Item, matched } from "./mode";
 
 export interface Row extends Item {
   /** Unique among all modes. */
@@ -71,32 +71,41 @@ export function createRouter(modes: readonly AnyMode[], host: Host, show: (rows:
       current.abort();
       const { signal } = (current = new AbortController());
       routes = route(input, modes);
-      const rows: Row[] = [];
-      const add = (mode: AnyMode, items: Item[]) => {
-        for (const item of items) rows.push({ ...item, mode, key: `${mode.id}:${item.id}` });
+      /** Each mode's items, kept apart so that a late answer can still change what is shown. */
+      const items = new Map<AnyMode, Item[]>();
+      /** A mode asked for by its prefix answers alone, so the gate leaves it out of account. */
+      const asked = new Set(routes.filter(({ mode }) => mode.prefix && input.startsWith(mode.prefix)).map(({ mode }) => mode));
+      /** The rows to show now: fallback modes only while no other mode has a real match. */
+      const visible = () => {
+        const found = routes.some(({ mode }) => !mode.fallback && (items.get(mode) ?? []).some((item) => item.score >= matched));
+        const rows: Row[] = [];
+        for (const { mode } of routes) {
+          if (mode.fallback && found && !asked.has(mode)) continue;
+          for (const item of items.get(mode) ?? []) rows.push({ ...item, mode, key: `${mode.id}:${item.id}` });
+        }
         // Stable: equal scores stay in the order the modes gave them.
-        rows.sort((a, b) => b.score - a.score);
+        return rows.sort((a, b) => b.score - a.score);
       };
       const failed = (mode: AnyMode, error: unknown) => {
         if (!signal.aborted) console.error(`mode ${mode.id}:`, error);
       };
       for (const r of routes) {
         try {
-          const items = ask(r, signal);
-          if (!isPromise(items)) {
-            add(r.mode, items);
+          const found = ask(r, signal);
+          if (!isPromise(found)) {
+            items.set(r.mode, found);
             continue;
           }
-          items.then((late) => {
+          found.then((late) => {
             if (signal.aborted) return;
-            add(r.mode, late);
-            show([...rows]);
+            items.set(r.mode, late);
+            show(visible());
           }).catch((error) => failed(r.mode, error));
         } catch (error) {
           failed(r.mode, error);
         }
       }
-      show([...rows]);
+      show(visible());
     },
 
     /** Resolves once the modes that got the current text are loaded and have had the chance to

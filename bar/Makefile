@@ -1,11 +1,20 @@
 ZIG ?= $(HOME)/.local/bin/zig
 OPTIMIZE ?= ReleaseSmall
+PRODUCTION ?= 0
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 BIN := zig-out/bin/md-bar
 AEROGEL_SRC := $(CURDIR)/../aerogel
 PROXY ?= $(AEROGEL_SRC)/zig-out/bin/md-layer-proxy
 DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
+
+ifeq ($(PRODUCTION),1)
+BUILD_FLAGS := -Dproduction=true
+BUILD_UI_DEP := build-ui
+else
+BUILD_FLAGS := -Dproduction=false -Ddev-ui-dir=$(CURDIR)/dist
+BUILD_UI_DEP := $(if $(wildcard dist/index.html),,build-ui)
+endif
 
 # `make reload` serves the page from here.
 UI ?= $(CURDIR)/dist
@@ -17,8 +26,8 @@ all: build
 build-ui:
 	bun run build
 
-build: build-ui
-	$(ZIG) build -Doptimize=$(OPTIMIZE)
+build: $(BUILD_UI_DEP)
+	$(ZIG) build -Doptimize=$(OPTIMIZE) $(BUILD_FLAGS)
 	cd $(AEROGEL_SRC) && $(ZIG) build -Doptimize=ReleaseSafe
 
 # Shows compile errors as you save, in milliseconds. Does not update zig-out: run make build for that.

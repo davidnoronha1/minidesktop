@@ -9,6 +9,17 @@ export interface Action {
   run: () => void | { input: string } | Promise<void | { input: string }>;
 }
 
+export interface FileItemMeta {
+  kind: "file";
+  path: string;
+  name: string;
+  fileKind: string;
+  mime: string;
+  language: string;
+  size: number;
+  mtimeMs: number;
+}
+
 export interface Item {
   /** Unique within the mode, and the same each time for the same thing. */
   id: string;
@@ -16,6 +27,8 @@ export interface Item {
   subtitle?: ComponentChildren;
   /** The mode's own icon if left out. */
   icon?: ComponentChildren;
+  /** Optional typed metadata for rich preview panes. */
+  meta?: FileItemMeta;
   /** From `score`. */
   score: number;
   /** For Enter, then for Ctrl+Enter. */
@@ -31,6 +44,9 @@ export const score = {
   /** Something to do with any text at all. */
   fallback: 0,
 };
+
+/** The score from which a row counts as a real match: what a mode finds, not what it offers for anything. */
+export const matched = score.match(0.5);
 
 /** A mode's interest in the text in the box. */
 export interface Claim {
@@ -54,6 +70,8 @@ export interface Mode<Needs extends HostFunction = never, Data = void> {
   icon: ComponentChildren;
   /** Text starting with this goes only to this mode, without the prefix. */
   prefix?: string;
+  /** Shown only when no other mode found a real match, unless its prefix was typed. */
+  fallback?: boolean;
   /** For text without the prefix: null if it is nothing for this mode. Runs at every key press, so
    * keep it cheap. Without it, a mode with a prefix answers only to that, and any other to everything. */
   claim?: (input: string) => Claim | null;

@@ -1,6 +1,17 @@
 NAME := md-image-viewer
 WEB_FILES := screen.js imageinfo.js tiff.js tiff-worker.js layouts.js
 
+# Older installs used md-wallpaper for this viewer. Preserve that command
+# until the native wallpaper program is installed, and migrate the menu ID.
+define INSTALL_NOTE
+@if grep -Eq '^    (md-pdf\|md-wallpaper\) ;;|md-wallpaper\) name=md-image-viewer ;;)' "$(BINDIR)/md-wallpaper" 2>/dev/null; then \
+    ln -sfn md-image-viewer "$(BINDIR)/md-wallpaper"; \
+fi
+@if grep -qx 'GenericName=Image Viewer' "$(SHARE)/applications/md-wallpaper.desktop" 2>/dev/null; then \
+    sed -i 's/^Exec=md-wallpaper %F$$/Exec=md-image-viewer %F\nNoDisplay=true/' "$(SHARE)/applications/md-wallpaper.desktop"; \
+fi
+endef
+
 .PHONY: all build dist testdata test e2e clean
 
 all: build

@@ -1,14 +1,35 @@
 #!/bin/sh
 set -eu
 
+# Chromium registers a second menu entry when Aerogel installs a PWA.
+# Direct --app-id launches bypass the daemon. Keep pinned IDs working too.
+repair_shortcuts() {
+    case "$name" in
+        md-font) title="Font Viewer" ;;
+        md-image-viewer) title=md-image-viewer ;;
+        *) return 0 ;;
+    esac
+    for entry in "$1"/applications/chrome-*-Default.desktop; do
+        [ -f "$entry" ] || continue
+        grep -Fxq "Name=$title" "$entry" || continue
+        grep '^Exec=' "$entry" | grep -Fq -- "--user-data-dir=$1/aerogel/daemon-browser " || continue
+        sed -i -e '/^NoDisplay=/d' -e "s|^Exec=.*|Exec=$name %F\\nNoDisplay=true|" "$entry"
+    done
+}
+
 name=${0##*/}
 # The checkout uses the same script under its source filename.
 if [ "$name" = launch.sh ]; then
     name=$1
     shift
+    if [ "${1:-}" = --repair-shortcuts ]; then
+        repair_shortcuts "$2"
+        exit 0
+    fi
 fi
 
 case "$name" in
+    md-wallpaper) name=md-image-viewer ;; # legacy image viewer launcher
     md-pdf|md-image-viewer|md-font) ;;
     *) printf 'Unknown viewer: %s\n' "$name" >&2; exit 2 ;;
 esac
@@ -40,9 +61,6 @@ else
         shift
         set -- "$@" "--file=$path"
     done
-    if [ "$name" = md-font ]; then
-        # The desktop variant also avoids the original viewer's cached config.
-        set -- --variant desktop "$@"
-    fi
-    exec "$aerogel" launch --app-dir "$app_dir" "$@" >/dev/null
+    "$aerogel" launch --app-dir "$app_dir" "$@" >/dev/null
+    repair_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"
 fi

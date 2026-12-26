@@ -270,15 +270,3 @@ test "parseProgressLine" {
     try std.testing.expect(parseProgressLine("   ") == .none);
     try std.testing.expect(parseProgressLine("garbage") == .none);
 }
-
-test "--frontend is accepted and ignored" {
-    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-
-    try std.testing.expect((try parseArgs(arena, &.{ "--frontend", "gtk", "--info" })) == .spec);
-    try std.testing.expect((try parseArgs(arena, &.{ "--frontend=web", "--info" })) == .spec);
-
-    const bad = try parseArgs(arena, &.{ "--frontend", "motif", "--info" });
-    try std.testing.expect(std.mem.indexOf(u8, bad.err, "--frontend") != null);
-}

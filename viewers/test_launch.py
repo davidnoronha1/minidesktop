@@ -3,7 +3,6 @@
 
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
@@ -15,12 +14,11 @@ from md_pdf_e2e import add_ink, has_saved_ink, modal_title, press_ctrl_s, write_
 
 def stage(name):
     prefix = daemon.tmp / "install"
-    dist = ROOT / name[3:] / "dist"
-    shutil.copytree(dist, prefix / "share" / name)
     launcher = prefix / "bin" / name
-    launcher.parent.mkdir(exist_ok=True)
-    shutil.copy2(ROOT / "viewers/launch.sh", launcher)
-    shutil.copy2(daemon.DAEMON, launcher.with_name("aerogel-prod"))
+    # Use the real installer with the already-built test artifacts.
+    subprocess.run(["make", "-C", ROOT / name[3:], "-o", "build", "-o", "aerogel-build",
+                    "install", f"PREFIX={prefix}", f"DAEMON={daemon.DAEMON}"],
+                   env=daemon.env, check=True, stdout=subprocess.DEVNULL)
     return launcher
 
 
@@ -97,12 +95,69 @@ def pdf():
         daemon.check("launched PDF accepts ink", False)
 
 
-def image_viewer():
-    launcher = stage("md-image-viewer")
+def check_app_window(window):
+    daemon.check("viewer runs in an app window", window.js(
+        "matchMedia('(display-mode: standalone), (display-mode: window-controls-overlay)').matches"))
+
+
+def font():
+    data = Path(daemon.env["XDG_DATA_HOME"])
+    shortcut = data / "applications/chrome-old-Default.desktop"
+    shortcut.parent.mkdir(parents=True, exist_ok=True)
+    shortcut.write_text(f"[Desktop Entry]\nName=Font Viewer\nExec=chromium --user-data-dir={data}/aerogel/daemon-browser --app-id=old\n")
+    installed = daemon.tmp / "install/share/applications" / shortcut.name
+    installed.parent.mkdir(parents=True, exist_ok=True)
+    installed.write_text(shortcut.read_text().replace(str(data), str(installed.parent.parent)))
+    launcher = stage("md-font")
+    stage("md-font")
+    daemon.check("reinstall keeps pinned shortcut working", installed.read_text().count("Exec=md-font %F") == 1
+                 and installed.read_text().count("NoDisplay=true") == 1)
     start(launcher)
+    daemon.check("Chromium shortcut routes through Aerogel", "Exec=md-font %F\nNoDisplay=true" in shortcut.read_text())
+    window = page(launcher.name)
+    window.wait("document.body.innerText.includes('Open files')", "font viewer start screen")
+    check_app_window(window)
+    # Simulate Chromium remembering a preference to open this app in a tab.
+    port, endpoint = (daemon.PROFILE / "DevToolsActivePort").read_text().splitlines()
+    browser = daemon.Cdp(f"ws://127.0.0.1:{port}{endpoint}")
+    browser.call("PWA.changeAppUserSettings", {
+        "manifestId": window.js("location.origin + '/'"), "displayMode": "browser"})
+    browser.close()
+    close(window)
+
+    path = subprocess.check_output(["fc-match", "-f", "%{file}", "sans"], text=True)
+    start(launcher, path)
+    window = page(launcher.name)
+    window.wait("document.body.innerText.includes('1 family')", "opened font")
+    check_app_window(window)
+    daemon.check("font reopens with a read-only grant", window.js(
+        "window.aerogel.launchArgs.files[0].write === false"))
+
+
+def broken_manifest(launcher):
+    app = daemon.tmp / "broken"
+    app.mkdir()
+    config = json.loads((launcher.parent.parent / "share" / launcher.name / "aerogel.cfg.json").read_text())
+    config["appId"] = "broken-viewer"
+    (app / "aerogel.cfg.json").write_text(json.dumps(config))
+    (app / "index.html").write_text("<title>Missing manifest</title>")
+    result = start(launcher, check=False, extra_env={"MD_VIEWER_APP_DIR": str(app)})
+    daemon.check("failed installation cannot fall back to browser UI",
+                 result.returncode != 0 and not daemon.targets("//broken-viewer.localhost:"), result.stderr)
+
+
+def image_viewer():
+    legacy = daemon.tmp / "install/bin/md-wallpaper"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text("#!/bin/sh\ncase $name in\n    md-pdf|md-wallpaper) ;;\nesac\n")
+    stage("md-image-viewer")
+    launcher = stage("md-image-viewer")
+    daemon.check("legacy command follows viewer updates", legacy.resolve() == launcher)
+    start(legacy)
     start_page = page(launcher.name)
     start_page.wait("document.getElementById('start-file')", "image viewer start screen")
     daemon.check("empty image viewer opens in the daemon", True)
+    check_app_window(start_page)
     close(start_page)
 
     names = ["wallpaper café's.svg", "-second.svg"]
@@ -118,7 +173,9 @@ def image_viewer():
     window.js("document.getElementById('btn-next').click(); true")
     window.wait(f"document.getElementById('header-title')?.textContent === {json.dumps(names[1])}", "next image")
     daemon.check("the viewer navigates the batch", True)
+    check_app_window(window)
+    broken_manifest(launcher)
 
 
 if __name__ == "__main__":
-    daemon.run(*{"pdf": (pdf,), "image-viewer": (image_viewer,), "both": (pdf, image_viewer)}[sys.argv[1]])
+    daemon.run(*{"font": (font,), "pdf": (pdf,), "image-viewer": (image_viewer,), "both": (pdf, image_viewer)}[sys.argv[1]])

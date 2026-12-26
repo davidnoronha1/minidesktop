@@ -1,1 +1,7 @@
 * { scrollbar-width: thin; }
+
+/* Leave the last row of the surface in widget.css's key color so the
+   Wayland proxy recognizes the first painted frame, even during a flight. */
+:root {
+  --md-visible-bar-height: calc(var(--aerogel-bar-height, 35px) - 1px);
+}

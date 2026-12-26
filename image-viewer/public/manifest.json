@@ -1,0 +1,11 @@
+{
+  "id": "/",
+  "name": "md-image-viewer",
+  "short_name": "Images",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay"],
+  "theme_color": "#1e1e2e",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

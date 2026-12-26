@@ -76,7 +76,7 @@ pub const Monitor = struct {
         if (started) self.send();
     }
 
-    /// Takes in /proc/stat, which `usage.Monitor` reads every 2 s.
+    /// Takes in /proc/stat, which `usage.Monitor` reads every 2 s (500 ms while watched).
     pub fn record(self: *Monitor, stat: []const u8) !void {
         var arena: std.heap.ArenaAllocator = .init(self.allocator);
         defer arena.deinit();

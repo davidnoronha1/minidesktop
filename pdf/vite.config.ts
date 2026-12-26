@@ -1,12 +1,6 @@
-import preact from "@preact/preset-vite";
-import { defineConfig } from "vite";
+import { createAppViteConfig } from "../vite.shared";
 
-export default defineConfig({
-  plugins: [preact()],
-  resolve: {
-    // @aerogel/ui has its own node_modules: without this there are two of each, and two theme contexts.
-    dedupe: ["preact", "preact/hooks", "preact/compat", "preact/jsx-runtime", "react", "react-dom", "@radix-ui/themes", "@preact/signals", "lucide-preact"],
-  },
+export default createAppViteConfig({
   build: {
     outDir: "dist-ui",
     emptyOutDir: true,

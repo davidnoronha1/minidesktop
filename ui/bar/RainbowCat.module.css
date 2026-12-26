@@ -1,0 +1,40 @@
+.sky {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--md-visible-bar-height);
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.flight {
+  height: 100%;
+  position: relative;
+  animation: fly 4.5s linear forwards;
+}
+
+/* The right edge of the trail meets the cat at the base of its tail. */
+.rainbow {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom,
+    #f00 0 16.667%, #f90 16.667% 33.333%, #ff0 33.333% 50%,
+    #3f0 50% 66.667%, #09f 66.667% 83.333%, #63f 83.333% 100%);
+}
+
+.flight img {
+  position: absolute;
+  height: 100%;
+  width: auto;
+  image-rendering: pixelated;
+}
+
+/* The classic GIF already includes a short section of rainbow. */
+.nyan { left: calc(100% - 1.25 * var(--md-visible-bar-height)); }
+.xmas { left: calc(100% - 0.32 * var(--md-visible-bar-height)); }
+
+@keyframes fly {
+  from { transform: translateX(calc(-100% - 50px)); }
+  88% { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(0); opacity: 0; }
+}

@@ -50,6 +50,17 @@ test "parseEntry leaves out what this desktop should not show" {
     try testing.expect(apps.parseEntry("a", "[Desktop Entry]\nType=Application\nName=A\n", "") == null);
 }
 
+test "regenerated Chromium viewer shortcuts cannot bypass Aerogel" {
+    const header = "[Desktop Entry]\nType=Application\nName=";
+    const direct = "\nExec=chromium --user-data-dir=/home/test/aerogel/daemon-browser --app-id=abc";
+    const id = "chrome-abc-Default.desktop";
+    try testing.expect(apps.parseEntry(id, header ++ "Font Viewer" ++ direct, "") == null);
+    try testing.expect(apps.parseEntry(id, header ++ "md-image-viewer" ++ direct, "") == null);
+    try testing.expect(apps.parseEntry(id, header ++ "Other" ++ direct, "") != null);
+    try testing.expect(apps.parseEntry(id, header ++ "Font Viewer\nExec=chromium --app-id=abc", "") != null);
+    try testing.expect(apps.parseEntry("md-font.desktop", header ++ "Font Viewer\nExec=md-font %F", "") != null);
+}
+
 test "commandLine drops field codes for files" {
     try expectCommand(&.{ "code", "--new-window" }, entry("code --new-window %F"), "");
     try expectCommand(&.{ "/opt/my app/run", "--handle-uri" }, entry("\"/opt/my app/run\" --handle-uri %u"), "");

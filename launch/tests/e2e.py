@@ -6,6 +6,8 @@ MD_LAUNCH_SHOTS=DIR saves screenshots.
 
 import base64
 import json
+import http.server
+import threading
 import os
 import signal
 import subprocess
@@ -29,6 +31,10 @@ TITLES = "[...document.querySelectorAll('[role=option]')].map(e => e.textContent
 def set_up_programs():
     programs = tmp / "bin"
     programs.mkdir()
+    # Never invoke a real provider when a test pauses on the AI fallback.
+    config = Path(env["HOME"]) / ".config/md-chat"
+    config.mkdir(parents=True)
+    env.pop("NVIDIA_API_KEY", None)
     for name in ("xdg-open", "fake-editor", "foot"):
         (programs / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {STARTED}\n')
         (programs / name).chmod(0o755)
@@ -137,8 +143,15 @@ def applications():
 
 def answers():
     p = Launch()
+    resources = "performance.getEntriesByType('resource')"
+    size = p.js(f"{resources}.reduce((sum, r) => sum + r.decodedBodySize, 0)")
+    print(f"      startup resources: {size:,} bytes")
+    # Catch accidental inlining as well as preloading of the heavy optional modules.
+    check("startup resources under 1 MB", 0 < size < 1_000_000, size)
+    start = time.perf_counter()
     p.type("2+2")
     p.expect("math comes first", SELECTED, "42+2")
+    print(f"      first calculation: {(time.perf_counter() - start) * 1000:.0f} ms")
     p.shot("math")
     for kind in ("keyDown", "keyUp"):
         p.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2})
@@ -168,6 +181,9 @@ def searches():
 
     p = Launch()
     p.type("nothing like that")
+    # The AI preview is first when no app matches. Select the web result explicitly.
+    p.key("ArrowDown", 40)
+    p.expect("web result selected", f"({SELECTED}).includes('DuckDuckGo')", True)
     p.key("Enter", 13)
     p.exits("a plain search", "xdg-open https://duckduckgo.com/?q=nothing%20like%20that")
 
@@ -187,6 +203,38 @@ def closing():
     p.exits("SIGTERM")
 
 
+def inline_answer():
+    p = Launch()
+    # A config change after startup must be visible on first use.
+    config = Path(env["HOME"]) / ".config/md-chat/provider.json"
+    class Nim(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert self.headers["Authorization"] == "Bearer test"
+            assert body["model"] == "lazy-test-model" and body["stream"]
+            assert body["messages"][-1] == {"role": "user", "content": "render this?"}
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for text in ("**Ready**", " and $x^2$"):
+                frame = json.dumps({"choices": [{"delta": {"content": text}}]})
+                self.wfile.write(f"data: {frame}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Nim)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config.write_text(json.dumps({"api_key": "test", "model": "lazy-test-model",
+                                  "endpoint": f"http://127.0.0.1:{server.server_port}/v1/chat/completions"}))
+    p.type("@ai render this?")
+    p.expect("provider loaded on first preview", "document.body.innerText.includes('lazy-test-model')", True)
+    p.expect("rich AI answer", "document.querySelector('strong')?.textContent", "Ready")
+    p.expect("math typesetting", "!!document.querySelector('.katex')", True)
+    p.key("Escape", 27)
+    p.exits("AI preview")
+    server.shutdown()
+    server.server_close()
+
+
 def access_control():
     p = Launch()
     base = p.url.split("/md-launch")[0]
@@ -202,4 +250,4 @@ def access_control():
 
 
 set_up_programs()
-run(applications, answers, searches, closing, access_control)
+run(applications, answers, searches, closing, inline_answer, access_control)

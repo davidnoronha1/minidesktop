@@ -1,0 +1,304 @@
+.root {
+  --gutter: clamp(14px, 4vw, 36px);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--md-background);
+  color: var(--md-text);
+  font: 15px/1.65 var(--md-font);
+}
+
+.root * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--md-line) transparent;
+}
+
+.root button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+}
+
+.root button:focus-visible {
+  outline: 2px solid var(--md-accent);
+  outline-offset: 2px;
+}
+
+.root button:disabled { cursor: default; }
+
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-inline: var(--gutter);
+  overscroll-behavior: contain;
+}
+
+.column, .dock {
+  max-width: 780px;
+  margin-inline: auto;
+}
+
+.column {
+  box-sizing: border-box;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding-block: 32px 24px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.empty {
+  margin: auto;
+  text-align: center;
+  color: var(--md-accent);
+}
+
+.empty h1 {
+  margin: 12px 0 24px;
+  color: var(--md-text);
+  font-size: clamp(21px, 4vw, 26px);
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+
+.starters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 540px;
+  color: var(--md-muted);
+  font-size: 13px;
+}
+
+.starters button {
+  padding: 7px 14px;
+  border: 1px solid var(--md-line);
+  border-radius: 24px;
+  background: var(--md-panel);
+}
+
+.starters button:hover, .codeBar button:hover {
+  color: var(--md-text);
+  background: var(--md-control);
+}
+
+.user, .error {
+  white-space: pre-wrap;
+  padding: 10px 16px;
+  border-radius: 19px;
+}
+
+.user {
+  align-self: flex-end;
+  box-sizing: border-box;
+  max-width: 75%;
+  border: 1px solid var(--md-control);
+  background: var(--md-selected);
+}
+
+.error {
+  align-self: flex-start;
+  background: var(--red-a3);
+  color: var(--red-11);
+}
+
+.assistant { line-height: 1.65; }
+.assistant a { color: var(--md-accent); text-underline-offset: 3px; }
+.assistant :is(p, ul, ol, blockquote) { margin: 0.85em 0; }
+.assistant :is(ul, ol) { padding-inline-start: 1.6em; }
+.assistant li { padding-inline-start: 0.25em; }
+.assistant li + li { margin-top: 0.35em; }
+.assistant li :is(p, ul, ol) { margin-block: 0.3em; }
+.assistant li::marker { color: var(--md-muted); }
+
+.assistant :is(h1, h2, h3, h4) {
+  margin: 1.35em 0 0.5em;
+  line-height: 1.3;
+  font-weight: 630;
+  letter-spacing: -0.02em;
+}
+
+.assistant h1 { font-size: 1.5em; }
+.assistant h2 { font-size: 1.3em; }
+.assistant h3 { font-size: 1.13em; }
+.assistant h4 { font-size: 1em; }
+
+.assistant blockquote {
+  border-inline-start: 3px solid var(--md-accent);
+  padding-inline-start: 16px;
+  color: var(--md-muted);
+}
+
+.assistant hr {
+  margin: 1.6em 0;
+  border: 0;
+  border-top: 1px solid var(--md-line);
+}
+
+.tableWrap, .codeBlock, .mermaid {
+  margin: 1em 0;
+  overflow-x: auto;
+  border: 1px solid var(--md-line);
+  border-radius: 12px;
+  background: var(--md-panel);
+}
+
+.tableWrap table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+  overflow-wrap: normal;
+}
+
+.tableWrap :is(th, td) { padding: 9px 14px; }
+.tableWrap th { background: var(--md-control); font-weight: 600; }
+.tableWrap td { border-top: 1px solid var(--md-line); }
+
+.assistant code {
+  font: 0.9em/1.6 var(--code-font-family);
+  background: var(--md-control);
+  border-radius: 5px;
+  padding: 0.12em 0.35em;
+}
+
+.codeBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 9px 5px 16px;
+  border-bottom: 1px solid var(--md-line);
+  color: var(--md-muted);
+  font-size: 12px;
+}
+
+.codeBar span { font-family: var(--code-font-family); }
+.codeBar button { padding: 3px 8px; border-radius: 6px; }
+.codeBlock pre { margin: 0; }
+.codeBlock pre code {
+  display: block;
+  padding: 16px;
+  overflow-x: auto;
+  background: var(--md-canvas);
+  border-radius: 0;
+  font-size: 13px;
+}
+
+.mermaid { padding: 18px; }
+.mermaid svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin-inline: auto;
+}
+
+.mathBlock {
+  display: block;
+  overflow-x: auto;
+  padding-block: 5px;
+  margin: 1.25em 0;
+  text-align: center;
+}
+
+.mathBlock :global(.katex-display) {
+  margin: 0;
+  min-width: max-content;
+}
+
+.assistant > :first-child, .assistant blockquote > :first-child { margin-top: 0; }
+.assistant > :last-child, .assistant blockquote > :last-child { margin-bottom: 0; }
+
+.thinking { color: var(--md-muted); font-size: 14px; }
+.streaming > p:last-child::after, .streaming:not(:has(> p:last-child))::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 1em;
+  vertical-align: -0.12em;
+  margin-left: 4px;
+  background: var(--md-accent);
+  border-radius: 2px;
+  animation: pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes pulse { to { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) {
+  .root .streaming::after, .root .streaming > p:last-child::after { animation: none; }
+}
+
+.dock {
+  width: calc(100% - 2 * var(--gutter));
+  padding-block: 8px 14px;
+}
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 10px 10px 10px 16px;
+  background: var(--md-panel);
+  border: 1px solid var(--md-line);
+  border-radius: 18px;
+}
+
+.composer:focus-within {
+  border-color: var(--md-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-accent) 12%, transparent);
+}
+
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  max-height: min(30vh, 200px);
+  padding: 5px 0;
+  resize: none;
+  background: transparent;
+  color: var(--md-text);
+  font: 15px/24px var(--md-font);
+  border: none;
+  outline: none;
+}
+
+.composer textarea::placeholder { color: var(--md-muted); }
+.composer button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--md-accent);
+  color: var(--md-canvas);
+}
+
+.composer button:enabled:hover { background: var(--md-text); }
+.composer button:disabled { background: var(--md-control); color: var(--md-muted); }
+
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 9px 5px 0;
+  font-size: 11px;
+  color: var(--md-muted);
+}
+
+.caption span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  background: var(--md-control);
+  border-radius: 6px;
+  font-weight: 500;
+}

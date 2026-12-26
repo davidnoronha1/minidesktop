@@ -29,6 +29,11 @@ pub const Niri = struct {
         overview,
         launcher,
         power_menu,
+        lock,
+        @"suspend",
+        logout,
+        reboot,
+        poweroff,
     };
 
     pub fn start(self: *Niri, host: aerogel.CapabilityHost) !void {
@@ -58,8 +63,13 @@ pub const Niri = struct {
                 try self.act(.{ .MaximizeColumn = ipc.NoArgs{} });
             },
             .overview => try self.act(.{ .ToggleOverview = ipc.NoArgs{} }),
-            .launcher => try self.act(.{ .Spawn = .{ .command = [_][]const u8{"fuzzel"} } }),
-            .power_menu => try self.act(.{ .Spawn = .{ .command = [_][]const u8{ "wlogout", "-b", "5" } } }),
+            .launcher => try self.act(.{ .Spawn = .{ .command = [_][]const u8{"md-launch"} } }),
+            .power_menu => try self.act(.{ .Spawn = .{ .command = [_][]const u8{ "md-bar", "--power" } } }),
+            .lock => try self.act(.{ .Spawn = .{ .command = [_][]const u8{ "swaylock", "-f", "-c", "1e1e2e" } } }),
+            .@"suspend" => try self.act(.{ .Spawn = .{ .command = [_][]const u8{ "loginctl", "suspend" } } }),
+            .logout => try self.act(.{ .Spawn = .{ .command = [_][]const u8{ "niri", "msg", "action", "quit", "-s" } } }),
+            .reboot => try self.act(.{ .Spawn = .{ .command = [_][]const u8{ "loginctl", "reboot" } } }),
+            .poweroff => try self.act(.{ .Spawn = .{ .command = [_][]const u8{ "loginctl", "poweroff" } } }),
         }
     }
 

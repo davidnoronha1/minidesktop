@@ -1,14 +1,9 @@
 {
+  "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2023",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "types": ["vite/client"],
-    "jsx": "react-jsx",
-    "jsxImportSource": "preact",
     "allowJs": true,
     "checkJs": false,
+    "noUnusedLocals": false,
     "paths": {
       "/imageinfo.js": ["./web/imageinfo.js"],
       "/layouts.js": ["./web/layouts.js"],
@@ -17,11 +12,7 @@
       "react": ["../node_modules/preact/compat"],
       "react/jsx-runtime": ["../node_modules/preact/jsx-runtime"],
       "react-dom": ["../node_modules/preact/compat"]
-    },
-    "noEmit": true,
-    "skipLibCheck": true,
-    "strict": false,
-    "noUnusedLocals": false
+    }
   },
   "include": ["src"]
 }

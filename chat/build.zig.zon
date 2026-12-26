@@ -1,0 +1,10 @@
+.{
+    .name = .chat,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .aerogel = .{ .path = "../aerogel" },
+    },
+    .paths = .{""},
+    .fingerprint = 0x659df2aab6176e7d,
+}

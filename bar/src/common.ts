@@ -39,7 +39,7 @@ export function wholeBattery(batteries: any[] | null | undefined) {
   const total = known.reduce((sum, b) => sum + size(b), 0);
   return {
     percent: Math.round(known.reduce((sum, b) => sum + b.percent * size(b), 0) / total),
-    charging: known.some((b) => b.status === "Charging"),
+    charging: known.some((b) => b.plugged_in || b.status === "Charging"),
   };
 }
 

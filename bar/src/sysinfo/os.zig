@@ -41,3 +41,16 @@ pub fn earliest(deadlines: []const ?i64) ?i64 {
     }
     return first;
 }
+
+/// True once `now` reaches `at`.
+pub fn due(at: ?i64, now: i64) bool {
+    return if (at) |t| now >= t else false;
+}
+
+/// Close `*fd` if open and reset it to -1.
+pub fn closeFd(fd: *c_int) void {
+    if (fd.* >= 0) {
+        _ = c.close(fd.*);
+        fd.* = -1;
+    }
+}

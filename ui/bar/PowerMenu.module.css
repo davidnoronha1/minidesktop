@@ -1,0 +1,58 @@
+main.menu {
+  display: flex;
+  justify-content: flex-end;
+  gap: 1px;
+  overflow: hidden;
+}
+
+.choice svg, .warning {
+  color: var(--bar-muted);
+}
+
+.choice[data-action="poweroff"] svg {
+  color: var(--bar-red);
+}
+
+.confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.warning {
+  margin-right: 6px;
+}
+
+@media (max-width: 500px) {
+  .choice span, .warning {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .menu {
+    animation: reveal 300ms cubic-bezier(.22,.78,.23,1) both;
+  }
+
+  .choice, .confirm {
+    animation: enter 200ms var(--delay, 0ms) both;
+  }
+
+  .choice svg {
+    transition: transform 160ms ease;
+  }
+
+  .choice:is(:hover, :focus-visible) svg {
+    transform: scale(1.1);
+  }
+}
+
+@keyframes reveal {
+  from { clip-path: inset(0 0 0 100%); }
+  to { clip-path: inset(0); }
+}
+
+@keyframes enter {
+  from { opacity: 0; translate: 6px 0; }
+  to { opacity: 1; translate: 0 0; }
+}

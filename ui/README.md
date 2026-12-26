@@ -12,7 +12,7 @@ Start with [desktop.css](desktop.css) for the shared palette, typography, and wi
 
 | App | Where to edit |
 | --- | --- |
-| Bar | [bar/](bar/) for the panel, status icons, and popouts |
+| Bar | [bar/](bar/) for the panel, status icons, popouts, and in-bar power menu |
 | Dialog | [dialog/](dialog/) for the dialog frame and individual dialog types |
 | Launcher | [launch/](launch/) for the search box, results, and mode icons |
 | PDF | [pdf/](pdf/) for the toolbar, start screen, app icon, and PDF.js style overrides |

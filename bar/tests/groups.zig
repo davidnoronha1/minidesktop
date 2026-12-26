@@ -13,13 +13,14 @@ test "group follows parents up to a launcher and merges equal names" {
         .{ .pid = 2, .ppid = 0, .comm = "kthreadd", .cmdline = "" },
         .{ .pid = 3, .ppid = 2, .comm = "kworker", .cmdline = "" },
         .{ .pid = 10, .ppid = 1, .comm = "niri", .cmdline = "niri\x00--session" },
-        .{ .pid = 20, .ppid = 10, .comm = "chromium", .cmdline = "/usr/lib/chromium/chromium\x00" },
+        .{ .pid = 20, .ppid = 15, .comm = "chromium", .cmdline = "/usr/lib/chromium/chromium\x00" },
         .{ .pid = 21, .ppid = 20, .comm = "chromium", .cmdline = "/usr/lib/chromium/chromium --type=zygote" },
         .{ .pid = 22, .ppid = 21, .comm = "chromium", .cmdline = "/usr/lib/chromium/chromium --type=renderer" },
         .{ .pid = 30, .ppid = 10, .comm = "foot", .cmdline = "foot" },
         .{ .pid = 31, .ppid = 30, .comm = "bash", .cmdline = "-bash" },
         .{ .pid = 32, .ppid = 31, .comm = "python3", .cmdline = "/usr/bin/python3\x00-I\x00/tmp/x.py" },
         .{ .pid = 40, .ppid = 1, .comm = "daemon-browser", .cmdline = "daemon-browser --type=gpu" },
+        .{ .pid = 15, .ppid = 10, .comm = "md-launch", .cmdline = "md-launch" },
     };
     var usage: [procs.len]Usage = @splat(.{ .mem = 1 });
     usage[22 - 16].cpu = 5; // the renderer
@@ -36,5 +37,5 @@ test "group follows parents up to a launcher and merges equal names" {
     try std.testing.expectEqual(@as(u32, 2), find(list, "Kernel").count);
     try std.testing.expectEqual(@as(u32, 1), find(list, "python3 x.py").count);
     try std.testing.expectEqual(@as(u32, 1), find(list, "bash").count);
-    try std.testing.expectEqual(@as(u32, 1), find(list, "minidesktop").count);
+    try std.testing.expectEqual(@as(u32, 2), find(list, "minidesktop").count);
 }

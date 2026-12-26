@@ -1,7 +1,7 @@
 {
   "appId": "md-font",
   "pwa": true,
-  "variants": { "desktop": { "unloadOnClose": true } },
+  "requirePwa": true,
   "launch": { "requireDaemon": true, "preferLayerProxy": true },
   "permissions": {
     "functions": [],

@@ -1,7 +1,8 @@
 //! CPU, memory and VRAM use.
 //!
 //! The kernel keeps counters for CPU time and memory and has no event for them changing, so the
-//! totals are sampled every 2 s (two small reads). VRAM comes from `vendor/nvidia.zig`. Processes are only scanned while watched.
+//! totals are sampled every 2 s (two small reads), or every 500 ms while a stats panel is open.
+//! VRAM comes from `vendor/nvidia.zig`. Processes are only scanned while watched.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -13,6 +14,10 @@ const os = @import("os.zig");
 const processor = @import("processor.zig");
 
 pub const interval_ms = 2000;
+/// Faster sampling cadence while the CPU, memory or VRAM panel is open.
+pub const watch_interval_ms = 500;
+/// Process scan cadence (including `nvidia-smi pmon`) while a stats panel is open.
+pub const scan_interval_ms = 1000;
 pub const history_len = 60;
 /// Rows per list of applications.
 const top_count = 5;
@@ -141,7 +146,7 @@ fn processMemory(io: std.Io, pid: u32, page_size: u64, previous: ?Memory, now: i
 
 // ---------------------------------------------------------------------------
 
-const Sample = struct { cpu: u8, mem: u8, vram: u8, gpu: u8 };
+pub const Sample = struct { cpu: u8, mem: u8, vram: u8, gpu: u8 };
 
 const Seen = struct { start: u64, ticks: u64, memory: Memory = .{} };
 
@@ -162,13 +167,13 @@ pub const Monitor = struct {
     cores: u32,
 
     watched: bool = false,
-    /// When to sample next, and when to scan the processes if a scan is waiting.
+    /// When to sample next, when to advance the 2-minute history ring, and when to scan processes.
     sample_at: i64,
+    history_at: i64,
     scan_at: ?i64 = null,
 
     gpu: nvidia.Gpu,
     processor: processor.Monitor,
-    tick: u64 = 0,
 
     history: [history_len]Sample = undefined,
     filled: usize = 0,
@@ -184,12 +189,14 @@ pub const Monitor = struct {
     seen_at: i64 = 0,
 
     pub fn init(allocator: Allocator, io: std.Io, listener: Listener) Monitor {
+        const now = os.milliseconds(io);
         return .{
             .allocator = allocator,
             .io = io,
             .listener = listener,
             .cores = @intCast(std.Thread.getCpuCount() catch 1),
-            .sample_at = os.milliseconds(io),
+            .sample_at = now,
+            .history_at = now,
             .gpu = .init(allocator, io),
             .processor = .{ .allocator = allocator, .io = io, .listener = listener },
             .top_arena = .init(allocator),
@@ -203,13 +210,17 @@ pub const Monitor = struct {
         self.seen.deinit(self.allocator);
     }
 
-    /// Send `activity` now and with every sample, until turned off.
+    /// Send `activity` now and with every fast sample, until turned off.
     pub fn watch(self: *Monitor, watched: bool, now: i64) void {
         const started = watched and !self.watched;
         self.watched = watched;
-        if (!watched) self.scan_at = null;
+        if (!watched) {
+            self.scan_at = null;
+            return;
+        }
         if (!started) return;
         self.gpu.wanted = true;
+        self.sample_at = @min(self.sample_at, now + watch_interval_ms);
         // What there is, before the scan it takes to complete it.
         self.sendActivity();
         self.wantScan(now);
@@ -221,15 +232,18 @@ pub const Monitor = struct {
 
     pub fn step(self: *Monitor, _: []const std.posix.pollfd, now: i64) void {
         if (now >= self.sample_at) {
-            self.sample();
-            // Not one for each missed after the computer was busy or asleep.
-            self.sample_at = @max(self.sample_at + interval_ms, now);
-            if (self.watched) self.wantScan(now);
+            self.sample(now);
+            const step_ms: i64 = if (self.watched) watch_interval_ms else interval_ms;
+            const after = os.milliseconds(self.io);
+            const next_sample = self.sample_at + step_ms;
+            // Don't fire back-to-back if a sample ran long or after sleep.
+            self.sample_at = if (after >= next_sample) after + step_ms else next_sample;
         }
         if (self.scan_at) |at| {
             if (now >= at) {
                 self.scan_at = null;
                 self.scanAndSend();
+                if (self.watched) self.scan_at = os.milliseconds(self.io) + scan_interval_ms;
             }
         }
     }
@@ -241,16 +255,30 @@ pub const Monitor = struct {
         self.scan_at = @max(now, self.seen_at + min_span_ms);
     }
 
-    fn sample(self: *Monitor) void {
+    /// Keep the 2-minute history on `interval_ms` buckets while updating the live tip at the fast cadence.
+    pub fn recordSample(self: *Monitor, out: Sample, totals: Totals, now: i64) void {
+        self.totals = totals;
+        if (now >= self.history_at or self.filled == 0) {
+            self.history[self.next] = out;
+            self.next = (self.next + 1) % history_len;
+            self.filled = @min(self.filled + 1, history_len);
+            const next_bucket = self.history_at + interval_ms;
+            self.history_at = if (now >= next_bucket) now + interval_ms else next_bucket;
+        } else {
+            self.history[(self.next + history_len - 1) % history_len] = out;
+        }
+    }
+
+    fn sample(self: *Monitor, now: i64) void {
         // Room for the lines of some 200 processors.
         var buf: [16 * 1024]u8 = undefined;
         var totals: Totals = .{};
         var out: Sample = .{ .cpu = 0, .mem = 0, .vram = 0, .gpu = 0 };
 
         if (std.Io.Dir.cwd().readFile(self.io, "/proc/stat", &buf)) |text| {
-            if (parseCpu(text)) |now| {
-                if (self.last_cpu) |last| out.cpu = share(now.busy -| last.busy, now.total -| last.total);
-                self.last_cpu = now;
+            if (parseCpu(text)) |cpu_now| {
+                if (self.last_cpu) |last| out.cpu = share(cpu_now.busy -| last.busy, cpu_now.total -| last.total);
+                self.last_cpu = cpu_now;
             }
             self.processor.record(text) catch {};
         } else |_| {}
@@ -259,8 +287,7 @@ pub const Monitor = struct {
             totals.mem_used = totals.mem_total -| (parseKb(text, "MemAvailable:") orelse 0);
             out.mem = share(totals.mem_used, totals.mem_total);
         } else |_| {}
-        const figures = self.gpu.sample(self.tick, self.watched);
-        self.tick += 1;
+        const figures = self.gpu.sample(now, self.watched);
         if (figures) |gpu| {
             totals.vram_total = gpu.total;
             totals.vram_used = gpu.used;
@@ -268,15 +295,13 @@ pub const Monitor = struct {
             out.gpu = gpu.busy;
         }
 
-        self.totals = totals;
-        self.history[self.next] = out;
-        self.next = (self.next + 1) % history_len;
-        self.filled = @min(self.filled + 1, history_len);
+        self.recordSample(out, totals, now);
         self.listener.send(.{ .usage = .{
             .cpu = out.cpu,
             .mem = out.mem,
             .vram = if (totals.vram_total > 0) out.vram else null,
         } });
+        if (self.watched) self.sendActivity();
     }
 
     fn scanAndSend(self: *Monitor) void {
@@ -330,21 +355,6 @@ pub const Monitor = struct {
         const page_size: u64 = std.heap.pageSize();
         const vram_by_pid = try self.gpu.processes(arena);
 
-        // Memory first: it takes longest, and the time counts towards the CPU measurement.
-        var memory: std.AutoArrayHashMapUnmanaged(u32, Memory) = .empty;
-        {
-            var dir = try std.Io.Dir.openDirAbsolute(self.io, "/proc", .{ .iterate = true });
-            defer dir.close(self.io);
-            var it = dir.iterate();
-            while (it.next(self.io) catch null) |entry| {
-                const pid = std.fmt.parseInt(u32, entry.name, 10) catch continue;
-                const previous = if (self.seen.get(pid)) |old| (if (old.memory.at > 0) old.memory else null) else null;
-                try memory.put(arena, pid, processMemory(self.io, pid, page_size, previous, os.milliseconds(self.io)));
-            }
-        }
-        const now = os.milliseconds(self.io);
-        const elapsed = now - self.seen_at;
-
         var procs: std.ArrayList(groups_mod.Proc) = .empty;
         var usage: std.ArrayList(groups_mod.Usage) = .empty;
         var seen: std.AutoArrayHashMapUnmanaged(u32, Seen) = .empty;
@@ -352,6 +362,8 @@ pub const Monitor = struct {
 
         var dir = try std.Io.Dir.openDirAbsolute(self.io, "/proc", .{ .iterate = true });
         defer dir.close(self.io);
+        const now = os.milliseconds(self.io);
+        const elapsed = now - self.seen_at;
         var it = dir.iterate();
         while (it.next(self.io) catch null) |entry| {
             const pid = std.fmt.parseInt(u32, entry.name, 10) catch continue;
@@ -363,7 +375,8 @@ pub const Monitor = struct {
             const cmd_path = try std.fmt.bufPrintSentinel(&path_buf, "/proc/{d}/cmdline", .{pid}, 0);
             const cmdline = try arena.dupe(u8, std.Io.Dir.cwd().readFile(self.io, cmd_path, &buf) catch "");
 
-            const mem: Memory = memory.get(pid) orelse .{};
+            const previous = if (self.seen.get(pid)) |old| (if (old.memory.at > 0) old.memory else null) else null;
+            const mem = processMemory(self.io, pid, page_size, previous, os.milliseconds(self.io));
             try seen.put(self.allocator, pid, .{ .start = stat.start, .ticks = stat.ticks, .memory = mem });
             const used = if (self.seen.get(pid)) |old|
                 (if (old.start == stat.start) stat.ticks -| old.ticks else stat.ticks)

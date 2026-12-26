@@ -11,12 +11,13 @@ test "only web addresses may be opened" {
     }
 }
 
-test "call refuses unknown functions, wrong arguments and other schemes" {
+test "capabilities reject non-web schemes and empty chat prompts" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
-    // None of these gets as far as the applications or the server.
-    var h: host.Host = .{ .apps = undefined, .server = undefined, .token = @splat('0') };
-    try testing.expectError(error.UnknownFunction, h.call(arena.allocator(), "apps.remove", "{}"));
-    try testing.expectError(error.MissingField, h.call(arena.allocator(), "apps.launch", "{}"));
-    try testing.expectError(error.NotAWebAddress, h.call(arena.allocator(), "open.url", "{\"url\":\"file:///etc/passwd\"}"));
+
+    var open_cap: host.OpenCap = .{};
+    try testing.expectError(error.NotAWebAddress, open_cap.run(arena.allocator(), .{ .url = .{ .url = "file:///etc/passwd" } }));
+
+    var chat_cap: host.ChatCap = .{ .config_arena = arena.allocator() };
+    try testing.expectError(error.EmptyPrompt, chat_cap.run(arena.allocator(), .{ .open = .{ .prompt = "   " } }));
 }

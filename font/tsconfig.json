@@ -1,19 +1,6 @@
 {
+  "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2023",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "types": ["vite/client"],
-    "jsx": "react-jsx",
-    "jsxImportSource": "preact",
-    "paths": {
-      "react": ["../node_modules/preact/compat"],
-      "react/jsx-runtime": ["../node_modules/preact/jsx-runtime"],
-      "react-dom": ["../node_modules/preact/compat"]
-    },
-    "noEmit": true,
-    "skipLibCheck": true,
     "strict": true
   },
   "include": ["src"]

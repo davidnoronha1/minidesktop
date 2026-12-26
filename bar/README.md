@@ -1,7 +1,7 @@
 # md-bar
 
 A waybar replacement for minidesktop: a Zig 0.17.1 host using `aerogel` and
-`md-layer-proxy` to display a full-width, 34px-tall top layer-shell panel
+`md-layer-proxy` to display a full-width, 35px-tall top layer-shell panel
 rendered with Preact, signals and Radix Themes.
 
 ## Changing it
@@ -11,7 +11,7 @@ rendered with Preact, signals and Radix Themes.
 
 | Capability | Channels | Commands |
 |---|---|---|
-| `niri` (`src/niri/`) | `workspaces`, `windows` | `focus_workspace`, `focus_window`, `close_window`, `maximize_window`, `overview`, `launcher` (fuzzel), `power_menu` (wlogout) |
+| `niri` (`src/niri/`) | `workspaces`, `windows` | `focus_workspace`, `focus_window`, `close_window`, `maximize_window`, `overview`, `launcher` (md-launch), `power_menu`, `lock` (swaylock), `logout` (niri), `suspend`, `reboot`, `poweroff` (loginctl) |
 | `tray` (`src/tray/`) | `items` | `activate`, `secondary`, `scroll`, `menu`, `menu_close`, `menu_click` |
 | `sysinfo` (`src/sysinfo/`) | [below](#system-information-srcsysinfo) | `Command` in `sysinfo.zig` |
 
@@ -23,6 +23,12 @@ serves the page from that folder instead of the built-in copy.
 
 To start it with niri: `spawn-at-startup "md-bar" "--ui" "/path/to/minidesktop/bar/dist"`.
 
+## Power menu
+
+The power button runs `md-bar --power`. The controls temporarily cover the bar and take keyboard
+focus. Escape closes it. Log out, Restart and Shut down require confirmation. To bind it in
+Niri, use `Mod+Shift+Q { spawn "md-bar" "--power"; }`.
+
 ## Popout panels
 
 One at a time, under the right end of the bar. They are part of the bar's own page and window,
@@ -30,7 +36,7 @@ so opening one costs no new window.
 
 | Bar readout | Opens | Panel |
 |---|---|---|
-| CPU, memory, VRAM | on hover | two minutes of history and the five largest applications, sent every 2 s while open |
+| CPU, memory, VRAM | on hover | two minutes of history (live-updated every 500 ms) and the five largest applications (every 1 s) while open |
 | CPU | click, again to shrink it back | the same, and below it temperature, fan, boost, and a box per core that fills with its load |
 | Tray icon | on hover | the application's own menu (D-Bus `com.canonical.dbusmenu`): checkboxes, icons, submenus; kept up to date while open |
 | Bluetooth (with each connected device's battery) | on hover | power, connect, disconnect, pair, forget, scan |
@@ -52,7 +58,9 @@ reserved for the bar stays 34px, so tiled windows don't move, and clicks beside 
 to the window underneath. A title change would avoid md-bar's part, but Chromium holds title
 changes back for 200 ms.
 
-The proxy makes the reserved background color in `@aerogel/ui/widget.css` transparent. The bar and its
+The proxy makes the reserved background color in `@aerogel/ui/widget.css` transparent.
+The visible bar and rainbow occupy the first 34 pixels. The last row exposes the reserved color
+so the proxy can detect the first painted frame. The bar and its
 panels use the shared desktop palette and font in [desktop.css](../ui/desktop.css).
 
 - Nothing a page asks for waits on the system: requests return what has already
@@ -139,10 +147,10 @@ CPU, memory and process figures) runs on that loop's `worker()`, so it doesn't h
 | `bluetooth` | BlueZ's D-Bus signals | BlueZ's objects, over D-Bus | none; 5 s to connect again if D-Bus goes away |
 | `tailscale` | tailscaled's change notifications, being watched | tailscaled's status, over its local socket (about 1 ms) | none; while it isn't running, waits for its socket to appear |
 | earbud parts | connecting, a new BlueZ battery figure, being watched | the earbuds, over RFCOMM | 5 min while connected; after a failure, 30 s up to three times |
-| `usage`: CPU, memory | nothing: the kernel only has counters | `/proc/stat`, `/proc/meminfo` | 2 s |
-| `usage`: VRAM | inotify on `/dev/nvidia0` and `/dev/nvidiactl`: programs opening or closing the GPU | `nvidia-smi` | 4 s for 10 s after such a change or while watched, else 60 s; never while the GPU is switched off |
-| `activity`: history and applications | being watched | `/proc/*`, `nvidia-smi pmon` | 2 s while watched, else none |
-| `processor`: each core, clocks, temperature, fan | being watched | `/sys/devices/system/cpu`, `/sys/class/hwmon`; each core's load comes from `usage`'s reading of `/proc/stat` | 2 s while watched, else none |
+| `usage`: CPU, memory | nothing: the kernel only has counters | `/proc/stat`, `/proc/meminfo` | 2 s (500 ms while watched) |
+| `usage`: VRAM | inotify on `/dev/nvidia0` and `/dev/nvidiactl`: programs opening or closing the GPU | `nvidia-smi` | 500 ms while watched, 4 s for 10 s after such a change, else 60 s; never while the GPU is switched off |
+| `activity`: history and applications | being watched | `/proc/*`, `nvidia-smi pmon` | live figures every 500 ms and process scan every 1 s while watched, else none |
+| `processor`: each core, clocks, temperature, fan | being watched | `/sys/devices/system/cpu`, `/sys/class/hwmon`; each core's load comes from `usage`'s reading of `/proc/stat` | 500 ms while watched, else none |
 
 Some firmware changes the keyboard's light on Fn keys without telling the kernel's LED files, so
 a level changed that way shows when the panel is next opened.

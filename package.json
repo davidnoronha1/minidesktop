@@ -5,6 +5,7 @@
   "workspaces": [
     "aerogel/ui",
     "bar",
+    "chat",
     "dialog",
     "launch",
     "pdf",
@@ -12,8 +13,8 @@
     "font"
   ],
   "scripts": {
-    "build": "bun --cwd bar run build && bun --cwd dialog run build && bun --cwd launch run build && bun --cwd pdf run build && bun --cwd image-viewer run build && bun --cwd font run build",
-    "typecheck": "bun --cwd bar run typecheck && bun --cwd dialog run typecheck && bun --cwd launch run typecheck && bun --cwd pdf run typecheck && bun --cwd image-viewer run typecheck && bun --cwd font run typecheck"
+    "build": "bun run --workspaces build",
+    "typecheck": "bun run --workspaces typecheck"
   },
   "dependencies": {
     "preact": "^11.3.0",

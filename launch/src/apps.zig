@@ -125,9 +125,16 @@ pub fn parseEntry(id: []const u8, text: []const u8, desktops: []const u8) ?Entry
     if (ini(text, section, "NotShowIn")) |not| if (shareItem(not, desktops)) return null;
     const exec = ini(text, section, "Exec") orelse return null;
     if (exec.len == 0) return null;
+    const name = ini(text, section, "Name") orelse return null;
+    // Chromium can regenerate its shortcuts after the installer has run.
+    // These viewers need their own Exec commands to load the app in Aerogel.
+    if ((std.mem.eql(u8, name, "Font Viewer") or std.mem.eql(u8, name, "md-image-viewer")) and
+        std.mem.startsWith(u8, id, "chrome-") and
+        std.mem.indexOf(u8, exec, "/aerogel/daemon-browser ") != null and
+        std.mem.indexOf(u8, exec, " --app-id=") != null) return null;
     return .{
         .id = id,
-        .name = ini(text, section, "Name") orelse return null,
+        .name = name,
         .generic = ini(text, section, "GenericName") orelse "",
         .keywords = ini(text, section, "Keywords") orelse "",
         .icon = ini(text, section, "Icon") orelse "",

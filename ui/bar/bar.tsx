@@ -1,24 +1,28 @@
 // md-bar's page. What it shows arrives on the channels of md-bar's aerogel capabilities.
 
+import { cx } from "@aerogel/ui";
 import { DesktopTheme } from "../DesktopTheme";
-import { Button, Flex, Grid, Text } from "@radix-ui/themes";
-import {
-  Bluetooth as BluetoothIcon,
-  BluetoothOff,
-  Cpu,
-  Gpu,
-  Layers,
-  MemoryStick,
-  Power,
-  Sun,
-} from "lucide-preact";
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { call, lowestBattery, state, wholeBattery } from "../../bar/src/common";
-import { batteryColor } from "./batteryColor";
-import { BatteryIcon, DeviceIcon, TailscaleIcon, VolumeIcon } from "./icons";
+import {
+  AppsIcon,
+  BatteryIcon,
+  BluetoothGlyph,
+  BrightnessIcon,
+  CpuIcon,
+  DeviceIcon,
+  GpuIcon,
+  MemoryIcon,
+  OverviewIcon,
+  PowerIcon,
+  TailscaleIcon,
+  VolumeIcon,
+} from "./icons";
 import { Popout } from "./panels/Popout";
-import { readout, watchPanels } from "../../bar/src/popout";
+import { PowerMenu } from "./PowerMenu";
+import { RainbowCat } from "./RainbowCat";
+import { readout, shown, watchPanels } from "../../bar/src/popout";
 import styles from "./bar.module.css";
 import "../widget.css";
 import "./page.css";
@@ -48,7 +52,7 @@ function calendar(year: number, month: number) {
   return lines.join("\n");
 }
 
-function Clock() {
+function Clock({ onTripleClick }: { onTripleClick: () => void }) {
   const [now, setNow] = useState(() => new Date());
   const [shift, setShift] = useState(0);
   useEffect(() => {
@@ -56,27 +60,67 @@ function Clock() {
     return () => clearTimeout(timer);
   }, [now]);
   const date = now.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short" }).replace(",", "");
+  const time = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   return (
-    <Text
-      size="2"
+    <div
+      class={styles.clock}
+      onClick={(event) => {
+        if (event.detail === 3) onTripleClick();
+      }}
       title={calendar(now.getFullYear(), now.getMonth() + shift)}
       onWheel={onWheel((dir) => setShift((n) => n + dir))}
       onMouseLeave={() => setShift(0)}
     >
-      {date}&ensp;{now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
-    </Text>
+      <span class={styles.date}>{date}</span>
+      <span class={styles.time}>{time}</span>
+    </div>
   );
 }
 
 /** Everything clickable on the bar. */
-const Item = ({ active, ...props }: any) =>
-  active ? (
-    <Button size="1" {...props} />
-  ) : (
-    <Button size="1" variant="ghost" color="gray" highContrast style={{ margin: 0 }} {...props} />
+function Item({
+  active,
+  open,
+  tone,
+  className,
+  iconColor,
+  ...props
+}: {
+  active?: boolean;
+  open?: boolean;
+  tone?: "warn" | "crit" | "subtle" | "danger";
+  className?: string;
+  iconColor?: string;
+  [key: string]: any;
+}) {
+  return (
+    <button
+      type="button"
+      class={cx(
+        styles.item,
+        active && styles.active,
+        tone && styles[tone],
+        className,
+      )}
+      data-open={open ? "true" : undefined}
+      style={iconColor ? { "--icon-color": iconColor } : undefined}
+      {...props}
+    />
   );
+}
 
-const Percent = ({ children }: any) => <span class={styles.percent}>{children}%</span>;
+function Glyph({ children }: { children: any }) {
+  return <span class={styles.glyph}>{children}</span>;
+}
+
+function Percent({ children, fixed }: { children: number; fixed?: boolean }) {
+  return (
+    <span class={fixed ? styles.value : undefined}>
+      {children}
+      <span class={styles.unit}>%</span>
+    </span>
+  );
+}
 
 function Icon({ item }: any) {
   if (item.icon) return <img src={item.icon} alt="" />;
@@ -84,62 +128,103 @@ function Icon({ item }: any) {
 }
 
 function Workspaces() {
+  const list = state.workspaces.value;
+  if (!list?.length) return null;
   return (
-    state.workspaces.value?.map((ws: any) => (
-      <Item key={ws.id} active={ws.active} onClick={() => call("niri.focus_workspace", ws.id)}>
-        {ws.idx}
-      </Item>
-    )) ?? null
+    <>
+      <span class={styles.sep} aria-hidden="true" />
+      {list.map((ws: any) => (
+        <Item
+          key={ws.id}
+          active={ws.active}
+          className={styles.ws}
+          onClick={() => call("niri.focus_workspace", ws.id)}
+        >
+          {ws.idx}
+        </Item>
+      ))}
+    </>
   );
 }
 
 function Taskbar() {
+  const list = state.windows.value;
+  if (!list?.length) return null;
   return (
-    state.windows.value?.map(({ id, ...w }: any) => (
-      <Item
-        key={id}
-        active={w.focused}
-        title={`${w.title}\nLeft: focus · Middle: close · Right: maximize`}
-        onClick={() => call("niri.focus_window", id)}
-        onMouseDown={onMiddle(() => call("niri.close_window", id))}
-        onContextMenu={() => call("niri.maximize_window", id)}
-      >
-        <Icon item={w} />
-      </Item>
-    )) ?? null
+    <>
+      <span class={styles.sep} aria-hidden="true" />
+      {list.map(({ id, ...w }: any) => (
+        <Item
+          key={id}
+          active={w.focused}
+          className={styles.task}
+          title={`${w.title}\nLeft: focus · Middle: close · Right: maximize`}
+          onClick={() => call("niri.focus_window", id)}
+          onMouseDown={onMiddle(() => call("niri.close_window", id))}
+          onContextMenu={() => call("niri.maximize_window", id)}
+        >
+          <Icon item={w} />
+        </Item>
+      ))}
+    </>
   );
 }
 
 function Tray() {
   const items = state.tray.value?.filter((item: any) => item.status !== "Passive") ?? [];
-  return items.map((item: any) => {
-    const { id } = item;
-    const panel = item.hasMenu ? readout(`tray:${id}`) : null;
-    return (
-      <Item
-        key={id}
-        title={panel ? undefined : item.tooltip || item.title}
-        {...panel}
-        onClick={(e: MouseEvent) => {
-          panel?.onClick(e);
-          call("tray.activate", { id });
-        }}
-        onMouseDown={onMiddle(() => call("tray.secondary", { id }))}
-        onContextMenu={(e: MouseEvent) => panel?.onClick(e)}
-        onWheel={onWheel((delta) => call("tray.scroll", { id, delta }))}
-      >
-        <Icon item={item} />
-      </Item>
-    );
-  });
+  if (!items.length) return null;
+  return (
+    <>
+      {items.map((item: any) => {
+        const { id } = item;
+        const name = `tray:${id}`;
+        const panel = item.hasMenu ? readout(name) : null;
+        return (
+          <Item
+            key={id}
+            className={styles.iconOnly}
+            open={shown.value?.name === name}
+            title={panel ? undefined : item.tooltip || item.title}
+            {...panel}
+            onClick={(e: MouseEvent) => {
+              panel?.onClick(e);
+              call("tray.activate", { id });
+            }}
+            onMouseDown={onMiddle(() => call("tray.secondary", { id }))}
+            onContextMenu={(e: MouseEvent) => panel?.onClick(e)}
+            onWheel={onWheel((delta) => call("tray.scroll", { id, delta }))}
+          >
+            <Icon item={item} />
+          </Item>
+        );
+      })}
+      <span class={styles.sep} aria-hidden="true" />
+    </>
+  );
 }
 
-function Usage({ panel, icon, value }: { panel: string; icon: any; value: number | null }) {
+function Usage({
+  panel,
+  icon,
+  color,
+  value,
+}: {
+  panel: string;
+  icon: any;
+  color: string;
+  value: number | null;
+}) {
   if (value === null) return null;
+  const tone = value >= 90 ? "crit" : value >= 75 ? "warn" : undefined;
   return (
-    <Item color={value >= 90 ? "red" : value >= 75 ? "amber" : "gray"} highContrast={value < 75} {...readout(panel)}>
-      {icon}
-      <Percent>{value}</Percent>
+    <Item
+      tone={tone}
+      iconColor={color}
+      open={shown.value?.name === panel}
+      {...readout(panel)}
+    >
+      <Glyph>{icon}</Glyph>
+      <Percent fixed>{value}</Percent>
     </Item>
   );
 }
@@ -147,22 +232,35 @@ function Usage({ panel, icon, value }: { panel: string; icon: any; value: number
 function System() {
   const usage = state.usage.value;
   if (!usage) return null;
+  const hasAny = usage.cpu !== null || usage.mem !== null || usage.vram !== null;
+  if (!hasAny) return null;
   return (
     <>
-      <Usage panel="cpu" icon={<Cpu />} value={usage.cpu} />
-      <Usage panel="memory" icon={<MemoryStick />} value={usage.mem} />
-      <Usage panel="vram" icon={<Gpu />} value={usage.vram} />
+      <Usage panel="cpu" icon={<CpuIcon />} color="var(--bar-cpu)" value={usage.cpu} />
+      <Usage panel="memory" icon={<MemoryIcon />} color="var(--bar-mem)" value={usage.mem} />
+      <Usage panel="vram" icon={<GpuIcon />} color="var(--bar-vram)" value={usage.vram} />
+      <span class={styles.sep} aria-hidden="true" />
     </>
   );
 }
 
 function BluetoothDevice({ device }: any) {
   const battery = lowestBattery(device);
+  const color =
+    battery === null
+      ? undefined
+      : battery <= 10
+        ? "var(--bar-red)"
+        : battery <= 25
+          ? "var(--bar-amber)"
+          : undefined;
   return (
-    <Text color={battery === null ? undefined : batteryColor(battery)} style={{ display: "contents" }}>
-      <DeviceIcon icon={device.icon} />
-      {battery !== null && `${battery}%`}
-    </Text>
+    <span class={styles.btDevice} style={color ? { color } : undefined}>
+      <span class={styles.glyph} style={{ color: color ?? "var(--bar-audio)" }}>
+        <DeviceIcon icon={device.icon} />
+      </span>
+      {battery !== null && <Percent>{battery}</Percent>}
+    </span>
   );
 }
 
@@ -170,8 +268,14 @@ function Bluetooth() {
   const bt = state.bluetooth.value;
   if (!bt) return null;
   return (
-    <Item {...readout("bluetooth")}>
-      {bt.powered ? <BluetoothIcon /> : <BluetoothOff />}
+    <Item
+      iconColor={bt.powered ? "var(--bar-bt)" : "var(--bar-dim)"}
+      open={shown.value?.name === "bluetooth"}
+      {...readout("bluetooth")}
+    >
+      <Glyph>
+        <BluetoothGlyph off={!bt.powered} />
+      </Glyph>
       {bt.powered &&
         bt.devices.filter((d: any) => d.connected).map((d: any) => <BluetoothDevice key={d.mac} device={d} />)}
     </Item>
@@ -182,8 +286,15 @@ function Tailscale() {
   const tailscale = state.tailscale.value;
   if (!tailscale) return null;
   return (
-    <Item {...readout("tailscale")}>
-      <TailscaleIcon off={!tailscale.connected} />
+    <Item
+      className={styles.iconOnly}
+      iconColor={tailscale.connected ? "var(--bar-tailscale)" : "var(--bar-dim)"}
+      open={shown.value?.name === "tailscale"}
+      {...readout("tailscale")}
+    >
+      <Glyph>
+        <TailscaleIcon off={!tailscale.connected} />
+      </Glyph>
     </Item>
   );
 }
@@ -194,12 +305,16 @@ function Audio() {
   if (!output) return null;
   return (
     <Item
+      iconColor={output.muted ? "var(--bar-red)" : "var(--bar-audio)"}
+      open={shown.value?.name === "audio"}
       {...readout("audio")}
       onContextMenu={() => call("sysinfo.mute")}
       onWheel={onWheel((delta) => call("sysinfo.volume_step", delta))}
     >
-      <VolumeIcon device={output} />
-      {output.muted ? "muted" : <Percent>{output.volume}</Percent>}
+      <Glyph>
+        <VolumeIcon device={output} />
+      </Glyph>
+      {output.muted ? <span class={styles.mutedLabel}>muted</span> : <Percent fixed>{output.volume}</Percent>}
     </Item>
   );
 }
@@ -208,9 +323,16 @@ function Backlight() {
   const backlight = state.backlight.value;
   if (!backlight) return null;
   return (
-    <Item {...readout("brightness")} onWheel={onWheel((delta) => call("sysinfo.brightness_step", delta))}>
-      <Sun />
-      <Percent>{backlight.percent}</Percent>
+    <Item
+      iconColor="var(--bar-sun)"
+      open={shown.value?.name === "brightness"}
+      {...readout("brightness")}
+      onWheel={onWheel((delta) => call("sysinfo.brightness_step", delta))}
+    >
+      <Glyph>
+        <BrightnessIcon />
+      </Glyph>
+      <Percent fixed>{backlight.percent}</Percent>
     </Item>
   );
 }
@@ -218,16 +340,25 @@ function Backlight() {
 function Battery() {
   const battery = wholeBattery(state.power.value);
   if (!battery) return null;
-  const color = batteryColor(battery.percent);
+  const tone = battery.percent <= 10 ? "crit" : battery.percent <= 25 ? "warn" : undefined;
   return (
-    <Item color={color ?? "gray"} highContrast={!color} {...readout("battery")}>
-      <BatteryIcon {...battery} />
-      <Percent>{battery.percent}</Percent>
+    <Item
+      tone={tone}
+      iconColor={battery.charging ? "var(--bar-charge)" : "var(--bar-bat)"}
+      open={shown.value?.name === "battery"}
+      {...readout("battery")}
+    >
+      <Glyph>
+        <BatteryIcon {...battery} />
+      </Glyph>
+      <Percent fixed>{battery.percent}</Percent>
     </Item>
   );
 }
 
 function App() {
+  const [flying, setFlying] = useState(false);
+  const [christmas, setChristmas] = useState(false);
   useEffect(() => {
     watchPanels();
     window.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -235,41 +366,66 @@ function App() {
     window.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
   }, []);
 
+  const hasRightControls = Boolean(state.tailscale.value || state.bluetooth.value);
+  const hasPowerCluster = Boolean(state.audio.value?.outputs?.length || state.backlight.value || wholeBattery(state.power.value));
+
   return (
     <>
-      <Grid className={styles.bar} columns="1fr auto 1fr" align="center" px="1">
-        <Flex align="center" gap="1">
-          <Item title="Open app launcher" onClick={() => call("niri.launcher")}>
-            Apps
+      <div class={styles.bar}>
+        <div class={styles.left}>
+          <Item tone="subtle" title="Open app launcher" onClick={() => call("niri.launcher")}>
+            <AppsIcon />
+            <span>Apps</span>
           </Item>
-          <Item title="Overview: see and drag all windows" onClick={() => call("niri.overview")}>
-            <Layers />
+          <Item
+            tone="subtle"
+            className={styles.iconOnly}
+            title="Overview: see and drag all windows"
+            onClick={() => call("niri.overview")}
+          >
+            <OverviewIcon />
           </Item>
           <Workspaces />
           <Taskbar />
-        </Flex>
-        <Clock />
-        <Flex align="center" justify="end">
+        </div>
+        <Clock onTripleClick={() => setFlying(true)} />
+        <div class={styles.right}>
           <Tray />
           <System />
           <Tailscale />
           <Bluetooth />
+          {hasRightControls && hasPowerCluster && <span class={styles.sep} aria-hidden="true" />}
           <Audio />
           <Backlight />
           <Battery />
-          <Item title="Lock / Log out / Suspend / Reboot / Shut down" onClick={() => call("niri.power_menu")}>
-            <Power />
+          <span class={styles.sep} aria-hidden="true" />
+          <Item
+            tone="danger"
+            className={styles.iconOnly}
+            iconColor="var(--bar-muted)"
+            aria-label="Power menu"
+            onClick={() => call("niri.power_menu")}
+          >
+            <Glyph>
+              <PowerIcon />
+            </Glyph>
           </Item>
-        </Flex>
-      </Grid>
+        </div>
+      </div>
+      {flying && (
+        <RainbowCat christmas={christmas} onFinish={() => {
+          setFlying(false);
+          setChristmas(!christmas);
+        }} />
+      )}
       <Popout />
     </>
   );
 }
 
 render(
-  <DesktopTheme layout="widget" iconSize={15} hasBackground={false}>
-    <App />
+  <DesktopTheme layout="widget" iconSize={16} hasBackground={false}>
+    {location.pathname.startsWith("/md-power-") ? <PowerMenu /> : <App />}
   </DesktopTheme>,
   document.getElementById("app")!,
 );

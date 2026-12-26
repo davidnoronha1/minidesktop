@@ -143,7 +143,8 @@ export function watchPanels() {
   });
 
   if (!("aerogel" in window)) return; // `bun run dev`
-  const panel = createPopout({ gap: GAP, maxHeight: MAX_HEIGHT });
+  // The transparent bottom row already contributes 1px to the vertical gap.
+  const panel = createPopout({ gap: GAP - 1, maxHeight: MAX_HEIGHT });
   effect(() => {
     const open = shown.value;
     const at = placed.value;

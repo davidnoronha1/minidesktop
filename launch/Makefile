@@ -1,5 +1,6 @@
 ZIG ?= $(HOME)/.local/bin/zig
 OPTIMIZE ?= ReleaseSmall
+PRODUCTION ?= 0
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 BIN := zig-out/bin/md-launch
@@ -8,6 +9,14 @@ AEROGEL_SRC := $(CURDIR)/../aerogel
 DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 PROXY := $(AEROGEL_SRC)/zig-out/bin/md-layer-proxy
 
+ifeq ($(PRODUCTION),1)
+BUILD_FLAGS := -Dproduction=true
+BUILD_UI_DEP := build-ui
+else
+BUILD_FLAGS := -Dproduction=false -Ddev-ui-dir=$(CURDIR)/dist
+BUILD_UI_DEP := $(if $(wildcard dist/index.html),,build-ui)
+endif
+
 .PHONY: all build build-ui install uninstall run test test-unit test-integration clean watch
 
 all: build
@@ -15,8 +24,8 @@ all: build
 build-ui:
 	bun run build
 
-build: build-ui
-	$(ZIG) build -Doptimize=$(OPTIMIZE)
+build: $(BUILD_UI_DEP)
+	$(ZIG) build -Doptimize=$(OPTIMIZE) $(BUILD_FLAGS)
 	cd $(AEROGEL_SRC) && $(ZIG) build -Doptimize=ReleaseSafe
 
 # aerogel-prod and md-layer-proxy go next to md-launch, which is where it looks for them first.
@@ -37,8 +46,7 @@ run: build
 watch:
 	$(ZIG) build check --watch -fincremental
 
-# Zig embeds the page, so it has to be there to compile.
-test-unit: build-ui
+test-unit:
 	$(ZIG) build test
 	bun run test
 

@@ -64,7 +64,7 @@ its type in [src/host.ts](src/host.ts).
 Every call to the host needs the random token in the page's address.
 
 - [src/main.zig](src/main.zig): one instance at a time, and the window
-- [src/host.zig](src/host.zig): the page's files, and the functions it can call
+- [src/host.zig](src/host.zig) exposes the functions the page can call.
 - [src/apps.zig](src/apps.zig): `.desktop` files, starting programs, and use counts
   (`~/.local/share/aerogel/md-launch/usage.json`)
 - [src/router.ts](src/router.ts): sends the text to the modes and merges their answers
@@ -76,13 +76,16 @@ Applications with `Terminal=true` run in `$TERMINAL`, or else foot.
 It starts from nothing each time, so what runs before the first paint matters. What keeps that short:
 
 - The daemon asks the running Chromium for the window directly, without starting a browser process.
-- The `.desktop` files are read while the window opens. Icons are asked for after the first paint, only
-  for the rows shown, and mathjs when something first looks like math.
+- The launcher reads `.desktop` files while the window opens and requests icons in one batch for the rows shown.
+- The calculator loads on the first math query. The AI preview reads its provider on first use
+  and loads rich text rendering when it sends a request.
 - [trimCss.ts](trimCss.ts) leaves out the styles of Radix components the page doesn't use. A component
   you add later gets its styles by itself.
 
-In a nested niri with the daemon running it takes about 95 ms from start to first paint. A page with
-one line of text needs nearly as long.
+Vite writes ordinary web assets into `dist/`. After linking, `aerogel-tool package` attaches
+that directory to the executable as a plain tar. The launcher supplies its own configuration,
+memory-maps the package and serves assets over loopback without gzip. UI changes only require
+rebuilding the frontend and repackaging the cached native executable.
 
 ## On screen
 

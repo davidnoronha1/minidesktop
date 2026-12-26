@@ -18,7 +18,7 @@ const launchers = [_][]const u8{
     "bash",    "zsh",     "fish",         "dash",             "nu",            "tmux",
     "screen",  "sudo",    "doas",         "su",               "foot",          "alacritty",
     "kitty",   "wezterm", "ghostty",      "xterm",            "gnome-session", "fuzzel",
-    "timeout", "env",     "nohup",        "setsid",
+    "timeout", "env",     "nohup",        "setsid",           "md-launch",
 };
 
 /// Programs whose first argument says more than their own name.

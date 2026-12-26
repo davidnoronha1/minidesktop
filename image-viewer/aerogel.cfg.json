@@ -1,5 +1,7 @@
 {
   "appId": "md-image-viewer",
+  "pwa": true,
+  "requirePwa": true,
   "launch": { "requireDaemon": true, "preferLayerProxy": true },
   "permissions": {
     "functions": [],

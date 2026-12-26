@@ -18,4 +18,4 @@ test: build aerogel-build
 	AEROGEL_DAEMON="$(DAEMON)" $(PYTHON) ../viewers/test_launch.py pdf
 
 clean:
-	-rm -r dist
+	-rm -r dist dist-ui

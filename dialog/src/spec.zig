@@ -163,7 +163,6 @@ const Option = enum {
     @"--save",
     @"--multiple",
     @"--confirm-overwrite",
-    @"--frontend",
     @"--title",
     @"--text",
     @"--width",
@@ -253,9 +252,6 @@ pub fn parseArgs(arena: Allocator, args: []const []const u8) !ParseResult {
             break :blk args[i];
         };
         switch (option) {
-            // There is one frontend now; the values that used to pick one are still accepted.
-            .@"--frontend" => _ = std.meta.stringToEnum(enum { gtk, web, auto }, value) orelse
-                return fail(arena, "invalid value for --frontend: {s} (expected gtk, web, or auto)", .{value}),
             .@"--title" => out.title = value,
             .@"--text" => out.text = value,
             .@"--width" => out.width = std.fmt.parseInt(u31, value, 10) catch return fail(arena, bad_int, .{ name, value }),
@@ -409,7 +405,6 @@ pub const usage_text =
     \\  --height N                       Window height
     \\  --timeout S                      Timeout in seconds (exits 5)
     \\  --no-markup                      Accepted (Pango markup is off by default)
-    \\  --frontend MODE                  Accepted and ignored (gtk, web, or auto)
     \\
     \\Mode options:
     \\  --entry-text TEXT                Initial entry text (--entry)
