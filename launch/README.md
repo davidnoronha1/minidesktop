@@ -20,9 +20,8 @@ Start directly in a mode with `md-launch @c`, `md-launch @f`, `md-launch @w`, or
 
 ### Browser tabs (`@t`)
 
-`@t` reads your open tabs from the aerogel daemon's channel hub. Set `AEROGEL_HUB=1` in your
-session so the daemon starts with the hub, or start it yourself with `aerogel-prod daemon --hub`.
-Then load [chromium-tabs/](chromium-tabs/)
+`@t` reads your open tabs from the aerogel daemon's channel hub. Start the daemon with
+`aerogel-prod daemon --hub` before md-launch starts it, then load [chromium-tabs/](chromium-tabs/)
 in Chromium as an unpacked extension (`chrome://extensions`, Developer mode, **Load unpacked**).
 The extension keeps the hub's `tabs` channel up to date on `127.0.0.1:47311`. See
 [the hub docs](../aerogel/docs/hub.md).
