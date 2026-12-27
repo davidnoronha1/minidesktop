@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Screen Recorder
+Comment=Record the desktop, a window or a selection
+Keywords=record;recording;screen;capture;screencast;video;
+Exec=md-record
+Icon=md-record
+Terminal=false
+Categories=AudioVideo;Recorder;
+StartupNotify=true

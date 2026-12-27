@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the real viewer launcher and file grants in an isolated Aerogel daemon."""
 
+import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -134,6 +136,105 @@ def font():
         "window.aerogel.launchArgs.files[0].write === false"))
 
 
+def record():
+    launcher = stage("md-record")
+    start(launcher)
+    window = page(launcher.name)
+    window.wait("document.getElementById('choose')", "recorder start screen")
+    check_app_window(window)
+    # Stands in for the desktop's picker and the save dialog: a red screen with a green quarter.
+    window.js("""(() => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
+        const context = canvas.getContext('2d');
+        setInterval(() => {
+            context.fillStyle = 'red'; context.fillRect(0, 0, 640, 360);
+            context.fillStyle = 'lime'; context.fillRect(320, 180, 320, 180);
+        }, 33);
+        navigator.mediaDevices.getDisplayMedia = async () => (window.shared = canvas.captureStream(30));
+        window.showSaveFilePicker = async () => (window.saved = await (await navigator.storage.getDirectory())
+            .getFileHandle(`${Date.now()}.mkv`, { create: true }));
+        window.recorded = async () => {
+            const bytes = new Uint8Array(await (await window.saved.getFile()).arrayBuffer());
+            return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
+        };
+        return true;
+    })()""")
+
+    def click(button):
+        window.wait(f"document.getElementById('{button}')?.disabled === false", button)
+        window.js(f"document.getElementById('{button}').click(); true")
+
+    def recording(finish):
+        window.js("window.saved = null; true")
+        click("record")
+        window.wait("document.querySelector('[role=timer]')?.textContent === '0:02'", "two seconds of recording")
+        finish()
+        window.wait("document.querySelector('[role=status]')?.textContent.startsWith('Saved')", "the saved file")
+        reply = window.cdp.call("Runtime.evaluate", {"expression": "recorded()", "awaitPromise": True, "returnByValue": True})
+        return base64.b64decode(reply["result"]["value"])
+
+    def is_h264(data, width, height):
+        # The EBML header, the codec's name, then the PixelWidth and PixelHeight elements.
+        return (data.startswith(b"\x1a\x45\xdf\xa3") and b"matroska" in data[:64] and b"V_MPEG4/ISO/AVC" in data
+                and b"\xb0\x82" + width.to_bytes(2, "big") in data and b"\xba" in data
+                and any(b"\xba" + bytes([0x80 | n]) + height.to_bytes(n, "big") in data
+                        for n in (1, 2) if height < 256 ** n))
+
+    def keep(name, data):
+        if os.environ.get("MD_RECORD_KEEP"):
+            Path(os.environ["MD_RECORD_KEEP"], name).write_bytes(data)
+
+    def pick(name, option):
+        def key(key, code):
+            window.cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": key, "windowsVirtualKeyCode": code})
+            window.cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": key, "windowsVirtualKeyCode": code})
+        window.js(f"document.getElementById('{name}').focus(); true")
+        key("ArrowDown", 40)
+        window.wait("document.querySelector('[role=option]')", f"the {name} list")
+        options = window.js("[...document.querySelectorAll('[role=option]')].map((o) => o.textContent)")
+        window.js(f"[...document.querySelectorAll('[role=option]')].find((o) => o.textContent === {json.dumps(option)}).focus(); true")
+        window.cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "text": "\r", "windowsVirtualKeyCode": 13})
+        window.wait(f"!document.querySelector('[role=option]') && document.getElementById('{name}').textContent === {json.dumps(option)}", option)
+        return options
+
+    click("choose")
+    window.wait("document.getElementById('size')?.textContent === '640 × 360'", "the preview")
+    whole = recording(lambda: click("stop"))
+    keep("whole.mkv", whole)
+    daemon.check("records the whole source as H.264 in Matroska", is_h264(whole, 640, 360), whole[:400])
+
+    box = window.js("(({ x, y, width, height }) => [x, y, width, height])"
+                    "(document.querySelector('video').getBoundingClientRect())")
+    for kind, at in (("mousePressed", 0.5), ("mouseMoved", 0.8), ("mouseMoved", 1), ("mouseReleased", 1)):
+        window.cdp.call("Input.dispatchMouseEvent", {
+            "type": kind, "button": "left", "buttons": 1, "clickCount": 1,
+            "x": box[0] + box[2] * at, "y": box[1] + box[3] * at})
+    window.wait("document.getElementById('whole')", "the selection")
+    size = [int(part) for part in window.js("document.getElementById('size').textContent").split(" × ")]
+    daemon.check("dragging selects a part", abs(size[0] - 320) <= 4 and abs(size[1] - 180) <= 4, size)
+    # Ending the sharing from the desktop, instead of Stop. stop() itself sends no event.
+    part = recording(lambda: window.js(
+        "(() => { const [track] = shared.getVideoTracks(); track.stop(); track.dispatchEvent(new Event('ended')); return true; })()"))
+    keep("part.mkv", part)
+    daemon.check("records the selection, and saves it when sharing ends", is_h264(part, *size), part[:400])
+    window.wait("document.getElementById('choose') && !document.getElementById('record')", "the start screen again")
+
+    pick("codec", "VP8")
+    containers = pick("container", "MP4")
+    daemon.check("a codec the file type can't hold is replaced", containers == ["MKV", "MP4", "WebM"] and
+                 window.js("document.getElementById('codec').textContent") == "H.264", containers)
+    pick("codec", "AV1")
+    pick("fps", "15 fps")
+    click("choose")
+    mp4 = recording(lambda: click("stop"))
+    keep("chosen.mp4", mp4)
+    daemon.check("records in the chosen format", mp4[4:8] == b"ftyp" and b"av01" in mp4, mp4[:200])
+    window.js("location.reload(); true")
+    window.wait("document.getElementById('container')?.textContent === 'MP4' && document.getElementById('codec').textContent === 'AV1'"
+                " && document.getElementById('fps').textContent === '15 fps'", "the remembered choices")
+    daemon.check("the choices are remembered", True)
+
+
 def broken_manifest(launcher):
     app = daemon.tmp / "broken"
     app.mkdir()
@@ -178,4 +279,4 @@ def image_viewer():
 
 
 if __name__ == "__main__":
-    daemon.run(*{"font": (font,), "pdf": (pdf,), "image-viewer": (image_viewer,), "both": (pdf, image_viewer)}[sys.argv[1]])
+    daemon.run(*{"font": (font,), "pdf": (pdf,), "image-viewer": (image_viewer,), "record": (record,), "both": (pdf, image_viewer)}[sys.argv[1]])

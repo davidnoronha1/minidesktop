@@ -1,7 +1,7 @@
 # All the tools at once. Each folder has the same targets for its own tool, and more.
 # PREFIX=... changes where they are installed (default ~/.local).
 
-TOOLS := dialog launch chat bar archive pdf image-viewer font wallpaper lock
+TOOLS := dialog launch chat bar archive pdf image-viewer font record wallpaper lock
 PREFIX ?= $(HOME)/.local
 PRODUCTION ?= 0
 ZIG ?= $(HOME)/.local/bin/zig

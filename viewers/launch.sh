@@ -7,6 +7,7 @@ repair_shortcuts() {
     case "$name" in
         md-font) title="Font Viewer" ;;
         md-image-viewer) title=md-image-viewer ;;
+        md-record) title="Screen Recorder" ;;
         *) return 0 ;;
     esac
     for entry in "$1"/applications/chrome-*-Default.desktop; do
@@ -30,7 +31,7 @@ fi
 
 case "$name" in
     md-wallpaper) name=md-image-viewer ;; # legacy image viewer launcher
-    md-pdf|md-image-viewer|md-font) ;;
+    md-pdf|md-image-viewer|md-font|md-record) ;;
     *) printf 'Unknown viewer: %s\n' "$name" >&2; exit 2 ;;
 esac
 

@@ -1,0 +1,15 @@
+{
+  "name": "md-record",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "bun ../build.ts record",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aerogel/ui": "workspace:*",
+    "@radix-ui/themes": "^3.3.0",
+    "lucide-preact": "^1.96.0"
+  }
+}

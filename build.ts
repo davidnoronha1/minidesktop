@@ -83,6 +83,14 @@ const APPS: Record<string, AppBuild> = {
     },
     copyPublic: true,
   },
+  record: {
+    naming: {
+      entry: "[name].[ext]",
+      chunk: "assets/[name]-[hash].[ext]",
+      asset: "assets/[name]-[hash].[ext]",
+    },
+    copyPublic: true,
+  },
   "aerogel/ui": {
     naming: {
       entry: "[name].[ext]",

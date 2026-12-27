@@ -10,7 +10,8 @@
     "launch",
     "pdf",
     "image-viewer",
-    "font"
+    "font",
+    "record"
   ],
   "scripts": {
     "build": "bun run --workspaces build",
