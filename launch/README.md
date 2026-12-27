@@ -13,9 +13,18 @@ open, it closes.
 | `@f query` | file search |
 | `@w query` | open windows (niri). Enter focuses, Ctrl+Enter closes. Also shown above apps by default |
 | `@ai query` | an inline AI answer |
+| `@t query` | open Chromium tabs. Enter switches to the tab, Ctrl+Enter closes it. Needs the hub and the extension (below) |
 | anything else | a DuckDuckGo search |
 
 Start directly in a mode with `md-launch @c`, `md-launch @f`, `md-launch @w`, or `md-launch @ai`.
+
+### Browser tabs (`@t`)
+
+`@t` reads your open tabs from the aerogel daemon's channel hub. Start the daemon with
+`aerogel-prod daemon --hub` before md-launch starts it, then load [chromium-tabs/](chromium-tabs/)
+in Chromium as an unpacked extension (`chrome://extensions`, Developer mode, **Load unpacked**).
+The extension keeps the hub's `tabs` channel up to date on `127.0.0.1:47311`. See
+[the hub docs](../aerogel/docs/hub.md).
 
 Clipboard history uses `cliphist` and `wl-clipboard`. If your Wayland session does not
 already record clipboard history, add these watchers to your compositor startup:
