@@ -1,8 +1,18 @@
 import { TitleBar } from "@aerogel/ui";
-import { Button, Card, Flex, Heading, Text, TextField } from "@radix-ui/themes";
+import { Button, Card, Flex, Heading, Select, Text, TextField } from "@radix-ui/themes";
 import { ArrowLeft, FolderOpen, Search, Type } from "lucide-preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { groupFamilies, installedFonts, launchedFonts, pickedFonts, queryLocalFonts, type Family, type FontEntry } from "../../font/src/fonts";
+import {
+  groupFamilies,
+  installedFonts,
+  launchedFonts,
+  pickedFonts,
+  queryLocalFonts,
+  WEIGHT_STOPS,
+  weightLabel,
+  type Family,
+  type FontEntry,
+} from "../../font/src/fonts";
 import { DesktopTheme } from "../DesktopTheme";
 import { FileDropTarget } from "../FileDropTarget";
 import { Notice } from "../Notice";
@@ -14,8 +24,13 @@ import styles from "./App.module.css";
 const defaultSample = "The quick brown fox jumps over the lazy dog.";
 type Access = "idle" | "loading" | "ready" | "blocked";
 
-function Gallery({ fonts, search, text, onOpen }: {
-  fonts: FontEntry[]; search: string; text: string; onOpen: (group: Family) => void;
+function Gallery({ fonts, search, text, weight, synthWeight, onOpen }: {
+  fonts: FontEntry[];
+  search: string;
+  text: string;
+  weight: number | null;
+  synthWeight: boolean;
+  onOpen: (group: Family) => void;
 }) {
   const groups = useMemo(() => groupFamilies(fonts), [fonts]);
   const matches = groups.filter((group) => group.faces.some((font) =>
@@ -28,7 +43,14 @@ function Gallery({ fonts, search, text, onOpen }: {
       {matches.length ? (
         <div className={styles.grid}>
           {matches.map((group) => (
-            <FamilyCard key={group.faces[0].id} group={group} text={text} onOpen={() => onOpen(group)} />
+            <FamilyCard
+              key={group.faces[0].id}
+              group={group}
+              text={text}
+              weight={weight}
+              synthWeight={synthWeight}
+              onOpen={() => onOpen(group)}
+            />
           ))}
         </div>
       ) : <Text size="2" color="gray">No fonts match your search.</Text>}
@@ -40,6 +62,8 @@ export function App() {
   const [sample, setSample] = useState("");
   const [longText, setLongText] = useState(passage);
   const [size, setSize] = useState(32);
+  const [weight, setWeight] = useState<number | null>(null);
+  const [synthWeight, setSynthWeight] = useState(false);
   const [search, setSearch] = useState("");
   const [access, setAccess] = useState<Access>("idle");
   const [installed, setInstalled] = useState<FontEntry[]>([]);
@@ -98,7 +122,13 @@ export function App() {
   }
 
   const searchTerms = search.trim().toLowerCase();
-  const gallery = { search: searchTerms, text: sample || defaultSample, onOpen: setSelected };
+  const gallery = {
+    search: searchTerms,
+    text: sample || defaultSample,
+    weight,
+    synthWeight,
+    onOpen: setSelected,
+  };
 
   return (
     <DesktopTheme layout="column" nativeControls>
@@ -129,10 +159,42 @@ export function App() {
             <TextField.Slot><Type size={15} /></TextField.Slot>
           </TextField.Root>
           <Range label="Size" min={12} max={96} value={size} unit=" px" onChange={setSize} />
+          <Select.Root
+            size="2"
+            value={weight === null ? "auto" : String(weight)}
+            onValueChange={(value) => setWeight(value === "auto" ? null : Number(value))}
+          >
+            <Select.Trigger aria-label="Weight" placeholder="Weight" />
+            <Select.Content>
+              <Select.Item value="auto">Auto weight</Select.Item>
+              {WEIGHT_STOPS.map((stop) => (
+                <Select.Item key={stop} value={String(stop)}>{stop} {weightLabel(stop)}</Select.Item>
+              ))}
+            </Select.Content>
+          </Select.Root>
+          <Button
+            size="2"
+            variant={synthWeight ? "solid" : neutralButton.variant}
+            color={synthWeight ? undefined : neutralButton.color}
+            aria-pressed={synthWeight}
+            title="Allow browser artificial (faux) bold synthesis"
+            onClick={() => setSynthWeight((on) => !on)}
+          >
+            Artificial
+          </Button>
         </div>
       </ControlBar>
 
-      {selected && <FamilyView group={selected} text={longText} setText={setLongText} />}
+      {selected && (
+        <FamilyView
+          key={selected.faces[0].id}
+          group={selected}
+          text={longText}
+          setText={setLongText}
+          initialWeight={weight}
+          initialSynthWeight={synthWeight}
+        />
+      )}
       <main hidden={!!selected} ref={scroller} className={styles.browser} style={{ "--specimen-size": `${size}px` }}>
         <div className={styles.content}>
           {opened.length > 0 && (
