@@ -26,13 +26,14 @@ the garden.
 
 Over the wallpaper itself, the mouse makes a hole of `--hole` pixels in radius. When it moves on, vines
 creep back in from where they were cut and flowers open on them, or Life spreads in from the rim.
-Flowers repaints only what changes, about 3 ms per picture at 1080p, and is still again soon after.
+Flowers repaints only what changes, about 4 ms per picture at 1080p, and is still again soon after.
 `--hole 0` turns it off, and then flowers keeps nothing in memory.
 
 ## Flowers
 
 `--preset flowers` fills the screen with vines, leaves and `--flower` peony, daisy, rose, tulip,
-bellflower or sunflower, or all of them `mixed`. It is a still picture: about 0.05 s to draw at 1080p,
+bellflower, sunflower, poppy, cosmos, lily, lotus, cornflower or hydrangea, or all of them `mixed`. The
+colors are pastels, at the top of [Flowers.zig](src/Flowers.zig). It is a still picture: about 0.07 s to draw at 1080p,
 then nothing. The vines and the first three flowers are from Lingdong Huang's sketch
 [ornalt](https://github.com/LingDong-/dither-sketches/blob/main/ornalt.dh).
 

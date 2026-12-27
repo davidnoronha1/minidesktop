@@ -686,7 +686,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     if (stats != null) stats = .start();
     const runtime_dir = init.environ.getPosix("XDG_RUNTIME_DIR") orelse "";
     const display = init.environ.getPosix("WAYLAND_DISPLAY") orelse "wayland-0";
-    const client = wayland.Client.init(alloc, runtime_dir, display) catch |err| {
+    const client = wayland.Client.connect(alloc, runtime_dir, display) catch |err| {
         std.log.err("no Wayland compositor at {s}: {t}", .{ display, err });
         return 1;
     };

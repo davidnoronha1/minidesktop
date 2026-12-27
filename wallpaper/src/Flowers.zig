@@ -23,21 +23,28 @@ const garden_size = 1280 * 720;
 const Kind = types.Kind;
 const kinds = std.enums.values(Kind);
 
-const background = 0x11111b;
+/// The colors are pastels, so that none stands out.
+pub const background = 0x1e1e2e;
 const outline_color = background;
-const vine_color = 0xe6cc99;
+const vine_color = 0xe4d8c0;
 /// In units, as everything about the garden.
 const vine_width = 3;
 const outline_width = 6;
 
 const Colors = struct { flower: u32, leaf: u32 };
 const colors: std.enums.EnumArray(Kind, Colors) = .init(.{
-    .peony = .{ .flower = 0xff8066, .leaf = 0xb3e6cc },
-    .daisy = .{ .flower = 0xffcc66, .leaf = 0x99b380 },
-    .rose = .{ .flower = 0xffb3cc, .leaf = 0x99e6cc },
-    .tulip = .{ .flower = 0xf38ba8, .leaf = 0xa6d189 },
-    .bellflower = .{ .flower = 0xb4a0f5, .leaf = 0x94cfb4 },
-    .sunflower = .{ .flower = 0xf9c846, .leaf = 0xa3c585 },
+    .peony = .{ .flower = 0xffb8a8, .leaf = 0xb8e0c8 },
+    .daisy = .{ .flower = 0xfde4a8, .leaf = 0xc0d8b0 },
+    .rose = .{ .flower = 0xffcadc, .leaf = 0xb5ead7 },
+    .tulip = .{ .flower = 0xf8b4c8, .leaf = 0xc8e6ba },
+    .bellflower = .{ .flower = 0xcfbaf8, .leaf = 0xb5dccb },
+    .sunflower = .{ .flower = 0xfbdf94, .leaf = 0xc8deac },
+    .poppy = .{ .flower = 0xffafb0, .leaf = 0xbcd8ac },
+    .cosmos = .{ .flower = 0xefc4f0, .leaf = 0xb8e4d2 },
+    .lily = .{ .flower = 0xfff0dc, .leaf = 0xb8deb2 },
+    .lotus = .{ .flower = 0xf9cfe4, .leaf = 0xacdeca },
+    .cornflower = .{ .flower = 0xabc6fb, .leaf = 0xb6d4c6 },
+    .hydrangea = .{ .flower = 0xb6dcf8, .leaf = 0xb2dcba },
 });
 
 /// How long plants take to grow back and to make room, in seconds.
@@ -282,7 +289,7 @@ const Garden = struct {
 };
 
 /// `mixed`, or one kind for the whole screen.
-pub const Choice = enum { mixed, peony, daisy, rose, tulip, bellflower, sunflower };
+pub const Choice = enum { mixed, peony, daisy, rose, tulip, bellflower, sunflower, poppy, cosmos, lily, lotus, cornflower, hydrangea };
 
 pub fn draw(f: *Flowers, options: Options, canvas: Canvas) !Canvas.Next {
     if (f.garden) |g| {

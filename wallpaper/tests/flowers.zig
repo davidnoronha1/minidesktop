@@ -69,7 +69,7 @@ test "flowers make room for the mouse, and others grow back" {
         if (i == 59) {
             const x: usize = @trunc(canvas.pointer.?[0]);
             const y: usize = @trunc(canvas.pointer.?[1]);
-            for (y - 20..y + 20) |line| for (canvas.row(line)[x - 20 .. x + 20]) |pixel| try std.testing.expectEqual(0x11111b, pixel);
+            for (y - 20..y + 20) |line| for (canvas.row(line)[x - 20 .. x + 20]) |pixel| try std.testing.expectEqual(Flowers.background, pixel);
         }
         if (next == .still) break i;
     } else return error.NeverStill;

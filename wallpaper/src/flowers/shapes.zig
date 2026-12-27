@@ -1,5 +1,5 @@
 //! Turns the plant's skeleton into outlines: petals, buds and leaves. Peony, daisy and rose are the
-//! sketch's own three presets; the other flowers are drawn the same way.
+//! sketch's own three presets; the others are drawn the same way.
 
 const std = @import("std");
 const types = @import("types.zig");
@@ -11,14 +11,14 @@ const pi = std.math.pi;
 pub fn make(arena: std.mem.Allocator, random: std.Random, layout: Layout, kind: types.Kind) !types.Shapes {
     var g: Garden = .{ .arena = arena, .random = random };
     for (layout.buds) |bud| switch (kind) {
-        .peony, .sunflower => try g.cappedBud(bud),
-        .daisy, .bellflower => try g.openBud(bud),
-        .rose, .tulip => try g.wrappedBud(bud),
+        .peony, .sunflower, .lotus, .cornflower => try g.cappedBud(bud),
+        .daisy, .bellflower, .cosmos, .lily => try g.openBud(bud),
+        .rose, .tulip, .poppy, .hydrangea => try g.wrappedBud(bud),
     };
     for (layout.leaves) |leaf| switch (kind) {
-        .peony, .tulip => try g.smoothLeaf(leaf),
-        .daisy, .sunflower => try g.jaggedLeaf(leaf),
-        .rose, .bellflower => try g.lobedLeaf(leaf),
+        .peony, .tulip, .lily, .lotus => try g.smoothLeaf(leaf),
+        .daisy, .sunflower, .poppy, .cornflower => try g.jaggedLeaf(leaf),
+        .rose, .bellflower, .cosmos, .hydrangea => try g.lobedLeaf(leaf),
     };
     for (layout.flowers) |flower| {
         const radius = reach(flower);
@@ -33,6 +33,12 @@ pub fn make(arena: std.mem.Allocator, random: std.Random, layout: Layout, kind: 
             .tulip => try g.tulip(f),
             .bellflower => try g.bellflower(f),
             .sunflower => try g.sunflower(f),
+            .poppy => try g.poppy(f),
+            .cosmos => try g.cosmos(f),
+            .lily => try g.lily(f),
+            .lotus => try g.lotus(f),
+            .cornflower => try g.cornflower(f),
+            .hydrangea => try g.hydrangea(f),
         }
     }
     for (layout.gaps) |gap| {
@@ -285,10 +291,10 @@ const Garden = struct {
     fn sunflower(g: *Garden, f: Layout.Flower) !void {
         _, const average = try g.around(f.center, 0, f.cell);
         const disc = average * 0.36;
-        const petals = 14;
+        const count = 14;
         const start = g.random.float(f32) * 2 * pi;
-        for ([_]f32{ 0.95, 0.82 }, 0..) |long, ring| for (0..petals) |i| {
-            const d = polar(start + (float(i) + float(ring) * 0.5) / petals * 2 * pi, 1);
+        for ([_]f32{ 0.95, 0.82 }, 0..) |long, ring| for (0..count) |i| {
+            const d = polar(start + (float(i) + float(ring) * 0.5) / count * 2 * pi, 1);
             const tall = (room(f, d) + average) / 2 * long - disc * 0.7;
             const petal_frame: Frame = .{
                 .origin = f.center + d * splat(disc * 0.7),
@@ -313,6 +319,180 @@ const Garden = struct {
             const at = polar(float(i) * 2.39996, disc * 0.86 * @sqrt((float(i) + 0.5) / seeds));
             try g.ellipse(&g.flowers, frame, at, splat(disc * 0.1), 8);
         }
+    }
+
+    /// Two broad petals behind and two in front, around dark stamens.
+    fn poppy(g: *Garden, f: Layout.Flower) !void {
+        const average = try g.petals(f, 4, 0.62, 1, &.{
+            .{ 0, 0 },
+            .{ 0.5, 0.05 },
+            .{ 1.15, 0.35 },
+            .{ 1.1, 0.72 },
+            .{ 1, 1 },
+            .{ 0.55, 1.02 },
+            .{ 0.3, 0.95 },
+            .{ 0.15, 0.91 },
+            .{ -0.1, 0.92 },
+            .{ -0.3, 0.98 },
+            .{ -0.6, 1.06 },
+            .{ -1, 0.98 },
+            .{ -1.1, 0.7 },
+            .{ -1.15, 0.35 },
+            .{ -0.5, 0.05 },
+            .{ 0, 0 },
+        });
+        try g.stamens(f.center, f.center, average * 0.36, 14);
+        try g.dot(f.center, average * 0.13);
+    }
+
+    /// Eight petals with ragged ends.
+    fn cosmos(g: *Garden, f: Layout.Flower) !void {
+        const average = try g.petals(f, 8, 0.36, 1, &.{
+            .{ 0, 0 },
+            .{ 0.7, 0.25 },
+            .{ 1.1, 0.7 },
+            .{ 0.75, 0.95 },
+            .{ 0.5, 1.03 },
+            .{ 0.4, 0.88 },
+            .{ 0.25, 0.92 },
+            .{ 0.1, 1.02 },
+            .{ -0.1, 1.02 },
+            .{ -0.25, 0.92 },
+            .{ -0.4, 0.88 },
+            .{ -0.5, 1.03 },
+            .{ -0.75, 0.95 },
+            .{ -1.1, 0.7 },
+            .{ -0.7, 0.25 },
+            .{ 0, 0 },
+        });
+        try g.dot(f.center, average * 0.2);
+        for (0..7) |i| try g.dot(f.center + polar(float(i) * 2.39996, average * 0.15 * @sqrt((float(i) + 0.5) / 7)), average * 0.035);
+    }
+
+    /// Three pointed petals over three others, each with a line down its middle.
+    fn lily(g: *Garden, f: Layout.Flower) !void {
+        const start = g.random.float(f32) * 2 * pi;
+        var average: f32 = 0;
+        for ([_]f32{ 0, 0.5 }) |turn| {
+            const from = start + turn * 2 * pi / 3;
+            average = try g.petalsFrom(f, from, 3, 0.42, 1, &.{
+                .{ 0, 0 },
+                .{ 0.8, 0.15 },
+                .{ 1.25, 0.65 },
+                .{ 0, 1.03 },
+                .{ -1.25, 0.65 },
+                .{ -0.8, 0.15 },
+                .{ 0, 0 },
+            });
+            _ = try g.petalsFrom(f, from, 3, 0.42, 1, &.{ .{ 0, 0.2 }, .{ 0.06, 0.4 }, .{ 0.06, 0.6 }, .{ 0, 0.75 }, .{ 0.06, 0.6 }, .{ 0.06, 0.4 }, .{ 0, 0.2 } });
+        }
+        for (0..6) |i| {
+            const d = polar(start + (float(i) + 0.5) / 6 * 2 * pi, average * 0.42);
+            try g.stamen(f.center, f.center + d, average * 0.055);
+        }
+    }
+
+    /// Pointed petals fanned out over the stem, the middle ones in front.
+    fn lotus(g: *Garden, f: Layout.Flower) !void {
+        const frame = sideways(f, 0.75);
+        for ([_]f32{ 0.95, 0.5, 0, 1.25, 0.72, 0.27 }, 0..) |lean, i| {
+            const long: f32 = if (i < 3) 1 else 0.8;
+            for ([_]Frame{ frame, frame.mirrored() }) |half| {
+                const petal_frame: Frame = .{
+                    .origin = frame.origin,
+                    .x = (half.x * splat(@cos(lean)) - half.y * splat(@sin(lean) * 0.6)) * splat(0.34),
+                    .y = (half.x * splat(@sin(lean)) + half.y * splat(@cos(lean))) * splat(long),
+                };
+                try g.outline(petal_frame, &.{
+                    .{ 0, 0 },
+                    .{ 0.9, 0.2 },
+                    .{ 1.2, 0.65 },
+                    .{ 0, 1 },
+                    .{ -1.2, 0.65 },
+                    .{ -0.9, 0.2 },
+                    .{ 0, 0 },
+                });
+                if (lean == 0) break;
+            }
+        }
+    }
+
+    /// Toothed trumpets, a small ring over a large one.
+    fn cornflower(g: *Garden, f: Layout.Flower) !void {
+        var average: f32 = 0;
+        for ([_]usize{ 10, 7 }, [_]f32{ 1, 0.62 }) |count, long| {
+            average = try g.petals(f, count, 0.27, long, &.{
+                .{ 0, 0 },
+                .{ 0.15, 0.3 },
+                .{ 0.5, 0.6 },
+                .{ 1, 0.92 },
+                .{ 0.7, 0.88 },
+                .{ 0.5, 0.82 },
+                .{ 0.4, 0.78 },
+                .{ 0.25, 0.85 },
+                .{ 0.1, 0.95 },
+                .{ 0, 1.03 },
+                .{ -0.1, 0.95 },
+                .{ -0.25, 0.85 },
+                .{ -0.4, 0.78 },
+                .{ -0.5, 0.82 },
+                .{ -0.7, 0.88 },
+                .{ -1, 0.92 },
+                .{ -0.5, 0.6 },
+                .{ -0.15, 0.3 },
+                .{ 0, 0 },
+            });
+        }
+        try g.stamens(f.center, f.center, average * 0.25, 9);
+    }
+
+    /// A ball of small flowers with four petals each.
+    fn hydrangea(g: *Garden, f: Layout.Flower) !void {
+        const small = 9;
+        const average = averageRoom(f);
+        for (0..small) |k| {
+            // From the outside in, on a spiral as the sunflower's seeds.
+            const i = small - 1 - k;
+            const d = polar(float(i) * 2.39996, 1);
+            const at = f.center + d * splat((room(f, d) + average) / 2 * 0.72 * @sqrt((float(i) + 0.3) / small));
+            const size = average * 0.33;
+            const start = g.random.float(f32) * pi;
+            for (0..4) |n| {
+                const out = polar(start + float(n) * pi / 2, 1);
+                const petal_frame: Frame = .{ .origin = at + out * splat(size * 0.52), .x = out, .y = turned(out) };
+                try g.ellipse(&g.flowers, petal_frame, .{ 0, 0 }, .{ size * 0.52, size * 0.46 }, 14);
+            }
+            try g.dot(at, size * 0.15);
+        }
+    }
+
+    /// Petals of one shape all around the flower's center, starting anywhere.
+    fn petals(g: *Garden, f: Layout.Flower, count: usize, wide: f32, long: f32, path: []const Point) !f32 {
+        return g.petalsFrom(f, g.random.float(f32) * 2 * pi, count, wide, long, path);
+    }
+
+    /// `wide` is half a petal's width, as a part of how much room there is on average, which it
+    /// returns. In `path`, x goes from -1 to 1 and y to 1.
+    /// The even petals are under the odd ones.
+    fn petalsFrom(g: *Garden, f: Layout.Flower, start: f32, count: usize, wide: f32, long: f32, path: []const Point) !f32 {
+        const average = averageRoom(f);
+        for ([_]usize{ 0, 1 }) |odd| {
+            var i = odd;
+            while (i < count) : (i += 2) {
+                const d = polar(start + float(i) / float(count) * 2 * pi, 1);
+                const tall = (room(f, d) + average) / 2 * 0.95 * long;
+                try g.outline(.{
+                    .origin = f.center,
+                    .x = turned(d) * splat(average * wide * long),
+                    .y = d * splat(tall),
+                }, path);
+            }
+        }
+        return average;
+    }
+
+    fn dot(g: *Garden, center: Point, radius: f32) !void {
+        try g.ellipse(&g.flowers, .{ .origin = center, .x = .{ 1, 0 }, .y = .{ 0, 1 } }, .{ 0, 0 }, splat(radius), 16);
     }
 
     /// Two overlapping ovals.
@@ -470,6 +650,13 @@ fn sideways(f: Layout.Flower, widest: f32) Frame {
 /// From the flower's center to the edge of its cell.
 fn room(f: Layout.Flower, d: Point) f32 {
     return length((ray(f.center, d, f.cell) orelse f.center) - f.center);
+}
+
+fn averageRoom(f: Layout.Flower) f32 {
+    const rays = 12;
+    var sum: f32 = 0;
+    for (0..rays) |i| sum += room(f, polar(float(i) / rays * 2 * pi, 1));
+    return sum / rays;
 }
 
 /// The farthest corner of its cell.

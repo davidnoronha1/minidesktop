@@ -10,7 +10,7 @@ const Layout = types.Layout;
 
 const sites_per_area = 200.0 / (512.0 * 512.0);
 /// Big cells, where flowers grow, are the first of the sites.
-const big_share = 0.1;
+const big_share = 0.2;
 const big_weight = 2;
 /// Points tried for each site; the one farthest from the others wins.
 const tries = 16;
