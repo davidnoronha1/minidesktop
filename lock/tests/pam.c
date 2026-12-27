@@ -1,4 +1,4 @@
-// Linked only into dist/test-lock. Never contact a real account during tests.
+// Linked only into the private test executable. Never contact a real account.
 #include <stdlib.h>
 #include <string.h>
 #include <pwd.h>

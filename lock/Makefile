@@ -4,38 +4,46 @@ ZIG ?= $(HOME)/.local/bin/zig
 PRODUCTION ?= 0
 OPTIMIZE ?= $(if $(filter 1,$(PRODUCTION)),ReleaseSafe,Debug)
 BIN := zig-out/bin/md-lock
-# Also support systems with just the runtime packages, like the Void desktop.
-lib = $(shell $(CC) -print-file-name=lib$(1).so.$(2))
-FLAGS = -O$(OPTIMIZE) -lc $(call lib,cairo,2) $(call lib,xkbcommon,0) \
-        --dep wayland -Mroot=main.zig --dep layer -Mwayland=../aerogel/wlproxy/src/wayland.zig -Mlayer=../aerogel/src-zig/protocol/layer.zig
+FLAGS := -Doptimize=$(OPTIMIZE)
 include ../common.mk
 
-.PHONY: all build test install uninstall clean
+.PHONY: all build preview test install reload uninstall clean
 all: build
 
-build: dist/night.png | _md-banner
+build: dist/inter.woff2 | _md-banner
 	$(call md_step,Build,native Wayland locker)
-	$(Q)mkdir -p zig-out/bin
-	$(Q)$(ZIG) build-exe $(call lib,pam,0) $(FLAGS) -femit-bin=$(BIN)
+	$(Q)$(ZIG) build $(FLAGS)
 	$(call md_done,md-lock built)
 
-dist/night.png: night.svg
-	$(Q)mkdir -p dist
-	$(Q)gdk-pixbuf-thumbnailer -s 2560 $< $@
+INTER := ../node_modules/@fontsource-variable/inter
+$(INTER)/files/inter-latin-wght-normal.woff2:
+	$(Q)cd .. && bun install
 
-test: build
+dist/inter.woff2: $(INTER)/files/inter-latin-wght-normal.woff2
+	$(Q)install -Dm644 $< $@
+
+preview: dist/inter.woff2
+	$(Q)$(ZIG) build preview $(FLAGS)
+	$(call md_done,see lock/dist/preview.png)
+
+test: dist/inter.woff2 | _md-banner
 	$(call md_step,Test,private compositor and mock PAM)
-	$(Q)set -e; tmp=$$(mktemp -d); trap 'rm -f "$$tmp/mock-lock"; rmdir "$$tmp"' EXIT; \
-	    $(ZIG) build-exe tests/pam.c $(FLAGS) -femit-bin="$$tmp/mock-lock"; \
-	    python3 test.py "$$tmp/mock-lock"
+	$(Q)$(ZIG) build test $(FLAGS)
 	$(call md_done,md-lock tests passed)
 
 install: build
 	$(call md_step,Install,$(call md_tilde,$(BINDIR)/md-lock))
+	$(Q)install -Dm644 "$(INTER)/LICENSE" "$(PREFIX)/share/licenses/md-lock/Inter.txt"
 	$(Q)install -Dm755 $(BIN) "$(BINDIR)/md-lock"
 
+# A running locker stays locked; the new build is used by the next lock.
+reload: install | _md-banner
+	$(call md_step,Reload,next lock uses $(call md_tilde,$(BINDIR)/md-lock))
+	@if pgrep -x md-lock >/dev/null; then echo "md-lock is running; leaving it locked"; fi
+	$(call md_done,md-lock reloaded)
+
 uninstall: | _md-banner
-	$(Q)rm -f "$(BINDIR)/md-lock" "$(PREFIX)/share/md-lock/night.png"
+	$(Q)rm -f "$(BINDIR)/md-lock" "$(PREFIX)/share/md-lock/night.png" "$(PREFIX)/share/licenses/md-lock/Inter.txt"
 	$(call md_done,md-lock uninstalled)
 
 clean: | _md-banner

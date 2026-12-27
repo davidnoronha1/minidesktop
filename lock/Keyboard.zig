@@ -1,5 +1,4 @@
 const std = @import("std");
-const linux = std.os.linux;
 const auth = @import("auth.zig");
 const Keyboard = @This();
 
@@ -28,6 +27,7 @@ extern fn xkb_compose_state_feed(*Compose, u32) c_int;
 extern fn xkb_compose_state_get_status(*Compose) c_int;
 extern fn xkb_compose_state_get_utf8(*Compose, [*]u8, usize) c_int;
 
+secret: *auth.Secret,
 locale: [:0]const u8 = "C",
 compose: ?*Compose = null,
 state: ?*State = null,
@@ -37,7 +37,7 @@ overflow: bool = false,
 
 pub fn clear(self: *Keyboard) void {
     if (self.compose) |compose| xkb_compose_state_reset(compose);
-    auth.clear();
+    std.crypto.secureZero(u8, self.secret);
     self.length = 0;
     self.overflow = false;
 }
@@ -46,11 +46,10 @@ pub fn reset(self: *Keyboard) void {
     self.clear();
     if (self.state) |state| xkb_state_unref(state);
     if (self.compose) |compose| xkb_compose_state_unref(compose);
-    self.* = .{ .locale = self.locale };
+    self.* = .{ .locale = self.locale, .secret = self.secret };
 }
 
 pub fn keymap(self: *Keyboard, fd: c_int, format: u32, size: u32) !void {
-    defer _ = linux.close(fd);
     self.reset();
     if (format != 1 or size < 2 or size > 16 * 1024 * 1024) return error.InvalidKeymap;
     const bytes = try std.posix.mmap(null, size, .{ .READ = true }, .{ .TYPE = .PRIVATE }, fd, 0);
@@ -86,14 +85,14 @@ pub fn press(self: *Keyboard, key: u32) enum { none, edit, submit } {
             if (self.compose) |compose| xkb_compose_state_reset(compose);
             if (self.overflow) self.clear() else while (self.length > 0) {
                 self.length -= 1;
-                const continuation = auth.secret[self.length] & 0xc0 == 0x80;
-                auth.secret[self.length] = 0;
+                const continuation = self.secret[self.length] & 0xc0 == 0x80;
+                self.secret[self.length] = 0;
                 if (!continuation) break;
             }
         },
         else => {
             if (self.overflow) return .none;
-            const tail = auth.secret[self.length..];
+            const tail = self.secret[self.length..];
             const n = text: {
                 if (self.compose) |compose| {
                     _ = xkb_compose_state_feed(compose, sym);

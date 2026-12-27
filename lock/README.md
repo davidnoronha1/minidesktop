@@ -1,15 +1,20 @@
 # md-lock
 
 A native Zig lock screen for a single-seat niri session. It draws the clock,
-date, Caps Lock warning and password field over [night.svg](night.svg). The
+date, Caps Lock warning and password field over [procedural contours](draw.zig). The
 bar launches `md-lock -f` directly. Neither swaylock nor a browser is involved.
 
 ## Build and try it
 
-Use Zig 0.17.1, a C compiler, Linux-PAM, libxkbcommon, Cairo and
-`gdk-pixbuf-thumbnailer` with SVG support. The build embeds the rendered PNG.
+Use Zig 0.17.1, a C compiler, Linux-PAM, libxkbcommon, Cairo and FreeType
+with WOFF2 support. The build embeds the same Inter font as the other tools.
+Make runs Bun to install workspace dependencies if the font is missing.
 Tests also need Python 3 and XKB data. The default build is Debug.
 Use `make -C lock build PRODUCTION=1` for ReleaseSafe.
+
+Run `make -C lock preview` to render the idle, typing with Caps Lock, and error
+states into `lock/dist/{preview,portrait,failed}.png` without opening a display
+or starting an authentication worker.
 
 From the repository root on an existing Wayland desktop, try a nested window first.
 
@@ -23,6 +28,7 @@ Close the nested niri window when you finish testing. Then run the tests and ins
 ```sh
 make -C lock test
 make -C lock install     # ~/.local/bin/md-lock
+make -C lock reload      # rebuild and install; the next lock uses the new build
 make -C bar install      # if updating the bar too
 ```
 
@@ -40,7 +46,7 @@ every display, hotplug and suspend/resume before enabling automatic locking.
 A failed locker may require ending the session from another TTY, losing
 unsaved work.
 
-Type the password and press Enter. The six dots are a fixed indicator.
+Type the password and press Enter. Each typed character adds a masked dot, up to 20 visible dots.
 Backspace removes the last Unicode code point. Escape, Ctrl+U, loss of keyboard
 focus or 15 seconds without input clears the buffer. Enter ignores empty input.
 Inputs longer than 511 UTF-8 bytes are rejected. Failed attempts incur a
@@ -68,7 +74,7 @@ and bar action before removing md-lock with `make -C lock uninstall`.
 
 ## Security boundaries
 
-- [main.zig](main.zig) uses Aerogel's Wayland wire and socket modules.
+- [session_lock](session_lock.zig) uses Aerogel's `wayland` module.
   [ext-session-lock-v1](https://wayland.app/protocols/ext-session-lock-v1)
   makes the compositor responsible for hiding all other surfaces and isolating
   input. Each configured output gets an opaque XRGB buffer. There is no
@@ -78,7 +84,7 @@ and bar action before removing md-lock with `make -C lock uninstall`.
 - [Keyboard.zig](Keyboard.zig) uses the compositor's XKB keymap, modifiers
   and Compose sequences. [draw.zig](draw.zig) sees only display state.
   Passwords never enter command lines, the bar, files or the desktop IPC API.
-- [auth.zig](auth.zig) forks a worker before opening the Wayland connection.
+- [auth](auth.zig) forks a worker before opening the Wayland connection.
   It drops inherited descriptors, derives the account from the real UID,
   and calls [Linux-PAM](https://man7.org/linux/man-pages/man3/pam_authenticate.3.html)
   with the login service, the auth stack used by Void's swaylock policy.
@@ -92,6 +98,6 @@ and bar action before removing md-lock with `make -C lock uninstall`.
   Worker failure or disconnect never authorizes an unlock.
 - [test.py](test.py) runs a private Wayland server. Production tests cover
   missing protocol support, readiness, refusal, resizing and output hotplug.
-  Only a temporary binary linked to [mock PAM](tests/pam.c) receives test
+  Only the separate test binary linked to [mock PAM](tests/pam.c) receives test
   keystrokes. The tests verify rejection, worker failure and authenticated
   unlock. They cannot verify the machine's credentials or physical displays.

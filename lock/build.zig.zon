@@ -1,0 +1,10 @@
+.{
+    .fingerprint = 0xf8e0a31f303ba61d,
+    .name = .md_lock,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .aerogel = .{ .path = "../aerogel" },
+    },
+    .paths = .{""},
+}

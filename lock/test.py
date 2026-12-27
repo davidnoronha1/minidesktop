@@ -1,6 +1,7 @@
 """Private Wayland server. Only the mock-PAM binary ever receives key events."""
 import contextlib
 import os
+import select
 import sys
 import socket
 import struct
@@ -80,13 +81,19 @@ class Server:
         assert self.request() == (self.role, 1, (77,))
         return self.frame(width, height)
 
-    def frame(self, width=800, height=540, release=True):
-        target, op, (pool, size) = self.request()
+    def settle_entrance(self):
+        latest = self.frame()
+        while self.pending or select.select([self.peer], [], [], 0.15)[0]:
+            latest = self.frame()
+        return latest
+
+    def frame(self, width=800, height=540, release=True, request=None):
+        target, op, (pool, size) = request or self.request()
         assert (target, op, size) == (self.interfaces["wl_shm"], 0, width * height * 4)
         fd = self.fds.pop(0)
         pixels = os.pread(fd, size, 0)
         os.close(fd)
-        assert len(pixels) == size and len(set(pixels)) > 100
+        assert len(pixels) == size and len(set(pixels)) > 1
         target, op, (buffer, *params) = self.request()
         assert (target, op, params) == (pool, 0, [0, width, height, width*4, 1])
         assert self.request() == (pool, 1, ())
@@ -136,7 +143,7 @@ def session(mock=False, detach=False):
         listener.settimeout(5)
         env = dict(os.environ, WAYLAND_DISPLAY=path)
         env.pop("WAYLAND_SOCKET", None)
-        program = sys.argv[1] if mock else "zig-out/bin/md-lock"
+        program = sys.argv[2] if mock else sys.argv[1]
         with subprocess.Popen([program] + (["-f"] if detach else []), env=env) as proc:
             peer, _ = listener.accept()
             with peer:
@@ -156,6 +163,7 @@ for accept in (False, True):
         server.event(server.lock, 0 if accept else 1)
         assert (process.wait(3) == 0) == accept
         if accept:
+            server.settle_entrance()
             server.event(server.registry, 0, words(6) + string("wl_output") + words(3))
             target, op, args = server.request()
             assert (target, op) == (server.registry, 0)
@@ -171,13 +179,19 @@ for crash, terminated in ((True, True), (False, True), (False, False)):
     with session(mock=True) as (server, process):
         server.announce()
         server.keyboard(terminated=terminated)
-        idle = server.configure(800, 540)
+        server.configure(800, 540)
         server.key(45)  # ignore keystrokes before locked
         server.event(server.lock, 0)
+        idle = server.settle_entrance()
         server.key(28)  # empty Enter ignored
         server.key(45)  # x
-        assert server.frame() != idle
+        one_dot = server.frame()
+        assert one_dot != idle
         if not crash:
+            server.key(45)
+            assert server.frame() != one_dot
+            server.key(14)  # Backspace removes the second dot.
+            assert server.frame() == one_dot
             server.key(1)  # Escape
             assert server.frame() == idle
             server.key(30)  # a
@@ -199,7 +213,13 @@ for crash, terminated in ((True, True), (False, True), (False, False)):
         server.key(48)  # b
         server.key(28)
         server.frame()
-        assert server.request() == (server.lock, 2, ())
+        request = server.request()
+        exit_frames = []
+        while request[0] == server.interfaces["wl_shm"]:
+            exit_frames.append(server.frame(request=request))
+            request = server.request()
+        assert len(exit_frames) >= 2 and exit_frames[0] != exit_frames[-1]
+        assert request == (server.lock, 2, ())
         target, opcode, (callback,) = server.request()
         assert (target, opcode) == (1, 0) and process.poll() is None
         server.event(callback, 0, words(0))
