@@ -157,8 +157,7 @@ All fields are optional. The values above are the defaults (except `api_key`).
 1. The aerogel daemon started with its channel hub: `aerogel-prod daemon --hub`. The hub listens
    on `127.0.0.1:47311`. Start it yourself before any tool does (for example from niri's
    `spawn-at-startup`), because a tool that starts the daemon starts it without the hub. See
-   [aerogel's hub docs](aerogel/docs/hub.md), including why switching the hub on moves apps to a
-   new origin.
+   [aerogel's hub docs](aerogel/docs/hub.md).
 2. The **md-launch Tabs** extension loaded in the Chromium you browse with: open
    `chrome://extensions`, turn on Developer mode, **Load unpacked**, and pick
    [launch/chromium-tabs/](launch/chromium-tabs/).
