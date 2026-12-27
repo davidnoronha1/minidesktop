@@ -10,6 +10,7 @@ make stop       # back to the wallpaper you had
 make run PX=2 FPS=60    # pixels per cell, generations per second (0: every frame)
 make run PRESET=flowers # a new garden every time; SEED=7 for the same one
 make run PRESET=flowers FLOWER=tulip
+make run SHADER_FILE=shaders/life.frag
 make install    # to ~/.local/bin/md-wallpaper
 make test       # the automaton against a plain version, and drawing at odd sizes
 make watch      # compile errors as you save
@@ -25,6 +26,30 @@ niri, replace `swaybg` in `config.kdl` with
 bellflower or sunflower, or all of them `mixed`. It is a still picture: about 0.2 s to draw at 1080p,
 then nothing. The vines and the first three flowers are from Lingdong Huang's sketch
 [ornalt](https://github.com/LingDong-/dither-sketches/blob/main/ornalt.dh).
+
+## Shaders
+
+`md-wallpaper --shader file.frag` draws with a GLSL ES fragment shader, up to `--fps` times a second:
+
+```glsl
+#version 300 es
+precision highp float;
+uniform float time;             // seconds since the start
+uniform int frame;              // pictures drawn before this one
+uniform vec2 resolution;        // of the screen, in pixels
+uniform sampler2D previous;     // the last picture, black in frame 0
+out vec4 color;
+
+void main() { color = vec4(gl_FragCoord.xy / resolution, 0.5 + 0.5 * sin(time), 1); }
+```
+
+Declare only the uniforms you use: without `time`, `frame` and `previous` it is drawn once.
+[shaders/life.frag](shaders/life.frag) is Life, which reads its cells back from `previous`.
+
+This runs a second program, `md-wallpaper-shader`, because it needs the graphics driver, which takes
+about 90 MB of memory on NVIDIA. `make` builds it if the headers of EGL, OpenGL ES and GBM are
+installed (on Void `libglvnd-devel` and `libgbm-devel`). It draws on the GPU the compositor uses, with
+`linux-dmabuf` version 4. [src/Shader.zig](src/Shader.zig) is all of the OpenGL.
 
 ## Changing it
 

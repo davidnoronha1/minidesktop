@@ -13,6 +13,8 @@ const Canvas = @import("Canvas.zig");
 const priority = @import("priority.zig");
 const Drawing = @import("draw.zig").Drawing;
 const Options = @import("draw.zig").Options;
+const gpu = @import("build_options").gpu;
+const Shader = if (gpu) @import("Shader.zig") else void;
 
 const alloc = std.heap.smp_allocator;
 
@@ -24,6 +26,8 @@ const Buffer = struct {
     /// Our own descriptor of the dmabuf. -1 for shared memory, which the compositor copies.
     dmabuf: linux.fd_t = -1,
     pixels: []align(std.heap.page_size_min) u32,
+    /// Used in place of `dmabuf` and `pixels` to draw with a shader.
+    texture: if (gpu) Shader.Texture else void = undefined,
     width: u32,
     height: u32,
     stride: u32,
@@ -57,6 +61,9 @@ const Screen = struct {
     buffers: [2]?Buffer = .{ null, null },
     drawing: Drawing,
     needs_draw: bool = false,
+    /// For a shader: how many pictures were drawn at this size, and which buffer has the last.
+    pictures: u31 = 0,
+    last: u1 = 0,
     /// When to draw again, if the drawing moves.
     due: ?f64 = null,
     /// The wl_callback for the last picture having been shown. Nothing new is drawn before that,
@@ -114,6 +121,13 @@ const App = struct {
     /// copying all of it every time. Optional: /dev/udmabuf is usually for the `kvm` group only.
     dmabuf: u32 = 0,
     udmabuf: linux.fd_t,
+    /// Until the compositor has said which GPU it uses.
+    shader: ?Shader = null,
+    feedback: u32 = 0,
+    /// The compositor's memory formats, and its GPU, until then.
+    formats: linux.fd_t = -1,
+    formats_size: u32 = 0,
+    device: u64 = 0,
     screens: std.ArrayList(Screen) = .empty,
     started: f64,
     options: Options,
@@ -177,6 +191,8 @@ const App = struct {
             app.announced = 0;
             app.ready = true;
             for (app.screens.items) |*screen| try app.addSurface(screen);
+        } else if (gpu and object == app.feedback) {
+            try app.feedbackEvent(opcode, &args);
         } else for (app.screens.items, 0..) |*screen, i| {
             if (object == screen.output) return outputEvent(screen, opcode, &args);
             if (object == screen.layer_surface) switch (opcode) {
@@ -199,6 +215,8 @@ const App = struct {
                         buffer.id = try args.readU32();
                         try app.send(object, wire.zwp_linux_buffer_params_v1.req_destroy, &.{});
                         buffer.params = 0;
+                    } else if (gpu) {
+                        return error.CompositorRefusedMemory;
                     } else {
                         // The GPU can't read it. Go on with shared memory.
                         app.dmabuf = 0;
@@ -221,6 +239,13 @@ const App = struct {
             if (app.ready) try app.addSurface(&app.screens.items[app.screens.items.len - 1]);
             return;
         }
+        if (gpu and std.mem.eql(u8, interface, "zwp_linux_dmabuf_v1")) {
+            if (version < 4) return error.OldCompositor;
+            app.dmabuf = try app.bind(name, interface, 4);
+            app.feedback = app.newId();
+            const req_get_default_feedback = 2;
+            return app.send(app.dmabuf, req_get_default_feedback, &.{app.feedback});
+        }
         if (std.mem.eql(u8, interface, "zwp_linux_dmabuf_v1") and version >= 3 and app.udmabuf >= 0) {
             app.dmabuf = try app.bind(name, interface, 3);
             return;
@@ -232,6 +257,31 @@ const App = struct {
                 @field(app.globals, wanted) = try app.bind(name, interface, needed);
             }
         }
+    }
+
+    /// zwp_linux_dmabuf_feedback_v1: which GPU to use, and which formats.
+    fn feedbackEvent(app: *App, opcode: u16, args: *wire.Reader) !void {
+        // Sent again when something changes, which a restart picks up.
+        if (app.shader != null) return;
+        switch (opcode) {
+            0 => app.shader = try app.loadShader(), // done
+            1 => app.formats_size = try args.readU32(), // format_table, whose descriptor `run` got
+            2 => app.device = std.mem.bytesToValue(u64, try args.readArray()), // main_device
+            else => {},
+        }
+    }
+
+    fn loadShader(app: *App) !Shader {
+        var arena: std.heap.ArenaAllocator = .init(alloc);
+        const Format = extern struct { format: u32, _: u32, modifier: u64 };
+        const table = try std.posix.mmap(null, app.formats_size, .{ .READ = true }, .{ .TYPE = .PRIVATE }, app.formats, 0);
+        defer std.posix.munmap(table);
+        var modifiers: std.ArrayList(u64) = .empty;
+        for (std.mem.bytesAsSlice(Format, table)) |entry| {
+            if (entry.format == Shader.format) try modifiers.append(arena.allocator(), entry.modifier);
+        }
+        const source = try readFile(arena.allocator(), app.options.shader.?);
+        return .init(arena.allocator(), source, try openGpu(app.device), modifiers.items);
     }
 
     fn outputEvent(screen: *Screen, opcode: u16, args: *wire.Reader) !void {
@@ -292,6 +342,7 @@ const App = struct {
     }
 
     fn drawScreen(app: *App, screen: *Screen) !void {
+        if (gpu and app.shader == null) return;
         if (screen.due) |due| {
             if (screen.frame == 0 and now() >= due) screen.needs_draw = true;
         }
@@ -299,24 +350,37 @@ const App = struct {
         const width, const height = if (screen.rotated) .{ screen.mode[1], screen.mode[0] } else screen.mode;
 
         // Both are busy only until the compositor releases one, which gets here again.
-        const slot = for (&screen.buffers) |*slot| {
-            if (slot.* == null or !slot.*.?.busy) break slot;
+        const index: u1, const slot = for (&screen.buffers, 0..) |*slot, i| {
+            // A shader may read the last picture.
+            if (gpu and screen.pictures > 0 and i == screen.last) continue;
+            if (slot.* == null or !slot.*.?.busy) break .{ @intCast(i), slot };
         } else return;
         // The compositor keeps reading a dmabuf, but is done with shared memory once it has a copy.
         // So a still picture is better off in shared memory, and so is the first, which may be one.
         const direct = screen.due != null and app.dmabuf != 0;
         if (slot.*) |buffer| {
-            if (buffer.width != width or buffer.height != height or (buffer.dmabuf >= 0) != direct) try app.freeBuffer(slot);
+            if (buffer.width != width or buffer.height != height or (!gpu and (buffer.dmabuf >= 0) != direct)) try app.freeBuffer(slot);
         }
-        if (slot.* == null) slot.* = try app.newBuffer(width, height, direct);
+        if (slot.* == null) slot.* = if (gpu) try app.newTexture(width, height) else try app.newBuffer(width, height, direct);
         const buffer = &slot.*.?;
         // Its answer gets here again.
         if (buffer.id == 0) return;
 
         const start = now();
-        buffer.sync(.start);
-        const next = try screen.drawing.draw(.{ .pixels = buffer.pixels, .width = width, .height = height, .stride = buffer.stride, .seconds = start - app.started });
-        buffer.sync(.end);
+        const next: Canvas.Next = if (gpu) next: {
+            const last = screen.buffers[screen.last];
+            const same = screen.pictures > 0 and last != null and last.?.width == width and last.?.height == height;
+            if (!same) screen.pictures = 0;
+            app.shader.?.draw(buffer.texture, if (same) last.?.texture else null, width, height, screen.pictures, start - app.started);
+            screen.pictures +|= 1;
+            screen.last = index;
+            const fps: f64 = @floatFromInt(app.options.fps);
+            break :next if (!app.shader.?.moves) .still else .{ .after = if (fps == 0) 0 else 1 / fps };
+        } else next: {
+            buffer.sync(.start);
+            defer buffer.sync(.end);
+            break :next try screen.drawing.draw(.{ .pixels = buffer.pixels, .width = width, .height = height, .stride = buffer.stride, .seconds = start - app.started });
+        };
         if (app.stats) |*stats| stats.add(now() - start);
         screen.needs_draw = false;
         screen.due = switch (next) {
@@ -328,6 +392,12 @@ const App = struct {
 
         const surface = wire.wl_surface;
         try app.send(screen.viewport, wire.wp_viewport.req_set_destination, &screen.size);
+        if (gpu) {
+            // OpenGL's first row is the lowest.
+            const req_set_buffer_transform = 7;
+            const flipped_180 = 6;
+            try app.send(screen.surface, req_set_buffer_transform, &.{flipped_180});
+        }
         try app.send(screen.surface, surface.req_attach, &.{ buffer.id, 0, 0 });
         try app.send(screen.surface, surface.req_damage_buffer, &.{ 0, 0, width, height });
         if (screen.due != null) {
@@ -353,14 +423,8 @@ const App = struct {
         if (direct) {
             if (app.makeDmabuf(memory, size)) |fd| {
                 buffer.dmabuf = fd;
-                const params = wire.zwp_linux_buffer_params_v1;
-                const xrgb8888 = std.mem.readInt(u32, "XR24", .little);
-                buffer.params = app.newId();
-                try app.send(app.dmabuf, wire.zwp_linux_dmabuf_v1.req_create_params, &.{buffer.params});
-                try app.sendFd(fd);
-                // Plane 0 at 0, and modifier 0: rows of pixels, not tiles.
-                try app.send(buffer.params, params.req_add, &.{ 0, 0, stride * 4, 0, 0 });
-                try app.send(buffer.params, params.req_create, &.{ width, height, xrgb8888, 0 });
+                // Modifier 0: rows of pixels, not tiles.
+                buffer.params = try app.shareDmabuf(fd, width, height, stride * 4, 0);
                 return buffer;
             }
             app.dmabuf = 0;
@@ -372,6 +436,30 @@ const App = struct {
         try app.send(pool, wire.wl_shm_pool.req_create_buffer, &.{ buffer.id, 0, width, height, stride * 4, wire.wl_shm.format_xrgb8888 });
         try app.send(pool, wire.wl_shm_pool.req_destroy, &.{});
         return buffer;
+    }
+
+    fn newTexture(app: *App, width: u32, height: u32) !Buffer {
+        const texture = try app.shader.?.newTexture(width, height);
+        return .{
+            .params = try app.shareDmabuf(texture.fd, width, height, texture.stride, texture.modifier),
+            .pixels = &.{},
+            .texture = texture,
+            .width = width,
+            .height = height,
+            .stride = texture.stride / 4,
+        };
+    }
+
+    /// Asks the compositor to accept it, and returns the request.
+    fn shareDmabuf(app: *App, fd: linux.fd_t, width: u32, height: u32, stride: u32, modifier: u64) !u32 {
+        const params = wire.zwp_linux_buffer_params_v1;
+        const xrgb8888 = std.mem.readInt(u32, "XR24", .little);
+        const id = app.newId();
+        try app.send(app.dmabuf, wire.zwp_linux_dmabuf_v1.req_create_params, &.{id});
+        try app.sendFd(fd);
+        try app.send(id, params.req_add, &.{ 0, 0, stride, @truncate(modifier >> 32), @truncate(modifier) });
+        try app.send(id, params.req_create, &.{ width, height, xrgb8888, 0 });
+        return id;
     }
 
     /// The same memory as a dmabuf, or null if the kernel won't.
@@ -399,7 +487,7 @@ const App = struct {
         if (buffer.id != 0) try app.send(buffer.id, wire.wl_buffer.req_destroy, &.{});
         if (buffer.params != 0) try app.send(buffer.params, wire.zwp_linux_buffer_params_v1.req_destroy, &.{});
         if (buffer.dmabuf >= 0) _ = linux.close(buffer.dmabuf);
-        std.posix.munmap(@ptrCast(buffer.pixels));
+        if (gpu) buffer.texture.deinit() else std.posix.munmap(@ptrCast(buffer.pixels));
         slot.* = null;
     }
 
@@ -430,9 +518,16 @@ const App = struct {
             if (app.out.len() > 0) poll[0].events |= linux.POLL.OUT;
             if (send_error == null) _ = linux.poll(&poll, 1, app.timeout());
 
-            // Nothing used here sends descriptors.
-            switch (socket.recvWithFds(app.fd, in[len..], &.{})) {
-                .data => |data| len += data.nbytes,
+            // Only the table of formats comes with a descriptor.
+            var fds: [1]linux.fd_t = undefined;
+            switch (socket.recvWithFds(app.fd, in[len..], &fds)) {
+                .data => |data| {
+                    len += data.nbytes;
+                    if (data.nfds > 0) {
+                        if (app.formats >= 0) _ = linux.close(app.formats);
+                        app.formats = fds[0];
+                    }
+                },
                 .would_block => if (send_error != null) return error.Disconnected,
                 .eof, .truncated, .err => return error.Disconnected,
             }
@@ -445,6 +540,36 @@ const App = struct {
         }
     }
 };
+
+/// The GPU with this device number.
+fn openGpu(device: u64) !linux.fd_t {
+    for (128..192) |minor| {
+        var buf: [32]u8 = undefined;
+        const path = try std.fmt.bufPrintSentinel(&buf, "/dev/dri/renderD{d}", .{minor}, 0);
+        const rc = linux.open(path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
+        if (linux.errno(rc) != .SUCCESS) continue;
+        const fd: linux.fd_t = @intCast(rc);
+        var stat: linux.Statx = undefined;
+        if (linux.errno(linux.statx(fd, "", linux.AT.EMPTY_PATH, .{}, &stat)) == .SUCCESS) {
+            const major = 226;
+            if (stat.rdev_major == major and device == (major << 8 | (minor & 0xff))) return fd;
+        }
+        _ = linux.close(fd);
+    }
+    return error.NoGpu;
+}
+
+fn readFile(allocator: std.mem.Allocator, path: [:0]const u8) ![:0]const u8 {
+    const file = try std.posix.openatZ(linux.AT.FDCWD, path, .{ .CLOEXEC = true }, 0);
+    defer _ = linux.close(file);
+    var bytes: std.ArrayList(u8) = .empty;
+    while (true) {
+        try bytes.ensureUnusedCapacity(allocator, 4096);
+        const n = try std.posix.read(file, bytes.unusedCapacitySlice());
+        if (n == 0) return bytes.toOwnedSliceSentinel(allocator, 0);
+        bytes.items.len += n;
+    }
+}
 
 fn openUdmabuf() linux.fd_t {
     const rc = linux.open("/dev/udmabuf", .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
@@ -478,6 +603,7 @@ fn parseArgs(args: []const [*:0]const u8, options: *Options, stats: *?Stats) !vo
                 const T = @TypeOf(field.*);
                 const value = std.mem.span(args[i]);
                 field.* = switch (@typeInfo(T)) {
+                    .optional => value,
                     .@"enum" => std.meta.stringToEnum(T, value) orelse return error.Usage,
                     else => try std.fmt.parseInt(T, value, 10),
                 };
@@ -498,12 +624,28 @@ pub fn main(init: std.process.Init.Minimal) u8 {
             std.debug.print(" [--{s} ", .{name});
             if (@typeInfo(T) == .@"enum") {
                 for (std.enums.values(T), 0..) |value, n| std.debug.print("{s}{t}", .{ if (n == 0) "" else "|", value });
-            } else std.debug.print("N", .{});
+            } else std.debug.print("{s}", .{if (@typeInfo(T) == .optional) "FILE" else "N"});
             std.debug.print("]", .{});
         }
         std.debug.print("\n", .{});
         return 2;
     };
+
+    if (!gpu and options.shader != null) {
+        // The same program, with the graphics driver's libraries, installed beside this one.
+        var buf: [std.fs.max_path_bytes]u8 = undefined;
+        const len = linux.readlink("/proc/self/exe", &buf, buf.len - "-shader".len - 1);
+        if (linux.errno(len) == .SUCCESS) {
+            const path = std.fmt.bufPrintSentinel(buf[len..], "-shader", .{}, 0) catch unreachable;
+            _ = linux.execve(buf[0 .. len + path.len :0], @ptrCast(init.args.vector.ptr), @ptrCast(init.environ.block.slice.ptr));
+        }
+        std.log.err("--shader needs md-wallpaper-shader beside md-wallpaper: `make` builds it if the EGL, OpenGL ES and GBM headers are installed", .{});
+        return 1;
+    }
+    if (gpu and options.shader == null) {
+        std.log.err("no --shader", .{});
+        return 2;
+    }
 
     // Before the clocks start, and after the arguments, whose errors belong in the foreground.
     priority.drop();

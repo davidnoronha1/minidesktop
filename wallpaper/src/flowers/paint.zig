@@ -554,7 +554,7 @@ const TestCanvas = struct {
 
     fn canvas(self: *TestCanvas, w: u32, h: u32) Canvas {
         return .{
-            .pixels = self.pixels[0..@as(usize, self.stride) * h],
+            .pixels = self.pixels[0 .. @as(usize, self.stride) * h],
             .width = w,
             .height = h,
             .stride = self.stride,

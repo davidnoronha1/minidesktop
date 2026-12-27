@@ -16,6 +16,8 @@ pub const Options = struct {
     flower: Flowers.Choice = .mixed,
     /// flowers: the same number grows the same garden. 0 is a new one every time.
     seed: u32 = 0,
+    /// A GLSL ES fragment shader to draw with instead, up to `fps` times per second. See Shader.zig.
+    shader: ?[:0]const u8 = null,
 };
 
 pub const Drawing = struct {
