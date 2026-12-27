@@ -154,16 +154,17 @@ All fields are optional. The values above are the defaults (except `api_key`).
 
 `@t` lists and switches between your open Chromium tabs. It needs two things:
 
-1. The aerogel daemon started with its channel hub: `aerogel-prod daemon --hub`. The hub listens
-   on `127.0.0.1:47311`. Start it yourself before any tool does (for example from niri's
-   `spawn-at-startup`), because a tool that starts the daemon starts it without the hub. See
-   [aerogel's hub docs](aerogel/docs/hub.md), including why switching the hub on moves apps to a
-   new origin.
+1. The aerogel daemon's channel hub, on `127.0.0.1:47311`. Set `AEROGEL_HUB=1` in your session
+   (for example in niri's `environment {}` block), and whichever tool starts the daemon turns the
+   hub on. Or start the daemon yourself with `aerogel-prod daemon --hub`. See
+   [aerogel's hub docs](aerogel/docs/hub.md).
 2. The **md-launch Tabs** extension loaded in the Chromium you browse with: open
    `chrome://extensions`, turn on Developer mode, **Load unpacked**, and pick
    [launch/chromium-tabs/](launch/chromium-tabs/).
 
-Without the hub, `@t` shows "Start aerogel daemon with --hub to enable browser tabs".
+Without the hub, `@t` shows "Start aerogel daemon with --hub to enable browser tabs". An aerogel
+that has the hub on its own port (davidnoronha1/aerogel#2) is needed for `AEROGEL_HUB` and for
+apps to keep their saved data when the hub is on.
 
 ---
 
