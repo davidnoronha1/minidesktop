@@ -10,6 +10,7 @@ make stop       # back to the wallpaper you had
 make run FPS=60         # generations per second (0: every frame)
 make run PRESET=flowers # a new garden every time; SEED=7 for the same one
 make run PRESET=flowers FLOWER=tulip
+make run PRESET=flowers SPACING=180 # percent; 135 if left out, 100 for close together
 make run SHADER_FILE=my.frag
 make run HOLE=60        # a smaller hole around the mouse; HOLE=0 for none
 make install    # to ~/.local/bin

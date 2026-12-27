@@ -77,14 +77,17 @@ const Plant = struct {
     kind: Kind,
     shapes: types.Shapes,
     root: Point,
+    size: f32,
     low: Point,
     high: Point,
     /// 0 is gone and 1 is all of it. Below 0 it waits.
     grown: f32 = 1,
 
-    fn init(part: types.Layout, root: Point, random: std.Random, only: ?Kind) !Plant {
+    /// `size` is how much of its place it fills.
+    fn init(part: types.Layout, root: Point, size: f32, random: std.Random, only: ?Kind) !Plant {
         var plant: Plant = .{
             .part = part,
+            .size = size,
             .arena = .init(std.heap.smp_allocator),
             .kind = only orelse random.enumValue(Kind),
             .shapes = undefined,
@@ -109,8 +112,8 @@ const Plant = struct {
         plant.shapes = try shapes.make(plant.arena.allocator(), random, plant.part, plant.kind);
         const low, const high = bounds(&.{ plant.shapes.leaves, plant.shapes.flowers, plant.shapes.centers, plant.shapes.buds });
         // At least its root: a cell may be too small for any shape.
-        plant.low = @min(plant.root, low) - splat(1);
-        plant.high = @max(plant.root, high) + splat(1);
+        plant.low = plant.root + (@min(plant.root, low) - plant.root) * splat(plant.size) - splat(1);
+        plant.high = plant.root + (@max(plant.root, high) - plant.root) * splat(plant.size) + splat(1);
     }
 };
 
@@ -127,6 +130,8 @@ const Garden = struct {
     height: u32,
     /// Pixels per unit. The rest is in units.
     scale: f32,
+    /// How much of its place in the pattern everything fills. Less leaves more space between.
+    fill: f32,
     random: std.Random.DefaultPrng,
     only: ?Kind,
     /// Leaves are under the vines.
@@ -144,22 +149,24 @@ const Garden = struct {
     painter: paint.Painter,
     outline: std.ArrayList(Point) = .empty,
 
-    fn init(arena: std.mem.Allocator, seed: u64, only: ?Kind, canvas: Canvas) !Garden {
+    fn init(arena: std.mem.Allocator, seed: u64, only: ?Kind, spacing: f32, canvas: Canvas) !Garden {
         var prng: std.Random.DefaultPrng = .init(seed);
         const random = prng.random();
         const width: f32 = @floatFromInt(canvas.width);
         const height: f32 = @floatFromInt(canvas.height);
-        const scale = @sqrt(width * height / garden_size);
+        // A larger pattern, with everything in it smaller by as much.
+        const scale = @sqrt(width * height / garden_size) * spacing;
+        const fill = 1 / spacing;
         const plan = try layout.grow(arena, random, width / scale, height / scale);
 
         const leaves = try arena.alloc(Plant, plan.leaves.len);
         for (leaves, plan.leaves, 0..) |*plant, leaf, i| {
-            plant.* = try .init(.{ .leaves = plan.leaves[i..][0..1] }, (leaf.a + leaf.b) / splat(2), random, only);
+            plant.* = try .init(.{ .leaves = plan.leaves[i..][0..1] }, (leaf.a + leaf.b) / splat(2), fill, random, only);
         }
         var flowers: std.ArrayList(Plant) = .empty;
-        for (plan.flowers, 0..) |flower, i| try flowers.append(arena, try .init(.{ .flowers = plan.flowers[i..][0..1] }, flower.stem, random, only));
-        for (plan.gaps, 0..) |gap, i| try flowers.append(arena, try .init(.{ .gaps = plan.gaps[i..][0..1] }, gap, random, only));
-        for (plan.buds, 0..) |bud, i| try flowers.append(arena, try .init(.{ .buds = plan.buds[i..][0..1] }, bud.stem, random, only));
+        for (plan.flowers, 0..) |flower, i| try flowers.append(arena, try .init(.{ .flowers = plan.flowers[i..][0..1] }, flower.center, fill, random, only));
+        for (plan.gaps, 0..) |gap, i| try flowers.append(arena, try .init(.{ .gaps = plan.gaps[i..][0..1] }, gap, fill, random, only));
+        for (plan.buds, 0..) |bud, i| try flowers.append(arena, try .init(.{ .buds = plan.buds[i..][0..1] }, bud.center, fill, random, only));
 
         const vines = try arena.alloc(Vine, plan.vines.len);
         for (vines, plan.vines) |*vine, points| {
@@ -172,6 +179,7 @@ const Garden = struct {
             .width = canvas.width,
             .height = canvas.height,
             .scale = scale,
+            .fill = fill,
             .random = prng,
             .only = only,
             .leaves = leaves,
@@ -276,7 +284,7 @@ const Garden = struct {
                 var i: usize = 0;
                 while (std.mem.findScalarPos(bool, vine.there, i, true)) |start| {
                     i = std.mem.findScalarPos(bool, vine.there, start, false) orelse vine.points.len;
-                    try g.painter.stroke(vine.points[start..i], false, width, color);
+                    try g.painter.stroke(vine.points[start..i], false, width * g.fill, color);
                 }
             }
         }
@@ -287,7 +295,7 @@ const Garden = struct {
         if (plant.grown <= 0) return;
         const paints = colors.get(plant.kind);
         // Starts and ends slowly.
-        const size = plant.grown * plant.grown * (3 - 2 * plant.grown);
+        const size = plant.size * plant.grown * plant.grown * (3 - 2 * plant.grown);
         for ([_][]const []const Point{ plant.shapes.leaves, plant.shapes.veins, plant.shapes.flowers, plant.shapes.centers, plant.shapes.buds }, 0..) |lines, kind| {
             for (lines) |line| {
                 g.outline.clearRetainingCapacity();
@@ -315,7 +323,7 @@ pub fn draw(f: *Flowers, options: Options, canvas: Canvas) !Canvas.Next {
     if (f.garden == null) {
         if (f.seed == null) f.seed = if (options.seed != 0) options.seed else @bitCast(canvas.seconds);
         const only = std.meta.stringToEnum(Kind, @tagName(options.flower));
-        f.garden = try .init(f.arena.allocator(), f.seed.?, only, canvas);
+        f.garden = try .init(f.arena.allocator(), f.seed.?, only, @as(f32, @floatFromInt(@max(options.spacing, 10))) / 100, canvas);
         fresh.age = 0;
     }
     const g = &f.garden.?;

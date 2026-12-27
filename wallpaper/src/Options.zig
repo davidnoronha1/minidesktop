@@ -12,5 +12,7 @@ fps: u16 = 30,
 hole: u16 = 60,
 /// flowers: which to grow.
 flower: Flowers.Choice = .mixed,
+/// flowers: how far apart they are, in percent. They stay the same size. 100 is close together.
+spacing: u16 = 135,
 /// flowers: the same number grows the same garden. 0 is a new one every time.
 seed: u32 = 0,
