@@ -12,7 +12,7 @@ const panels: Record<string, { width: number; watch: string[]; more?: string[] }
   tailscale: { width: 340, watch: ["tailscale"] },
   audio: { width: 360, watch: [] },
   brightness: { width: 360, watch: ["keyboard"] },
-  battery: { width: 340, watch: ["power", "bluetooth"] },
+  battery: { width: 340, watch: ["power", "gpu", "bluetooth"] },
   cpu: { width: 340, watch: ["activity"], more: ["processor"] },
   memory: { width: 340, watch: ["activity"] },
   vram: { width: 340, watch: ["activity"] },

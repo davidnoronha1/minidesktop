@@ -9,6 +9,7 @@ const sysinfo = @import("sysinfo.zig");
 const audio = @import("audio.zig");
 const bluetooth = @import("bluetooth.zig");
 const devices = @import("devices.zig");
+const gpu = @import("vendor/asus_gpu.zig");
 const keyboard = @import("keyboard.zig");
 const power = @import("power.zig");
 const usage = @import("usage.zig");
@@ -23,6 +24,7 @@ pub const Sources = struct {
     bluetooth: ?bluetooth.Watcher,
     devices: ?devices.Watcher,
     power: power.Reader,
+    gpu: gpu.Reader,
     tailscale: ?tailscale.Watcher,
     usage: ?usage.Monitor,
 
@@ -37,6 +39,7 @@ pub const Sources = struct {
             .bluetooth = if (enabled.contains(.bluetooth)) .init(allocator, io, listener) else null,
             .devices = if (enabled.contains(.keyboard) or enabled.contains(.backlight) or enabled.contains(.power)) .init(allocator, io, listener, &self.power) else null,
             .power = .{ .allocator = allocator, .io = io, .listener = listener, .loop = worker },
+            .gpu = .{ .allocator = allocator, .io = io, .listener = listener, .loop = worker },
             .tailscale = if (enabled.contains(.tailscale)) .{ .allocator = allocator, .io = io, .listener = listener } else null,
             .usage = if (enabled.contains(.usage) or enabled.contains(.activity) or enabled.contains(.processor)) .init(allocator, io, listener) else null,
         };
@@ -46,6 +49,7 @@ pub const Sources = struct {
         if (self.audio) |*source| try worker.add(.init(source));
         if (self.tailscale) |*source| try worker.add(.init(source));
         if (self.usage) |*source| try worker.add(.init(source));
+        if (enabled.contains(.gpu)) self.gpu.request();
         return self;
     }
 
@@ -74,6 +78,7 @@ pub const Sources = struct {
             source.deinit();
         }
         self.worker.remove(&self.power);
+        self.worker.remove(&self.gpu);
         self.allocator.destroy(self);
     }
 
@@ -88,9 +93,14 @@ pub const Sources = struct {
     }
 
     fn watchOnWorker(self: *Sources, topics: sysinfo.Topics) void {
+        if (topics.contains(.gpu)) self.gpu.request();
         if (self.tailscale) |*source| source.watch(topics.contains(.tailscale));
         if (self.usage) |*source| source.processor.watch(topics.contains(.processor));
         if (self.usage) |*source| source.watch(topics.contains(.activity), self.worker.now());
+    }
+
+    pub fn setGpuMode(self: *Sources, mode: gpu.Mode) void {
+        self.gpu.setMode(mode);
     }
 
     pub const Effect = struct { effect: keyboard.Effect, color: u24 };

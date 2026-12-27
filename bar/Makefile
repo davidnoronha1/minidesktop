@@ -24,7 +24,7 @@ UI ?= $(CURDIR)/dist
 
 include ../common.mk
 
-.PHONY: all build build-ui test run install reload uninstall clean kbd-rules watch
+.PHONY: all build build-ui test run install reload uninstall clean kbd-rules gpu-rules watch
 
 all: build
 	$(call md_done,md-bar built)
@@ -65,10 +65,10 @@ install: build | _md-banner
 	$(call md_done,md-bar installed)
 
 # Reopen with a fresh rule. Leave other daemon windows alone.
-reload: install | _md-banner
+reload: build-ui install | _md-banner
 	$(call md_step,Reload,restart md-bar ($(call md_tilde,$(UI))))
 	$(Q)pkill -x md-bar || true
-	$(Q)sleep 1
+	$(Q)i=0; while pgrep -x md-bar >/dev/null && [ $$i -lt 40 ]; do sleep 0.05; i=$$((i+1)); done
 	$(Q)niri msg action spawn -- $(BINDIR)/md-bar --ui $(UI)
 	$(call md_done,md-bar reloaded)
 
@@ -79,6 +79,14 @@ kbd-rules: | _md-banner
 	$(Q)udevadm control --reload
 	$(Q)udevadm trigger --action=add /sys/class/leds/asus::kbd_backlight
 	$(call md_done,kbd rules installed)
+
+# Lets members of the video group switch ASUS GPU modes (gpu_mux_mode / dgpu_disable). Run with sudo.
+gpu-rules: | _md-banner
+	$(call md_step,GPU,/etc/udev/rules.d/99-md-bar-gpu.rules)
+	$(Q)install -Dm644 udev/99-md-bar-gpu.rules /etc/udev/rules.d/99-md-bar-gpu.rules
+	$(Q)udevadm control --reload
+	$(Q)udevadm trigger --action=add /sys/devices/platform/asus-nb-wmi
+	$(call md_done,gpu rules installed)
 
 uninstall: | _md-banner
 	$(call md_step,Uninstall,$(call md_tilde,$(BINDIR)/md-bar))

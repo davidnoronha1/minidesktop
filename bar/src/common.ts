@@ -14,6 +14,7 @@ export const state = {
   bluetooth: follow("sysinfo.bluetooth"),
   keyboard: follow("sysinfo.keyboard"),
   power: follow("sysinfo.power"),
+  gpu: follow("sysinfo.gpu"),
   tailscale: follow("sysinfo.tailscale"),
   usage: follow("sysinfo.usage"),
   activity: follow("sysinfo.activity"),

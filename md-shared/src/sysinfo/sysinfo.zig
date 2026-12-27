@@ -15,6 +15,7 @@ pub const backlight = @import("backlight.zig");
 pub const bluetooth = @import("bluetooth.zig");
 pub const Capability = @import("capability.zig").Capability;
 pub const devices = @import("devices.zig");
+pub const gpu = @import("vendor/asus_gpu.zig");
 pub const keyboard = @import("keyboard.zig");
 const Sources = @import("sources.zig").Sources;
 pub const power = @import("power.zig");
@@ -30,6 +31,7 @@ pub const Event = union(enum) {
     bluetooth: ?bluetooth.State,
     keyboard: ?keyboard.State,
     power: []const power.Battery,
+    gpu: ?gpu.State,
     tailscale: ?tailscale.State,
     /// CPU, memory and VRAM right now.
     usage: usage.Now,
@@ -71,6 +73,7 @@ pub const Command = union(enum) {
     brightness_step: i32,
     keyboard_level: i32,
     keyboard_effect: struct { effect: keyboard.Effect, color: u24 },
+    gpu_mode: gpu.Mode,
     bluetooth_power: bool,
     bluetooth_scan,
     bluetooth_device: struct { action: bluetooth.Action, mac: []const u8 },
@@ -111,6 +114,7 @@ pub const System = struct {
             .brightness_step => |delta| backlight.step(a, self.io, delta),
             .keyboard_level => |level| keyboard.setLevel(a, self.io, level),
             .keyboard_effect => |e| if (self.sources) |s| try s.setEffect(.{ .effect = e.effect, .color = e.color }),
+            .gpu_mode => |mode| if (self.sources) |s| s.setGpuMode(mode),
             .bluetooth_power => |on| if (self.sources) |s| try s.askBluetooth(.{ .power = on }),
             .bluetooth_scan => if (self.sources) |s| try s.askBluetooth(.scan),
             .bluetooth_device => |d| {

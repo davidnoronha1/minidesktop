@@ -1,9 +1,15 @@
-import { DataList, Flex, Progress, Text } from "@radix-ui/themes";
-import { state } from "../../../bar/src/common";
+import { Code, DataList, Flex, Progress, SegmentedControl, Text } from "@radix-ui/themes";
+import { call, state } from "../../../bar/src/common";
 import { batteryColor } from "../batteryColor";
 import { DeviceIcon } from "../icons";
 import { Charge, Empty, Panel, Row, Section } from "./Panel";
 import { Parts, partsOf } from "./Parts";
+
+const GPU_LABELS: Record<string, string> = {
+  integrated: "Integrated",
+  hybrid: "Hybrid",
+  nvidia: "NVIDIA",
+};
 
 const duration = (minutes: number) => `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
 const fixed = (n: number | null, unit: string, digits = 1) => (n === null ? null : `${n.toFixed(digits)} ${unit}`);
@@ -67,6 +73,67 @@ function BluetoothDevices() {
   );
 }
 
+function GpuMode() {
+  const gpu = state.gpu.value;
+  if (!gpu || !gpu.modes?.length) return null;
+  const locked = gpu.access === "locked";
+  const status = gpu.reboot_required ? "Reboot required" : null;
+  return (
+    <Section
+      title="GPU mode"
+      action={
+        status && (
+          <Text size="1" color="amber">
+            {status}
+          </Text>
+        )
+      }
+    >
+      <SegmentedControl.Root
+        size="1"
+        value={gpu.mode}
+        onValueChange={(mode) => {
+          if (locked || mode === gpu.mode) return;
+          call("sysinfo.gpu_mode", mode);
+        }}
+      >
+        {gpu.modes.map((mode: string) => (
+          <SegmentedControl.Item
+            key={mode}
+            value={mode}
+            disabled={locked || (mode === "integrated" && !gpu.can_disable_dgpu)}
+          >
+            {GPU_LABELS[mode] ?? mode}
+          </SegmentedControl.Item>
+        ))}
+      </SegmentedControl.Root>
+      {gpu.reboot_required && (
+        <Empty>
+          Active: {GPU_LABELS[gpu.active_mode] ?? gpu.active_mode}. Reboot to switch to{" "}
+          {GPU_LABELS[gpu.mode] ?? gpu.mode}
+          {gpu.mode === "hybrid" && !gpu.can_disable_dgpu && gpu.modes.includes("integrated")
+            ? " (Integrated unlocks after reboot)."
+            : "."}
+        </Empty>
+      )}
+      {!gpu.can_disable_dgpu && gpu.modes.includes("integrated") && !locked && !gpu.reboot_required && (
+        <Empty>Switch to Hybrid and reboot first to disable NVIDIA.</Empty>
+      )}
+      {gpu.failure && (
+        <Text size="2" color="red">
+          {gpu.failure}
+        </Text>
+      )}
+      {locked && (
+        <Empty>
+          GPU switching needs a one-time permission: run{" "}
+          <Code style={{ userSelect: "text" }}>sudo make gpu-rules</Code> in minidesktop/bar.
+        </Empty>
+      )}
+    </Section>
+  );
+}
+
 export function Battery() {
   const batteries = state.power.value;
   return (
@@ -75,6 +142,7 @@ export function Battery() {
       {batteries?.map((b: any) => (
         <Details key={b.name} battery={b} />
       ))}
+      <GpuMode />
       <BluetoothDevices />
     </Panel>
   );
