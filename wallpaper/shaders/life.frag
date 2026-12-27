@@ -1,11 +1,12 @@
 #version 310 es // for textureGather
-// Conway's Game of Life, like md-wallpaper's own. The cells are read back from the last picture.
+// Conway's Game of Life: md-wallpaper's `--preset life`. The cells are read back from the last picture.
 precision highp float;
 
 uniform float time;
 uniform int frame;
 uniform vec2 resolution;
 uniform vec2 pointer;
+uniform float hole;
 uniform sampler2D previous;
 out vec4 color;
 
@@ -13,7 +14,6 @@ const int px = 4; // pixels per cell
 const float fade = 6.0 / 255.0; // how much of its trail a dead cell loses per generation
 const int patch_every = 15; // generations until random cells land somewhere
 const int patch_size = 12;
-const float hole = 120.0; // radius around the mouse, in pixels
 
 const vec3 background = vec3(0x11, 0x11, 0x1b) / 255.0;
 const vec3 trail = vec3(0x45, 0x37, 0x5e) / 255.0;
@@ -75,11 +75,15 @@ void main() {
         color = vec4(mix(background, trail, max(left - fade, 0.0)), 1);
     }
 
-    // Nothing lives around the mouse. A few random cells at the rim keep growing in from there.
-    float away = distance((vec2(cell) + 0.5) * float(px), pointer);
-    if (pointer.x >= 0.0 && away < hole) {
-        if (color.g > 0.5) color.rgb = mix(background, trail, 0.4);
-    } else if (pointer.x >= 0.0 && away < hole + 3.0 * float(px) && random(vec2(cell)) < 0.33) {
-        color.rgb = live;
+    // Around the mouse cells die by chance: always at the middle, hardly ever at the edge, so that
+    // no circle shows. Now and then one is born near the edge, so that Life stays to grow back.
+    float away = distance((vec2(cell) + 0.5) * float(px), pointer) / max(hole, 1.0);
+    if (pointer.x >= 0.0 && away < 1.0) {
+        float chance = random(vec2(cell) + 0.5);
+        if (away > 0.7 && chance > 0.98) {
+            color.rgb = live;
+        } else if (color.g > 0.5 && chance > smoothstep(0.4, 1.0, away)) {
+            color.rgb = mix(background, trail, 0.5);
+        }
     }
 }

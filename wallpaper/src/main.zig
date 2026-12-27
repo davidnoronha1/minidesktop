@@ -1,7 +1,7 @@
-//! md-wallpaper: gives draw.zig the pixels of every screen, on the layer behind all windows.
+//! md-wallpaper: gives Flowers.zig the pixels of every screen, on the layer behind all windows.
 //!
 //! Talks to the compositor directly, with md-layer-proxy's Wayland code, and hands it the memory
-//! draw.zig writes to. A picture that stays still is drawn once; its memory is freed as soon as
+//! Flowers.zig writes to. A picture that stays still is drawn once; its memory is freed as soon as
 //! the compositor has read it, and the program sleeps until a screen changes.
 
 const std = @import("std");
@@ -11,8 +11,8 @@ const wire = wayland.wire;
 const socket = wayland.socket;
 const Canvas = @import("Canvas.zig");
 const priority = @import("priority.zig");
-const Drawing = @import("draw.zig").Drawing;
-const Options = @import("draw.zig").Options;
+const Flowers = @import("Flowers.zig");
+const Options = @import("Options.zig");
 const gpu = @import("build_options").gpu;
 const Shader = if (gpu) @import("Shader.zig") else void;
 
@@ -61,7 +61,7 @@ const Screen = struct {
 
     /// Two, for drawing one frame while the last is on screen. A still wallpaper needs only one.
     buffers: [2]?Buffer = .{ null, null },
-    drawing: Drawing,
+    flowers: Flowers = .{},
     needs_draw: bool = false,
     /// How many pictures were drawn at this size, and which buffer has the last.
     pictures: u64 = 0,
@@ -212,7 +212,7 @@ const App = struct {
                 }
             }
             if (gpu and app.dmabuf == 0) {
-                std.log.err("the compositor has no zwp_linux_dmabuf_v1 version 4, which --shader needs", .{});
+                std.log.err("the compositor has no zwp_linux_dmabuf_v1 version 4, which life and --shader need", .{});
                 return error.Unsupported;
             }
             app.announced = 0;
@@ -313,7 +313,7 @@ const App = struct {
         }
         if (std.mem.eql(u8, interface, "wl_output")) {
             if (version < 3) return error.OldCompositor;
-            try app.screens.append(alloc, .{ .global = name, .output = try app.bind(name, interface, 3), .drawing = .{ .options = app.options } });
+            try app.screens.append(alloc, .{ .global = name, .output = try app.bind(name, interface, 3) });
             if (app.ready) try app.addSurface(&app.screens.items[app.screens.items.len - 1]);
             return;
         }
@@ -360,7 +360,7 @@ const App = struct {
             if (entry.format != Shader.format) continue;
             if (entry.modifier == Shader.implicit_modifier) implicit = true else try modifiers.append(arena.allocator(), entry.modifier);
         }
-        const source = try readFile(arena.allocator(), app.options.shader.?);
+        const source = if (app.options.shader) |path| try readFile(arena.allocator(), path) else @embedFile("life.frag");
         return .init(arena.allocator(), source, try openGpu(app.device), modifiers.items, implicit);
     }
 
@@ -419,7 +419,7 @@ const App = struct {
             try app.send(screen.surface, wire.wl_surface.req_destroy, &.{});
         }
         for (&screen.buffers) |*slot| try app.freeBuffer(slot);
-        screen.drawing.deinit();
+        screen.flowers.deinit();
         try app.send(screen.output, wire.wl_output.req_release, &.{});
     }
 
@@ -469,6 +469,7 @@ const App = struct {
                 .frame = @truncate(screen.pictures),
                 .seconds = start - app.started,
                 .pointer = pointer,
+                .hole = app.options.hole,
             });
             const fps: f64 = @floatFromInt(app.options.fps);
             const moved = shader.pointer >= 0 and !std.meta.eql(screen.pointer, screen.drawn_pointer);
@@ -476,7 +477,7 @@ const App = struct {
         } else next: {
             buffer.sync(.start);
             defer buffer.sync(.end);
-            break :next try screen.drawing.draw(.{
+            break :next try screen.flowers.draw(app.options, .{
                 .pixels = buffer.pixels,
                 .width = width,
                 .height = height,
@@ -706,7 +707,7 @@ fn seconds(clock: linux.clockid_t) f64 {
     return @as(f64, @floatFromInt(time.sec)) + @as(f64, @floatFromInt(time.nsec)) / std.time.ns_per_s;
 }
 
-/// `--stats`, and `--name value` for each of draw.zig's options.
+/// `--stats`, and `--name value` for each of Options.zig.
 fn parseArgs(args: []const [*:0]const u8, options: *Options, stats: *?Stats) !void {
     var i: usize = 0;
     next: while (i < args.len) : (i += 1) {
@@ -751,7 +752,7 @@ pub fn main(init: std.process.Init.Minimal) u8 {
         return 2;
     };
 
-    if (!gpu and options.shader != null) {
+    if (!gpu and (options.shader != null or options.preset == .life)) {
         // The same program, with the graphics driver's libraries, installed beside this one.
         var buf: [std.fs.max_path_bytes]u8 = undefined;
         const len = linux.readlink("/proc/self/exe", &buf, buf.len - "-shader".len - 1);
@@ -759,12 +760,8 @@ pub fn main(init: std.process.Init.Minimal) u8 {
             const path = std.fmt.bufPrintSentinel(buf[len..], "-shader", .{}, 0) catch unreachable;
             _ = linux.execve(buf[0 .. len + path.len :0], @ptrCast(init.args.vector.ptr), @ptrCast(init.environ.block.slice.ptr));
         }
-        std.log.err("--shader needs md-wallpaper-shader beside md-wallpaper: `make` builds it if the EGL, OpenGL ES and GBM headers are installed", .{});
+        std.log.err("life and --shader need md-wallpaper-shader beside md-wallpaper: `make` builds it if the EGL, OpenGL ES and GBM headers are installed. --preset flowers works without", .{});
         return 1;
-    }
-    if (gpu and options.shader == null) {
-        std.log.err("no --shader", .{});
-        return 2;
     }
 
     // Before the clocks start, and after the arguments, whose errors belong in the foreground.

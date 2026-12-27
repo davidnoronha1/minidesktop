@@ -6,6 +6,7 @@
 //!   uniform int frame;              pictures drawn before this one
 //!   uniform vec2 resolution;        of the screen, in pixels
 //!   uniform vec2 pointer;           where the mouse is, in pixels, or negative while it is elsewhere
+//!   uniform float hole;             the radius of the hole to make around it, in pixels, from --hole
 //!   uniform sampler2D previous;     the last picture, black in frame 0. Repeats past its edges.
 
 const std = @import("std");
@@ -25,6 +26,7 @@ time: c.GLint,
 frame: c.GLint,
 resolution: c.GLint,
 pointer: c.GLint,
+hole: c.GLint,
 moves: bool,
 
 pub const format = c.GBM_FORMAT_XRGB8888;
@@ -65,6 +67,7 @@ pub fn init(arena: std.mem.Allocator, source: [:0]const u8, device: linux.fd_t, 
         .frame = c.glGetUniformLocation(program, "frame"),
         .resolution = c.glGetUniformLocation(program, "resolution"),
         .pointer = c.glGetUniformLocation(program, "pointer"),
+        .hole = c.glGetUniformLocation(program, "hole"),
         .moves = undefined,
     };
     s.moves = s.time >= 0 or s.frame >= 0 or c.glGetUniformLocation(program, "previous") >= 0;
@@ -148,7 +151,7 @@ pub fn newTexture(s: Shader, width: u32, height: u32) !Texture {
     return t;
 }
 
-pub const Inputs = struct { width: u32, height: u32, frame: u31, seconds: f64, pointer: ?[2]f32 = null };
+pub const Inputs = struct { width: u32, height: u32, frame: u31, seconds: f64, pointer: ?[2]f32 = null, hole: u16 = 0 };
 
 pub fn draw(s: Shader, to: Texture, previous: ?Texture, in: Inputs) void {
     const width: f32 = @floatFromInt(in.width);
@@ -159,6 +162,7 @@ pub fn draw(s: Shader, to: Texture, previous: ?Texture, in: Inputs) void {
     c.glUniform1f(s.time, @floatCast(in.seconds));
     c.glUniform1i(s.frame, in.frame);
     c.glUniform2f(s.resolution, width, height);
+    c.glUniform1f(s.hole, @floatFromInt(in.hole));
     // OpenGL counts from the bottom.
     if (in.pointer) |at| c.glUniform2f(s.pointer, at[0], height - at[1]) else c.glUniform2f(s.pointer, -1, -1);
     c.glDrawArrays(c.GL_TRIANGLES, 0, 3);

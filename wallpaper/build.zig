@@ -40,6 +40,7 @@ fn program(b: *std.Build, name: []const u8, target: std.Build.ResolvedTarget, op
     if (gpu) {
         const headers = b.addTranslateC(.{ .root_source_file = b.path("src/gpu.h"), .target = target, .optimize = optimize });
         module.addImport("gpu", headers.createModule());
+        module.addAnonymousImport("life.frag", .{ .root_source_file = b.path("shaders/life.frag") });
         module.link_libc = true;
         for ([_][]const u8{ "EGL", "GLESv2", "gbm" }) |library| module.linkSystemLibrary(library, .{});
     }
