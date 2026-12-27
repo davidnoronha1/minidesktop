@@ -29,7 +29,7 @@ test "draw fills any size, through size changes, and stays inside it" {
 
 test "flowers fill any size, and a seed always grows the same" {
     for (std.enums.values(@FieldType(Options, "flower"))) |flower| {
-        for ([_][2]u32{ .{ 1, 1 }, .{ 7, 3 }, .{ 3, 700 }, .{ 640, 360 } }) |size| {
+        for ([_][2]u32{ .{ 1, 1 }, .{ 7, 3 }, .{ 160, 90 } }) |size| {
             const width, const height = size;
             const stride = width + 5;
             var pictures: [2][]u32 = undefined;

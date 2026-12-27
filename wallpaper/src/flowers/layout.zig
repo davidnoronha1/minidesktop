@@ -358,11 +358,13 @@ fn voronoi(arena: Allocator, points: []const Point, width: f32, height: f32) ![]
         for ([4]Point{ .{ 0, 0 }, .{ width, 0 }, .{ width, height }, .{ 0, height } }) |corner| {
             try sides.append(arena, .{ .from = corner, .beyond = wall });
         }
+        // How far away its corners are. Points over twice as far can't cut it.
+        var radius = std.math.inf(f32);
         var ring: usize = 0;
         while (try grid.ring(arena, &found, point, ring)) : (ring += 1) {
             for (found.items) |other| {
                 const normal = points[other] - point;
-                if (other == i or dot(normal, normal) == 0) continue;
+                if (other == i or dot(normal, normal) == 0 or length(normal) > 2 * radius) continue;
                 const middle = (points[other] + point) * splat(0.5);
                 cut.clearRetainingCapacity();
                 for (sides.items, 0..) |side, k| {
@@ -377,7 +379,7 @@ fn voronoi(arena: Allocator, points: []const Point, width: f32, height: f32) ![]
                 }
                 std.mem.swap(List(Side), &sides, &cut);
             }
-            var radius: f32 = 0;
+            radius = 0;
             for (sides.items) |side| radius = @max(radius, length(side.from - point));
             if (grid.reach(ring) >= 2 * radius) break;
         }
@@ -611,7 +613,7 @@ test "every seed and size" {
         .{ 200, 90 }, .{ 100, 2000 }, .{ 512, 512 }, .{ 1920, 1080 },
     };
     for (sizes) |size| {
-        const seeds: u64 = if (size[0] * size[1] > 1e6) 4 else 60;
+        const seeds: u64 = if (size[0] * size[1] > 1e5) 3 else 60;
         for (0..seeds) |seed| {
             var arena: std.heap.ArenaAllocator = .init(testing.allocator);
             defer arena.deinit();

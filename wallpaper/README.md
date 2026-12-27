@@ -23,7 +23,7 @@ niri, replace `swaybg` in `config.kdl` with
 ## Flowers
 
 `--preset flowers` fills the screen with vines, leaves and `--flower` peony, daisy, rose, tulip,
-bellflower or sunflower, or all of them `mixed`. It is a still picture: about 0.2 s to draw at 1080p,
+bellflower or sunflower, or all of them `mixed`. It is a still picture: about 0.05 s to draw at 1080p,
 then nothing. The vines and the first three flowers are from Lingdong Huang's sketch
 [ornalt](https://github.com/LingDong-/dither-sketches/blob/main/ornalt.dh).
 

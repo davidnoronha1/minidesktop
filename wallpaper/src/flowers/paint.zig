@@ -1,754 +1,273 @@
-//! Antialiased software painter for the flower preset.
+//! Antialiased software painter for the flowers preset.
 
 const std = @import("std");
 const Canvas = @import("../Canvas.zig");
-const types = @import("types.zig");
+const Point = @import("types.zig").Point;
 
-const Vec2 = struct { x: f64, y: f64 };
-
-const Edge = struct {
-    x0: f64,
-    y0: f64,
-    x1: f64,
-    y1: f64,
-    m: f64,
-};
-
-const Seg = struct {
-    x0: f64,
-    y0: f64,
-    x1: f64,
-    y1: f64,
-    sign: f64,
-};
-
-const StrokeSeg = struct {
-    ax: f64,
-    ay: f64,
-    dx: f64,
-    dy: f64,
-    len2: f64,
-    miny: f64,
-    maxy: f64,
-};
-
-const Scratch = struct {
-    a: std.ArrayList(Vec2) = .empty,
-    b: std.ArrayList(Vec2) = .empty,
-    edges: std.ArrayList(Edge) = .empty,
-    levels: std.ArrayList(f64) = .empty,
-    active: std.ArrayList(u32) = .empty,
-    cuts: std.ArrayList(f64) = .empty,
-    segs: std.ArrayList(Seg) = .empty,
-    active_segs: std.ArrayList(u32) = .empty,
-    rows: std.ArrayList(f64) = .empty,
-    delta: std.ArrayList(f64) = .empty,
-    stroke_segs: std.ArrayList(StrokeSeg) = .empty,
-};
+/// Pixels of a line worked out at once.
+const lanes = 8;
+const Lanes = @Vector(lanes, f32);
 
 pub const Painter = struct {
     canvas: Canvas,
+    /// Pixels per unit.
     scale: f32,
     arena: std.mem.Allocator,
-    scratch: Scratch = .{},
+    /// How much of each pixel around a shape it covers. All 0 between shapes.
+    cover: std.ArrayList(f32) = .empty,
 
     pub fn background(p: *Painter, color: u32) void {
-        const c = color & 0xffffff;
-        const h: usize = @intCast(p.canvas.height);
-        var y: usize = 0;
-        while (y < h) : (y += 1) @memset(p.canvas.row(y), c);
+        for (0..p.canvas.height) |y| @memset(p.canvas.row(y), color);
     }
 
-    pub fn fill(p: *Painter, outline: []const types.Point, color: u32) !void {
-        if (outline.len < 3) return;
-        const scale = @as(f64, p.scale);
-        if (!(scale > 0) or !std.math.isFinite(scale)) return;
-        const w: usize = @intCast(p.canvas.width);
-        const h: usize = @intCast(p.canvas.height);
-        if (w == 0 or h == 0) return;
-        const wf: f64 = @floatFromInt(w);
-        const hf: f64 = @floatFromInt(h);
-
-        var a = &p.scratch.a;
-        a.clearRetainingCapacity();
-        try a.ensureTotalCapacity(p.arena, outline.len);
-        var minx: f64 = std.math.inf(f64);
-        var maxx: f64 = -std.math.inf(f64);
-        var miny: f64 = std.math.inf(f64);
-        var maxy: f64 = -std.math.inf(f64);
-        for (outline) |pt| {
-            const x = @as(f64, pt[0]) * scale;
-            const y = @as(f64, pt[1]) * scale;
-            if (!std.math.isFinite(x) or !std.math.isFinite(y)) return;
-            a.appendAssumeCapacity(.{ .x = x, .y = y });
-            if (x < minx) minx = x;
-            if (x > maxx) maxx = x;
-            if (y < miny) miny = y;
-            if (y > maxy) maxy = y;
-        }
-        if (maxx <= 0 or minx >= wf or maxy <= 0 or miny >= hf) return;
-
-        var poly: []const Vec2 = a.items;
-        if (minx < 0 or maxx > wf or miny < 0 or maxy > hf) {
-            poly = try clipRect(p, wf, hf);
-            if (poly.len < 3) return;
-            minx = std.math.inf(f64);
-            maxx = -std.math.inf(f64);
-            miny = std.math.inf(f64);
-            maxy = -std.math.inf(f64);
-            for (poly) |v| {
-                if (v.x < minx) minx = v.x;
-                if (v.x > maxx) maxx = v.x;
-                if (v.y < miny) miny = v.y;
-                if (v.y > maxy) maxy = v.y;
-            }
-        }
-        if (maxx <= 0 or minx >= wf or maxy <= 0 or miny >= hf) return;
-
-        const col0 = toIndexFloor(minx, 0, w);
-        const col1 = toIndexCeil(maxx, 0, w);
-        const row0 = toIndexFloor(miny, 0, h);
-        const row1 = toIndexCeil(maxy, 0, h);
-        if (col0 >= col1 or row0 >= row1) return;
-
-        var edges = &p.scratch.edges;
-        edges.clearRetainingCapacity();
-        var levels = &p.scratch.levels;
-        levels.clearRetainingCapacity();
-        try levels.ensureTotalCapacity(p.arena, poly.len);
-        const n = poly.len;
-        for (poly, 0..) |v, i| {
-            levels.appendAssumeCapacity(v.y);
-            const q = poly[(i + 1) % n];
-            if (v.y == q.y) continue;
-            if (v.y < q.y) {
-                try edges.append(p.arena, .{
-                    .x0 = v.x,
-                    .y0 = v.y,
-                    .x1 = q.x,
-                    .y1 = q.y,
-                    .m = (q.x - v.x) / (q.y - v.y),
-                });
-            } else {
-                try edges.append(p.arena, .{
-                    .x0 = q.x,
-                    .y0 = q.y,
-                    .x1 = v.x,
-                    .y1 = v.y,
-                    .m = (v.x - q.x) / (v.y - q.y),
-                });
-            }
-        }
-        if (edges.items.len == 0) return;
-        std.mem.sort(f64, levels.items, {}, lessF64);
-        var lc: usize = 0;
-        for (levels.items) |y| {
-            if (lc == 0 or y != levels.items[lc - 1]) {
-                levels.items[lc] = y;
-                lc += 1;
-            }
-        }
-        levels.shrinkRetainingCapacity(lc);
-        if (lc < 2) return;
-        std.mem.sort(Edge, edges.items, {}, lessEdge);
-
-        const segs = &p.scratch.segs;
-        segs.clearRetainingCapacity();
-        const active = &p.scratch.active;
-        active.clearRetainingCapacity();
-        var cursor: usize = 0;
-        var li: usize = 0;
-        while (li + 1 < levels.items.len) : (li += 1) {
-            const ya = levels.items[li];
-            const yb = levels.items[li + 1];
-            if (!(yb > ya)) continue;
-            while (cursor < edges.items.len and edges.items[cursor].y0 <= ya) : (cursor += 1) {
-                try active.append(p.arena, @intCast(cursor));
-            }
-            var k: usize = 0;
-            for (active.items) |ei| {
-                if (edges.items[ei].y1 > ya) {
-                    active.items[k] = ei;
-                    k += 1;
+    /// Where the outline crosses itself, what is inside twice is outside.
+    pub fn fill(p: *Painter, outline: []const Point, color: u32) !void {
+        const box = try p.around(outline, 0) orelse return;
+        // Each edge adds to a pixel how much more of it than of the pixel before lies right of the
+        // edge, so that adding up a row from the left gives what is between the edges.
+        for (outline, 0..) |point, i| {
+            const a = box.place(p, point);
+            const b = box.place(p, outline[(i + 1) % outline.len]);
+            const top, const bottom, const sign: f32 = if (a[1] < b[1]) .{ a, b, 1 } else .{ b, a, -1 };
+            if (top[1] == bottom[1]) continue;
+            const slope = (bottom[0] - top[0]) / (bottom[1] - top[1]);
+            var y: usize = @floor(@max(0, top[1]));
+            while (y < box.height and float(y) < bottom[1]) : (y += 1) {
+                const from = @max(float(y), top[1]);
+                const to = @min(float(y + 1), bottom[1]);
+                const x0 = @max(0, top[0] + (from - top[1]) * slope);
+                const x1 = @max(0, top[0] + (to - top[1]) * slope);
+                const right = @max(x0, x1);
+                var left = @min(x0, x1);
+                var rest = (to - from) * sign;
+                const per_pixel = rest / (right - left);
+                var x: usize = @floor(left);
+                const row = box.row(p, y);
+                while (true) : (x += 1) {
+                    const end = @min(right, float(x + 1));
+                    const part = if (end == right) rest else (end - left) * per_pixel;
+                    const beyond = part * ((left + end) / 2 - float(x));
+                    row[x] += part - beyond;
+                    row[x + 1] += beyond;
+                    if (end == right) break;
+                    rest -= part;
+                    left = end;
                 }
             }
-            active.shrinkRetainingCapacity(k);
-            if (active.items.len < 2) continue;
-            try emitSlab(p, edges.items, active.items, ya, yb, segs);
         }
-        if (segs.items.len == 0) return;
-
-        var rows = &p.scratch.rows;
-        try rows.resize(p.arena, w);
-        var delta = &p.scratch.delta;
-        try delta.resize(p.arena, w + 1);
-        const active_segs = &p.scratch.active_segs;
-        active_segs.clearRetainingCapacity();
-        const c = color & 0xffffff;
-
-        var seg_cursor: usize = 0;
-        var y = row0;
-        while (y < row1) : (y += 1) {
-            const rs: f64 = @floatFromInt(y);
-            const re = rs + 1.0;
-            while (seg_cursor < segs.items.len and segs.items[seg_cursor].y0 < re) : (seg_cursor += 1) {
-                try active_segs.append(p.arena, @intCast(seg_cursor));
-            }
-            var k: usize = 0;
-            for (active_segs.items) |si| {
-                if (segs.items[si].y1 > rs) {
-                    active_segs.items[k] = si;
-                    k += 1;
-                }
-            }
-            active_segs.shrinkRetainingCapacity(k);
-            @memset(rows.items[col0..col1], 0);
-            @memset(delta.items[col0..col1], 0);
-
-            for (active_segs.items) |si| {
-                const s = &segs.items[si];
-                const t0 = @max(s.y0, rs);
-                const t1 = @min(s.y1, re);
-                if (!(t1 > t0)) continue;
-                const inv = 1.0 / (s.y1 - s.y0);
-                const xa = s.x0 + (s.x1 - s.x0) * ((t0 - s.y0) * inv);
-                const xb = s.x0 + (s.x1 - s.x0) * ((t1 - s.y0) * inv);
-                const dt = t1 - t0;
-                const min_x = @min(xa, xb);
-                const max_x = @max(xa, xb);
-
-                const full_idx = toIndexClamped(@ceil(max_x), col0, col1);
-                if (full_idx < col1) delta.items[full_idx] += s.sign * dt;
-
-                const p0 = toIndexClamped(@floor(min_x), col0, col1);
-                const p1 = toIndexClamped(@ceil(max_x), col0, col1);
-                var x_idx = p0;
-                while (x_idx < p1) : (x_idx += 1) {
-                    const xf: f64 = @floatFromInt(x_idx);
-                    rows.items[x_idx] += s.sign * dt * clampIntegral(xf + 1.0 - xa, xf + 1.0 - xb);
-                }
-            }
-
-            var full: f64 = 0;
-            const row = p.canvas.row(y);
-            var x_idx = col0;
-            while (x_idx < col1) : (x_idx += 1) {
-                full += delta.items[x_idx];
-                blendPixel(&row[x_idx], c, full + rows.items[x_idx]);
+        for (0..box.height) |y| {
+            var sum: f32 = 0;
+            for (box.row(p, y)) |*cover| {
+                sum += cover.*;
+                cover.* = @abs(sum - 2 * @round(sum / 2));
             }
         }
+        box.blend(p, color);
     }
 
-    pub fn stroke(p: *Painter, line: []const types.Point, closed: bool, width: f32, color: u32) !void {
-        if (line.len == 0) return;
-        const scale = @as(f64, p.scale);
-        if (!(scale > 0) or !std.math.isFinite(scale)) return;
-        if (!(width > 0) or !std.math.isFinite(width)) return;
-        const w: usize = @intCast(p.canvas.width);
-        const h: usize = @intCast(p.canvas.height);
-        if (w == 0 or h == 0) return;
-        const wf: f64 = @floatFromInt(w);
-        const hf: f64 = @floatFromInt(h);
-        const radius = @as(f64, width) * scale * 0.5;
-        if (!(radius > 0) or !std.math.isFinite(radius)) return;
-        const rmax = radius + 0.5;
-        const cap = @min(1.0, 2.0 * radius);
-
-        const pts = &p.scratch.a;
-        pts.clearRetainingCapacity();
-        try pts.ensureTotalCapacity(p.arena, line.len);
-        var minx: f64 = std.math.inf(f64);
-        var maxx: f64 = -std.math.inf(f64);
-        var miny: f64 = std.math.inf(f64);
-        var maxy: f64 = -std.math.inf(f64);
-        for (line) |pt| {
-            const x = @as(f64, pt[0]) * scale;
-            const y = @as(f64, pt[1]) * scale;
-            if (!std.math.isFinite(x) or !std.math.isFinite(y)) return;
-            pts.appendAssumeCapacity(.{ .x = x, .y = y });
-            if (x < minx) minx = x;
-            if (x > maxx) maxx = x;
-            if (y < miny) miny = y;
-            if (y > maxy) maxy = y;
-        }
-        if (maxx + rmax < 0 or minx - rmax > wf or maxy + rmax < 0 or miny - rmax > hf) return;
-
-        const segs = &p.scratch.stroke_segs;
-        segs.clearRetainingCapacity();
-        const n = pts.items.len;
-        if (n == 1) {
-            const q = pts.items[0];
-            try segs.append(p.arena, .{ .ax = q.x, .ay = q.y, .dx = 0, .dy = 0, .len2 = 0, .miny = q.y, .maxy = q.y });
-        } else {
-            var i: usize = 0;
-            while (i + 1 < n) : (i += 1) try appendStrokeSeg(p, pts.items[i], pts.items[i + 1], segs);
-            if (closed) try appendStrokeSeg(p, pts.items[n - 1], pts.items[0], segs);
-        }
-        if (segs.items.len == 0) return;
-
-        const col0 = toIndexFloor(minx - rmax - 1.0, 0, w);
-        const col1 = toIndexCeil(maxx + rmax + 1.0, 0, w);
-        const row0 = toIndexFloor(miny - rmax - 1.0, 0, h);
-        const row1 = toIndexCeil(maxy + rmax + 1.0, 0, h);
-        if (col0 >= col1 or row0 >= row1) return;
-
-        var rows = &p.scratch.rows;
-        try rows.resize(p.arena, w);
-        const c = color & 0xffffff;
-
-        var y = row0;
-        while (y < row1) : (y += 1) {
-            const yc: f64 = @as(f64, @floatFromInt(y)) + 0.5;
-            @memset(rows.items[col0..col1], 0);
-            for (segs.items) |s| {
-                if (yc < s.miny - rmax or yc > s.maxy + rmax) continue;
-                var xlo: f64 = undefined;
-                var xhi: f64 = undefined;
-                if (@abs(s.dy) <= 1e-12) {
-                    const bx = s.ax + s.dx;
-                    xlo = @min(s.ax, bx) - rmax;
-                    xhi = @max(s.ax, bx) + rmax;
-                } else {
-                    var t0 = ((yc - rmax) - s.ay) / s.dy;
-                    var t1 = ((yc + rmax) - s.ay) / s.dy;
-                    if (t0 > t1) std.mem.swap(f64, &t0, &t1);
-                    t0 = @max(0.0, t0);
-                    t1 = @min(1.0, t1);
-                    if (!(t1 >= t0)) continue;
-                    const x0 = s.ax + s.dx * t0;
-                    const x1 = s.ax + s.dx * t1;
-                    xlo = @min(x0, x1) - rmax;
-                    xhi = @max(x0, x1) + rmax;
-                }
-                const lo = toIndexClamped(@floor(xlo - 0.5), col0, col1);
-                const hi = toIndexClamped(@ceil(xhi + 0.5), col0, col1);
-                var x = lo;
-                while (x < hi) : (x += 1) {
-                    const xc: f64 = @as(f64, @floatFromInt(x)) + 0.5;
-                    const wx = xc - s.ax;
-                    const wy = yc - s.ay;
-                    var d2: f64 = undefined;
-                    if (s.len2 > 0) {
-                        var t = (wx * s.dx + wy * s.dy) / s.len2;
-                        if (t < 0) t = 0 else if (t > 1) t = 1;
-                        const ex = xc - (s.ax + s.dx * t);
-                        const ey = yc - (s.ay + s.dy * t);
-                        d2 = ex * ex + ey * ey;
-                    } else {
-                        d2 = wx * wx + wy * wy;
-                    }
-                    if (d2 < rmax * rmax) {
-                        const cov = @min(cap, rmax - @sqrt(d2));
-                        if (cov > rows.items[x]) rows.items[x] = cov;
-                    }
+    /// With round ends and corners.
+    pub fn stroke(p: *Painter, line: []const Point, closed: bool, width: f32, color: u32) !void {
+        const reach = width * p.scale / 2 + 0.5;
+        const box = try p.around(line, reach) orelse return;
+        // Lines thinner than a pixel never cover all of one.
+        const most = @min(1, reach * 2 - 1);
+        for (line, 0..) |point, i| {
+            if (i + 1 == line.len and !closed and i > 0) break;
+            const a = box.place(p, point);
+            const b = box.place(p, line[(i + 1) % line.len]);
+            const along = b - a;
+            const size = @reduce(.Add, along * along);
+            const inverse = if (size > 0) 1 / size else 0;
+            const low = @min(a, b) - splat(reach);
+            const high = @max(a, b) + splat(reach + 1);
+            for (clamp(low[1], box.height)..clamp(high[1], box.height)) |y| {
+                const down = float(y) + 0.5 - a[1];
+                const row = box.row(p, y);
+                var x = clamp(low[0], box.width);
+                while (float(x) < high[0]) : (x += lanes) {
+                    const cover: *[lanes]f32 = row[x..][0..lanes];
+                    const across = all(float(x) + 0.5 - a[0]) + std.simd.iota(f32, lanes);
+                    const t = @min(all(1), @max(all(0), (across * all(along[0]) + all(down * along[1])) * all(inverse)));
+                    const dx = across - all(along[0]) * t;
+                    const dy = all(down) - all(along[1]) * t;
+                    cover.* = @max(@as(Lanes, cover.*), @min(all(most), all(reach) - @sqrt(dx * dx + dy * dy)));
                 }
             }
-            const row = p.canvas.row(y);
-            var x = col0;
-            while (x < col1) : (x += 1) {
-                const cov = rows.items[x];
-                if (cov > 0) blendPixel(&row[x], c, cov);
-            }
+        }
+        box.blend(p, color);
+    }
+
+    /// The pixels up to `margin` from the points, or null if none are on the canvas.
+    fn around(p: *Painter, points: []const Point, margin: f32) !?Box {
+        if (points.len == 0) return null;
+        var low = points[0];
+        var high = points[0];
+        for (points) |point| {
+            low = @min(low, point);
+            high = @max(high, point);
+        }
+        low = @floor(low * splat(p.scale) - splat(margin));
+        high = @ceil(high * splat(p.scale) + splat(margin));
+        const size: Point = .{ float(p.canvas.width), float(p.canvas.height) };
+        if (@reduce(.Or, high <= splat(0)) or @reduce(.Or, low >= size)) return null;
+        // Rows off the canvas are left out. Columns can't be: what they cover counts from the left.
+        const top = @max(0, low[1]);
+        const box: Box = .{
+            .origin = .{ low[0], top },
+            // Room for the last lanes of a row.
+            .width = @trunc(high[0] - low[0] + 2 * lanes),
+            .height = @trunc(@min(high[1], size[1]) - top),
+        };
+        const count = box.width * box.height;
+        if (count > p.cover.items.len) try p.cover.appendNTimes(p.arena, 0, count - p.cover.items.len);
+        return box;
+    }
+};
+
+const Box = struct {
+    origin: Point,
+    width: usize,
+    height: usize,
+
+    fn row(box: Box, p: *Painter, y: usize) []f32 {
+        return p.cover.items[y * box.width ..][0..box.width];
+    }
+
+    fn place(box: Box, p: *Painter, point: Point) Point {
+        return point * splat(p.scale) - box.origin;
+    }
+
+    fn blend(box: Box, p: *Painter, color: u32) void {
+        const skipped = clamp(-box.origin[0], box.width);
+        const left = clamp(box.origin[0], p.canvas.width);
+        const top: usize = @trunc(box.origin[1]);
+        for (0..box.height) |y| {
+            const covers = box.row(p, y);
+            const pixels = p.canvas.row(top + y)[left..];
+            const count = @min(pixels.len, box.width - skipped);
+            for (pixels[0..count], covers[skipped..][0..count]) |*pixel, cover| pixel.* = mix(pixel.*, color, cover);
+            @memset(covers, 0);
         }
     }
 };
 
-fn appendStrokeSeg(p: *Painter, a: Vec2, b: Vec2, segs: *std.ArrayList(StrokeSeg)) !void {
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    try segs.append(p.arena, .{
-        .ax = a.x,
-        .ay = a.y,
-        .dx = dx,
-        .dy = dy,
-        .len2 = dx * dx + dy * dy,
-        .miny = @min(a.y, b.y),
-        .maxy = @max(a.y, b.y),
-    });
-}
-
-fn clipRect(p: *Painter, w: f64, h: f64) ![]const Vec2 {
-    var src: []const Vec2 = p.scratch.a.items;
-    const dsts = [2]*std.ArrayList(Vec2){ &p.scratch.b, &p.scratch.a };
-    const specs = [4]struct { axis: u1, bound: f64, ge: bool }{
-        .{ .axis = 0, .bound = 0, .ge = true },
-        .{ .axis = 0, .bound = w, .ge = false },
-        .{ .axis = 1, .bound = 0, .ge = true },
-        .{ .axis = 1, .bound = h, .ge = false },
-    };
-    for (specs, 0..) |spec, i| {
-        try clipHalf(p.arena, src, dsts[i % 2], spec.axis, spec.bound, spec.ge);
-        src = dsts[i % 2].items;
-        if (src.len == 0) return src;
+fn mix(under: u32, over: u32, cover: f32) u32 {
+    const part: u32 = @trunc(cover * 255 + 0.5);
+    if (part == 0) return under;
+    if (part == 255) return over;
+    var mixed: u32 = 0;
+    for ([_]u5{ 0, 8, 16 }) |shift| {
+        const channel = (over >> shift & 0xff) * part + (under >> shift & 0xff) * (255 - part);
+        mixed |= (channel + 127) / 255 << shift;
     }
-    return src;
+    return mixed;
 }
 
-fn clipHalf(arena: std.mem.Allocator, src: []const Vec2, dst: *std.ArrayList(Vec2), axis: u1, bound: f64, ge: bool) !void {
-    dst.clearRetainingCapacity();
-    if (src.len == 0) return;
-    var prev = src[src.len - 1];
-    var pv = if (axis == 0) prev.x else prev.y;
-    var prev_in = if (ge) pv >= bound else pv <= bound;
-    for (src) |cur| {
-        const cv = if (axis == 0) cur.x else cur.y;
-        const cur_in = if (ge) cv >= bound else cv <= bound;
-        if (cur_in != prev_in) {
-            const denom = cv - pv;
-            if (denom != 0) {
-                var t = (bound - pv) / denom;
-                if (t < 0) t = 0 else if (t > 1) t = 1;
-                var q = Vec2{
-                    .x = prev.x + (cur.x - prev.x) * t,
-                    .y = prev.y + (cur.y - prev.y) * t,
-                };
-                if (axis == 0) q.x = bound else q.y = bound;
-                try dst.append(arena, q);
-            }
-        }
-        if (cur_in) try dst.append(arena, cur);
-        prev = cur;
-        pv = cv;
-        prev_in = cur_in;
-    }
+fn clamp(v: f32, most: usize) usize {
+    return @trunc(std.math.clamp(v, 0, float(most)));
 }
 
-fn emitSlab(p: *Painter, edges: []const Edge, active: []u32, ya: f64, yb: f64, segs: *std.ArrayList(Seg)) !void {
-    const cuts = &p.scratch.cuts;
-    cuts.clearRetainingCapacity();
-    for (0..active.len) |i| {
-        const e1 = &edges[active[i]];
-        const a0 = evalEdge(e1, ya);
-        const a1 = evalEdge(e1, yb);
-        for (i + 1..active.len) |j| {
-            const e2 = &edges[active[j]];
-            const d0 = a0 - evalEdge(e2, ya);
-            const d1 = a1 - evalEdge(e2, yb);
-            if ((d0 > 0 and d1 < 0) or (d0 < 0 and d1 > 0)) {
-                const t = d0 / (d0 - d1);
-                const yc = ya + (yb - ya) * t;
-                if (yc > ya and yc < yb) try cuts.append(p.arena, yc);
-            }
-        }
-    }
-    if (cuts.items.len == 0) {
-        try emitPairs(p, edges, active, ya, yb, segs);
-        return;
-    }
-    std.mem.sort(f64, cuts.items, {}, lessF64);
-    var prev = ya;
-    for (cuts.items) |cut| {
-        if (!(cut > prev)) continue;
-        try emitPairs(p, edges, active, prev, cut, segs);
-        prev = cut;
-    }
-    if (yb > prev) try emitPairs(p, edges, active, prev, yb, segs);
+fn splat(v: f32) Point {
+    return @splat(v);
 }
 
-fn emitPairs(p: *Painter, edges: []const Edge, active: []u32, ya: f64, yb: f64, segs: *std.ArrayList(Seg)) !void {
-    const mid = ya + (yb - ya) * 0.5;
-    const ctx = SortCtx{ .edges = edges, .mid = mid };
-    std.mem.sort(u32, active, ctx, lessActive);
-    var i: usize = 0;
-    while (i + 1 < active.len) : (i += 2) {
-        const el = &edges[active[i]];
-        const er = &edges[active[i + 1]];
-        try segs.append(p.arena, .{ .x0 = evalEdge(el, ya), .y0 = ya, .x1 = evalEdge(el, yb), .y1 = yb, .sign = 1.0 });
-        try segs.append(p.arena, .{ .x0 = evalEdge(er, ya), .y0 = ya, .x1 = evalEdge(er, yb), .y1 = yb, .sign = -1.0 });
-    }
+fn all(v: f32) Lanes {
+    return @splat(v);
 }
 
-const SortCtx = struct { edges: []const Edge, mid: f64 };
-
-inline fn evalEdge(e: *const Edge, y: f64) f64 {
-    return e.x0 + e.m * (y - e.y0);
-}
-
-fn lessActive(ctx: SortCtx, a: u32, b: u32) bool {
-    const xa = evalEdge(&ctx.edges[a], ctx.mid);
-    const xb = evalEdge(&ctx.edges[b], ctx.mid);
-    if (xa < xb) return true;
-    if (xa > xb) return false;
-    return a < b;
-}
-
-fn lessF64(_: void, a: f64, b: f64) bool {
-    return a < b;
-}
-
-fn lessEdge(_: void, a: Edge, b: Edge) bool {
-    return a.y0 < b.y0;
-}
-
-inline fn F(u: f64) f64 {
-    if (u <= 0) return 0;
-    if (u >= 1) return u - 0.5;
-    return 0.5 * u * u;
-}
-
-inline fn clampIntegral(ua: f64, ub: f64) f64 {
-    const du = ub - ua;
-    if (@abs(du) < 1e-12) {
-        const u = 0.5 * (ua + ub);
-        if (u <= 0) return 0;
-        if (u >= 1) return 1;
-        return u;
-    }
-    var v = (F(ub) - F(ua)) / du;
-    if (v < 0) v = 0 else if (v > 1) v = 1;
-    return v;
-}
-
-fn toIndexFloor(v: f64, lo: usize, hi: usize) usize {
-    return toIndexClamped(@floor(v), lo, hi);
-}
-
-fn toIndexCeil(v: f64, lo: usize, hi: usize) usize {
-    return toIndexClamped(@ceil(v), lo, hi);
-}
-
-inline fn toIndexClamped(v: f64, lo: usize, hi: usize) usize {
-    if (!(v > @as(f64, @floatFromInt(lo)))) return lo;
-    if (v >= @as(f64, @floatFromInt(hi))) return hi;
-    return @intFromFloat(v);
-}
-
-inline fn blendPixel(pixel: *u32, color: u32, coverage: f64) void {
-    if (!(coverage > 0)) return;
-    if (coverage >= 1.0) {
-        pixel.* = color;
-        return;
-    }
-    const a: u32 = @intFromFloat(coverage * 255.0 + 0.5);
-    if (a == 0) return;
-    if (a >= 255) {
-        pixel.* = color;
-        return;
-    }
-    const inv: u32 = 255 - a;
-    const dst = pixel.*;
-    const r = (((color >> 16) & 0xff) * a + ((dst >> 16) & 0xff) * inv + 127) / 255;
-    const g = (((color >> 8) & 0xff) * a + ((dst >> 8) & 0xff) * inv + 127) / 255;
-    const b = ((color & 0xff) * a + (dst & 0xff) * inv + 127) / 255;
-    pixel.* = (r << 16) | (g << 8) | b;
+fn float(n: usize) f32 {
+    return @floatFromInt(n);
 }
 
 const testing = std.testing;
-const guard_color = 0xdeadbeef;
 
+/// A black canvas with room around it that nothing may paint on.
 const TestCanvas = struct {
-    pixels: []u32,
-    stride: u32,
+    const size = 32;
+    const stride = size + 3;
+    const untouched = 0xdeadbeef;
 
-    fn init(alloc: std.mem.Allocator, w: u32, h: u32, pad: u32, guard_row: bool) !TestCanvas {
-        const stride = w + pad;
-        const rows = h + @as(u32, @intFromBool(guard_row));
-        const pixels = try alloc.alloc(u32, @as(usize, stride) * rows);
-        @memset(pixels, guard_color);
-        return .{ .pixels = pixels, .stride = stride };
-    }
+    arena: std.heap.ArenaAllocator = .init(testing.allocator),
+    pixels: [stride * (size + 1)]u32 = @splat(untouched),
 
-    fn deinit(self: *TestCanvas, alloc: std.mem.Allocator) void {
-        alloc.free(self.pixels);
-    }
-
-    fn canvas(self: *TestCanvas, w: u32, h: u32) Canvas {
-        return .{
-            .pixels = self.pixels[0 .. @as(usize, self.stride) * h],
-            .width = w,
-            .height = h,
-            .stride = self.stride,
-            .seconds = 0,
+    fn painter(t: *TestCanvas) Painter {
+        var p: Painter = .{
+            .canvas = .{ .pixels = t.pixels[0 .. stride * size], .width = size, .height = size, .stride = stride, .seconds = 0 },
+            .scale = 1,
+            .arena = t.arena.allocator(),
         };
+        p.background(0);
+        return p;
     }
 
-    fn checkGuards(self: *TestCanvas, w: u32, h: u32, guard_row: bool) !void {
-        const stride: usize = self.stride;
-        for (0..@as(usize, @intCast(h))) |y| {
-            const row = self.pixels[y * stride ..][0..stride];
-            for (row[@intCast(w)..]) |v| try testing.expectEqual(guard_color, v);
-        }
-        if (guard_row) {
-            const row = self.pixels[h * stride ..][0..stride];
-            for (row) |v| try testing.expectEqual(guard_color, v);
-        }
+    /// How many pixels are painted white, counting parts.
+    fn painted(t: *TestCanvas) f32 {
+        var sum: f32 = 0;
+        for (0..size) |y| for (t.pixels[y * stride ..][0..size]) |pixel| {
+            sum += float(pixel & 0xff) / 255;
+        };
+        return sum;
     }
 };
 
-fn setup(w: u32, h: u32, pad: u32, guard_row: bool, arena: *std.heap.ArenaAllocator, tc: *TestCanvas) !Painter {
-    tc.* = try TestCanvas.init(testing.allocator, w, h, pad, guard_row);
-    return .{ .canvas = tc.canvas(w, h), .scale = 1, .arena = arena.allocator() };
-}
-
-test "guards untouched and pixel format at varied sizes with fixed seed" {
-    var prng = std.Random.DefaultPrng.init(0x5EED);
-    var rng = prng.random();
-    const sizes = [_][2]u32{ .{ 1, 1 }, .{ 2, 1 }, .{ 1, 3 }, .{ 7, 5 }, .{ 64, 48 } };
-    for (sizes) |size| {
-        const w = size[0];
-        const h = size[1];
-        var arena = std.heap.ArenaAllocator.init(testing.allocator);
-        defer arena.deinit();
-        var tc: TestCanvas = undefined;
-        var p = try setup(w, h, 3, true, &arena, &tc);
-        defer tc.deinit(testing.allocator);
-        p.background(0x102030);
-        var pts: [8]types.Point = undefined;
-        for (0..64) |_| {
-            const n = rng.uintLessThan(usize, 8);
-            for (0..n) |i| {
-                const x = (rng.float(f32) * 2.0 - 0.5) * @as(f32, @floatFromInt(w));
-                const y = (rng.float(f32) * 2.0 - 0.5) * @as(f32, @floatFromInt(h));
-                pts[i] = .{ x, y };
-            }
-            const color: u32 = rng.int(u32) & 0xffffff;
-            if (rng.boolean()) {
-                try p.fill(pts[0..n], color);
-            } else {
-                try p.stroke(pts[0..n], rng.boolean(), rng.float(f32) * 4.0, color);
-            }
-        }
-        for (0..@as(usize, @intCast(h))) |y| {
-            for (p.canvas.row(y)) |v| try testing.expect(v <= 0xffffff);
-        }
-        try tc.checkGuards(w, h, true);
+test "shapes off the edges stay on the canvas" {
+    var t: TestCanvas = .{};
+    defer t.arena.deinit();
+    var p = t.painter();
+    var prng: std.Random.DefaultPrng = .init(0x5EED);
+    const random = prng.random();
+    for (0..500) |_| {
+        var points: [8]Point = undefined;
+        for (&points) |*point| point.* = .{ random.float(f32) * 96 - 32, random.float(f32) * 96 - 32 };
+        const line = points[0..random.uintAtMost(usize, points.len)];
+        try p.fill(line, random.int(u24));
+        try p.stroke(line, random.boolean(), random.float(f32) * 6, random.int(u24));
     }
+    for (t.pixels, 0..) |pixel, i| {
+        const inside = i % TestCanvas.stride < TestCanvas.size and i / TestCanvas.stride < TestCanvas.size;
+        try testing.expect(if (inside) pixel <= 0xffffff else pixel == TestCanvas.untouched);
+    }
+    for (p.cover.items) |cover| try testing.expectEqual(0, cover);
 }
 
-test "fractional square has exact coverage" {
-    const w = 5;
-    const h = 5;
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    var tc: TestCanvas = undefined;
-    var p = try setup(w, h, 2, true, &arena, &tc);
-    defer tc.deinit(testing.allocator);
+test "a fill covers its exact area" {
+    var t: TestCanvas = .{};
+    defer t.arena.deinit();
+    var p = t.painter();
+    // Half off the left and the top.
+    try p.fill(&.{ .{ -9, -9 }, .{ 2.5, -9 }, .{ 2.5, 1.5 }, .{ -9, 1.5 } }, 0xffffff);
+    for ([_][4]u32{ .{ 0xffffff, 0xffffff, 0x808080, 0 }, .{ 0x808080, 0x808080, 0x404040, 0 } }, 0..) |row, y| {
+        try testing.expectEqualSlices(u32, &row, p.canvas.row(y)[0..4]);
+    }
+
+    var prng: std.Random.DefaultPrng = .init(0x5EED);
+    const random = prng.random();
+    for (0..200) |_| {
+        var points: [3]Point = undefined;
+        for (&points) |*point| point.* = .{ random.float(f32) * 32, random.float(f32) * 32 };
+        const a = points[1] - points[0];
+        const b = points[2] - points[0];
+        p.background(0);
+        try p.fill(&points, 0xffffff);
+        try testing.expectApproxEqAbs(@abs(a[0] * b[1] - a[1] * b[0]) / 2, t.painted(), 0.1);
+    }
+
+    // What is inside twice is outside.
     p.background(0);
-    const sq = [_]types.Point{
-        .{ 0.25, 0.25 }, .{ 2.75, 0.25 }, .{ 2.75, 2.75 }, .{ 0.25, 2.75 },
-    };
-    try p.fill(&sq, 0xffffff);
-    const cov = [3]f64{ 0.75, 1.0, 0.75 };
-    for (0..3) |y| {
-        for (0..3) |x| {
-            const area = cov[x] * cov[y];
-            const a: u32 = @intFromFloat(area * 255.0 + 0.5);
-            const expected = (a << 16) | (a << 8) | a;
-            try testing.expectEqual(expected, p.canvas.row(y)[x]);
-        }
-    }
-    for (0..3) |i| {
-        try testing.expectEqual(@as(u32, 0), p.canvas.row(i)[3]);
-        try testing.expectEqual(@as(u32, 0), p.canvas.row(3)[i]);
-    }
-    try tc.checkGuards(w, h, true);
+    try p.fill(&.{ .{ 0, 0 }, .{ 20, 0 }, .{ 20, 20 }, .{ 10, 20 }, .{ 10, 10 }, .{ 30, 10 }, .{ 30, 30 }, .{ 0, 30 } }, 0xffffff);
+    try testing.expectEqual(0, p.canvas.row(15)[15]);
+    try testing.expectEqual(0xffffff, p.canvas.row(5)[5]);
 }
 
-test "stroke line has the right width" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    var tc: TestCanvas = undefined;
-    var p = try setup(12, 9, 2, true, &arena, &tc);
-    defer tc.deinit(testing.allocator);
-    p.background(0);
-    const line = [_]types.Point{ .{ 1.0, 4.0 }, .{ 11.0, 4.0 } };
-    try p.stroke(&line, false, 2.0, 0xffffff);
-    for (2..10) |x| {
-        try testing.expectEqual(@as(u32, 0), p.canvas.row(2)[x]);
-        try testing.expectEqual(@as(u32, 0xffffff), p.canvas.row(3)[x]);
-        try testing.expectEqual(@as(u32, 0xffffff), p.canvas.row(4)[x]);
-        try testing.expectEqual(@as(u32, 0), p.canvas.row(5)[x]);
+test "a stroke has its width, once where it overlaps" {
+    var t: TestCanvas = .{};
+    defer t.arena.deinit();
+    var p = t.painter();
+    for ([_]f32{ 0.5, 1, 2, 5 }) |width| {
+        p.background(0);
+        try p.stroke(&.{ .{ 4, 16 }, .{ 28, 16 }, .{ 4, 16 } }, true, width, 0xffffff);
+        var sum: f32 = 0;
+        for (0..TestCanvas.size) |y| sum += float(p.canvas.row(y)[15] & 0xff) / 255;
+        try testing.expectApproxEqAbs(width, sum, 0.01);
     }
-    var sum: u32 = 0;
-    for (0..9) |y| sum += (p.canvas.row(y)[6] >> 16) & 0xff;
-    try testing.expectEqual(@as(u32, 2 * 255), sum);
-    try tc.checkGuards(12, 9, true);
-}
-
-test "self-overlapping stroke blends once and is uniform" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    var tc1: TestCanvas = undefined;
-    var p1 = try setup(16, 12, 1, true, &arena, &tc1);
-    defer tc1.deinit(testing.allocator);
-    var tc2: TestCanvas = undefined;
-    var p2 = try setup(16, 12, 1, true, &arena, &tc2);
-    defer tc2.deinit(testing.allocator);
-    p1.background(0);
-    p2.background(0);
-    const once = [_]types.Point{ .{ 2.0, 5.0 }, .{ 14.0, 5.0 } };
-    const twice = [_]types.Point{ .{ 2.0, 5.0 }, .{ 14.0, 5.0 }, .{ 2.0, 5.0 } };
-    try p1.stroke(&once, false, 1.0, 0xffffff);
-    try p2.stroke(&twice, false, 1.0, 0xffffff);
-    for (0..12) |y| {
-        for (0..16) |x| try testing.expectEqual(p1.canvas.row(y)[x], p2.canvas.row(y)[x]);
-    }
-    try testing.expectEqual(@as(u32, 0x808080), p1.canvas.row(4)[8]);
-    try testing.expectEqual(@as(u32, 0x808080), p1.canvas.row(5)[8]);
-}
-
-test "empty, one point, far away and clipped shapes are fine" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    var tc: TestCanvas = undefined;
-    var p = try setup(8, 8, 3, true, &arena, &tc);
-    defer tc.deinit(testing.allocator);
-    p.background(0x000000);
-    try p.fill(&.{}, 0xff0000);
-    try p.fill(&.{.{ 1, 1 }}, 0xff0000);
-    try p.fill(&.{ .{ 1, 1 }, .{ 2, 2 } }, 0xff0000);
-    try p.stroke(&.{}, false, 2, 0xff0000);
-    try p.stroke(&.{}, true, 2, 0xff0000);
-    const far_sq = [_]types.Point{
-        .{ 1e6, 1e6 }, .{ 1e6 + 2.0, 1e6 }, .{ 1e6 + 2.0, 1e6 + 2.0 }, .{ 1e6, 1e6 + 2.0 },
-    };
-    try p.fill(&far_sq, 0xff0000);
-    const far_line = [_]types.Point{ .{ -1e5, -1e5 }, .{ -1e5 + 3.0, -1e5 + 3.0 } };
-    try p.stroke(&far_line, false, 2, 0xff0000);
-    for (0..8) |y| for (0..8) |x| try testing.expectEqual(@as(u32, 0), p.canvas.row(y)[x]);
-
-    const dot = [_]types.Point{.{ 4.0, 4.0 }};
-    try p.stroke(&dot, false, 2.0, 0xffffff);
-    var lit: usize = 0;
-    for (0..8) |y| for (0..8) |x| {
-        const v = p.canvas.row(y)[x];
-        try testing.expect(v <= 0xffffff);
-        if (v != 0) lit += 1;
-    };
-    try testing.expect(lit > 0);
-
-    const out_sq = [_]types.Point{
-        .{ -1.5, -1.5 }, .{ 2.5, -1.5 }, .{ 2.5, 2.5 }, .{ -1.5, 2.5 },
-    };
-    var arena2 = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena2.deinit();
-    var tc2: TestCanvas = undefined;
-    var p2 = try setup(4, 4, 1, true, &arena2, &tc2);
-    defer tc2.deinit(testing.allocator);
-    p2.background(0);
-    try p2.fill(&out_sq, 0xffffff);
-    try testing.expectEqual(@as(u32, 0xffffff), p2.canvas.row(0)[0]);
-    try testing.expectEqual(@as(u32, 0xffffff), p2.canvas.row(1)[1]);
-    try testing.expectEqual(@as(u32, 0x404040), p2.canvas.row(2)[2]);
-    try testing.expectEqual(@as(u32, 0), p2.canvas.row(3)[3]);
-    try tc2.checkGuards(4, 4, true);
-}
-
-test "even-odd fill handles a self-intersecting outline" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    var tc: TestCanvas = undefined;
-    var p = try setup(4, 4, 1, true, &arena, &tc);
-    defer tc.deinit(testing.allocator);
-    p.background(0);
-    const bow = [_]types.Point{
-        .{ 0, 0 }, .{ 4, 4 }, .{ 0, 4 }, .{ 4, 0 },
-    };
-    try p.fill(&bow, 0xffffff);
-    var total: usize = 0;
-    for (0..4) |y| {
-        for (p.canvas.row(y)) |v| total += (v >> 16) & 0xff;
-    }
-    const expected: usize = @intFromFloat(8.0 * 255.0);
-    try testing.expect(@abs(@as(isize, @intCast(total)) - @as(isize, @intCast(expected))) <= 8);
 }
