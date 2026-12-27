@@ -5,7 +5,7 @@
 //!   uniform float time;             seconds since the start
 //!   uniform int frame;              pictures drawn before this one
 //!   uniform vec2 resolution;        of the screen, in pixels
-//!   uniform sampler2D previous;     the last picture, black in frame 0
+//!   uniform sampler2D previous;     the last picture, black in frame 0. Repeats past its edges.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -14,8 +14,10 @@ const Shader = @This();
 
 gbm: *c.gbm_device,
 egl: c.EGLDisplay,
-/// The memory layouts to choose from.
+/// The memory layouts the driver may choose from.
 modifiers: []const u64,
+/// Whether the driver may also use one that it doesn't name.
+implicit: bool,
 /// An extension, which the libraries don't export.
 imageToTexture: *const fn (c.GLenum, c.EGLImage) callconv(.c) void,
 time: c.GLint,
@@ -24,12 +26,14 @@ resolution: c.GLint,
 moves: bool,
 
 pub const format = c.GBM_FORMAT_XRGB8888;
+/// In place of a modifier: a layout only the driver knows, which it recognises in the compositor.
+pub const implicit_modifier: u64 = (1 << 56) - 1;
 
 /// One triangle that covers the screen.
 const vertex = "void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0, 1); }";
 
-/// `device` is the compositor's GPU, and `modifiers` the memory layouts it can show.
-pub fn init(arena: std.mem.Allocator, source: [:0]const u8, device: linux.fd_t, modifiers: []const u64) !Shader {
+/// `device` is the compositor's GPU, and `modifiers` and `implicit` the memory layouts it can show.
+pub fn init(arena: std.mem.Allocator, source: [:0]const u8, device: linux.fd_t, modifiers: []const u64, implicit: bool) !Shader {
     const gbm = c.gbm_create_device(device) orelse return error.NoGbm;
     const egl = c.eglGetPlatformDisplay(c.EGL_PLATFORM_GBM_KHR, gbm, null);
     if (c.eglInitialize(egl, null, null) == 0) return error.NoEgl;
@@ -47,16 +51,13 @@ pub fn init(arena: std.mem.Allocator, source: [:0]const u8, device: linux.fd_t, 
     c.glGetProgramiv(program, c.GL_LINK_STATUS, &linked);
     if (linked == 0) return error.ShaderDoesNotLink;
     c.glUseProgram(program);
+    c.glReleaseShaderCompiler();
 
-    // Ones in several parts would need more code to pass on.
-    var simple: std.ArrayList(u64) = .empty;
-    for (modifiers) |modifier| {
-        if (c.gbm_device_get_format_modifier_plane_count(gbm, format, modifier) == 1) try simple.append(arena, modifier);
-    }
     var s: Shader = .{
         .gbm = gbm,
         .egl = egl,
-        .modifiers = simple.items,
+        .modifiers = modifiers,
+        .implicit = implicit,
         .imageToTexture = @ptrCast(c.eglGetProcAddress("glEGLImageTargetTexture2DOES") orelse return error.NoDmabufs),
         .time = c.glGetUniformLocation(program, "time"),
         .frame = c.glGetUniformLocation(program, "frame"),
@@ -84,36 +85,53 @@ fn compile(program: c.GLuint, kind: c.GLenum, source: [*c]const u8) !void {
 /// The memory of one picture.
 pub const Texture = struct {
     bo: *c.gbm_bo,
-    fd: linux.fd_t,
-    stride: u32,
     modifier: u64,
+    /// The parts it is in: compressed layouts have the pixels in one, and what is compressed in others.
+    planes: usize,
+    fds: [4]linux.fd_t = @splat(-1),
+    offsets: [4]u32 = @splat(0),
+    strides: [4]u32 = @splat(0),
     texture: c.GLuint = 0,
     framebuffer: c.GLuint = 0,
 
     pub fn deinit(t: Texture) void {
         c.glDeleteFramebuffers(1, &t.framebuffer);
         c.glDeleteTextures(1, &t.texture);
-        _ = linux.close(t.fd);
+        for (t.fds[0..t.planes]) |fd| _ = linux.close(fd);
         c.gbm_bo_destroy(t.bo);
     }
 };
 
 pub fn newTexture(s: Shader, width: u32, height: u32) !Texture {
-    const bo = c.gbm_bo_create_with_modifiers2(s.gbm, width, height, format, s.modifiers.ptr, @intCast(s.modifiers.len), c.GBM_BO_USE_RENDERING) orelse return error.OutOfGpuMemory;
-    var t: Texture = .{ .bo = bo, .fd = c.gbm_bo_get_fd(bo), .stride = c.gbm_bo_get_stride(bo), .modifier = c.gbm_bo_get_modifier(bo) };
+    var modifier: u64 = undefined;
+    const bo = if (c.gbm_bo_create_with_modifiers2(s.gbm, width, height, format, s.modifiers.ptr, @intCast(s.modifiers.len), c.GBM_BO_USE_RENDERING)) |bo| bo: {
+        modifier = c.gbm_bo_get_modifier(bo);
+        break :bo bo;
+    } else bo: {
+        // Older drivers have no modifiers.
+        modifier = implicit_modifier;
+        if (!s.implicit) return error.NoCommonMemoryLayout;
+        break :bo c.gbm_bo_create(s.gbm, width, height, format, c.GBM_BO_USE_RENDERING) orelse return error.OutOfGpuMemory;
+    };
+    var t: Texture = .{ .bo = bo, .modifier = modifier, .planes = @intCast(c.gbm_bo_get_plane_count(bo)) };
     errdefer t.deinit();
 
-    const image = c.eglCreateImage(s.egl, null, c.EGL_LINUX_DMA_BUF_EXT, null, &[_]c.EGLAttrib{
-        c.EGL_WIDTH,                          width,
-        c.EGL_HEIGHT,                         height,
-        c.EGL_LINUX_DRM_FOURCC_EXT,           format,
-        c.EGL_DMA_BUF_PLANE0_FD_EXT,          t.fd,
-        c.EGL_DMA_BUF_PLANE0_OFFSET_EXT,      0,
-        c.EGL_DMA_BUF_PLANE0_PITCH_EXT,       t.stride,
-        c.EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, @as(u32, @truncate(t.modifier)),
-        c.EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT, @as(u32, @truncate(t.modifier >> 32)),
-        c.EGL_NONE,
-    }) orelse return error.GpuRefusedMemory;
+    var attributes: [6 + 4 * 10 + 1]c.EGLAttrib = undefined;
+    var list: std.ArrayList(c.EGLAttrib) = .initBuffer(&attributes);
+    list.appendSliceAssumeCapacity(&.{ c.EGL_WIDTH, width, c.EGL_HEIGHT, height, c.EGL_LINUX_DRM_FOURCC_EXT, format });
+    // The offset and the pitch are numbered after the descriptor, and the modifier's high half after the low.
+    const fd_names = [4]c.EGLAttrib{ c.EGL_DMA_BUF_PLANE0_FD_EXT, c.EGL_DMA_BUF_PLANE1_FD_EXT, c.EGL_DMA_BUF_PLANE2_FD_EXT, c.EGL_DMA_BUF_PLANE3_FD_EXT };
+    const modifier_names = [4]c.EGLAttrib{ c.EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT, c.EGL_DMA_BUF_PLANE1_MODIFIER_LO_EXT, c.EGL_DMA_BUF_PLANE2_MODIFIER_LO_EXT, c.EGL_DMA_BUF_PLANE3_MODIFIER_LO_EXT };
+    for (fd_names[0..t.planes], modifier_names[0..t.planes], 0..) |fd, low, i| {
+        const plane: c_int = @intCast(i);
+        t.fds[i] = c.gbm_bo_get_fd_for_plane(bo, plane);
+        t.offsets[i] = c.gbm_bo_get_offset(bo, plane);
+        t.strides[i] = c.gbm_bo_get_stride_for_plane(bo, plane);
+        list.appendSliceAssumeCapacity(&.{ fd, t.fds[i], fd + 1, t.offsets[i], fd + 2, t.strides[i] });
+        if (modifier != implicit_modifier) list.appendSliceAssumeCapacity(&.{ low, @as(u32, @truncate(modifier)), low + 1, @as(u32, @truncate(modifier >> 32)) });
+    }
+    list.appendAssumeCapacity(c.EGL_NONE);
+    const image = c.eglCreateImage(s.egl, null, c.EGL_LINUX_DMA_BUF_EXT, null, &attributes) orelse return error.GpuRefusedMemory;
     defer _ = c.eglDestroyImage(s.egl, image);
 
     c.glGenTextures(1, &t.texture);
@@ -135,6 +153,9 @@ pub fn draw(s: Shader, to: Texture, previous: ?Texture, width: u32, height: u32,
     c.glUniform1i(s.frame, frame);
     c.glUniform2f(s.resolution, @floatFromInt(width), @floatFromInt(height));
     c.glDrawArrays(c.GL_TRIANGLES, 0, 3);
-    // NVIDIA's driver doesn't make the compositor wait for the picture to be done.
-    c.glFinish();
+    // Waits until the picture is done, as not every driver makes the compositor wait for that. With
+    // a fence the program sleeps meanwhile. glFinish, for drivers without, may keep a CPU core busy.
+    const done = c.eglCreateSync(s.egl, c.EGL_SYNC_FENCE, null);
+    if (c.eglClientWaitSync(s.egl, done, c.EGL_SYNC_FLUSH_COMMANDS_BIT, c.EGL_FOREVER) != c.EGL_CONDITION_SATISFIED) c.glFinish();
+    _ = c.eglDestroySync(s.egl, done);
 }

@@ -188,6 +188,10 @@ const App = struct {
                     return error.Unsupported;
                 }
             }
+            if (gpu and app.dmabuf == 0) {
+                std.log.err("the compositor has no zwp_linux_dmabuf_v1 version 4, which --shader needs", .{});
+                return error.Unsupported;
+            }
             app.announced = 0;
             app.ready = true;
             for (app.screens.items) |*screen| try app.addSurface(screen);
@@ -240,7 +244,7 @@ const App = struct {
             return;
         }
         if (gpu and std.mem.eql(u8, interface, "zwp_linux_dmabuf_v1")) {
-            if (version < 4) return error.OldCompositor;
+            if (version < 4) return;
             app.dmabuf = try app.bind(name, interface, 4);
             app.feedback = app.newId();
             const req_get_default_feedback = 2;
@@ -277,11 +281,13 @@ const App = struct {
         const table = try std.posix.mmap(null, app.formats_size, .{ .READ = true }, .{ .TYPE = .PRIVATE }, app.formats, 0);
         defer std.posix.munmap(table);
         var modifiers: std.ArrayList(u64) = .empty;
+        var implicit = false;
         for (std.mem.bytesAsSlice(Format, table)) |entry| {
-            if (entry.format == Shader.format) try modifiers.append(arena.allocator(), entry.modifier);
+            if (entry.format != Shader.format) continue;
+            if (entry.modifier == Shader.implicit_modifier) implicit = true else try modifiers.append(arena.allocator(), entry.modifier);
         }
         const source = try readFile(arena.allocator(), app.options.shader.?);
-        return .init(arena.allocator(), source, try openGpu(app.device), modifiers.items);
+        return .init(arena.allocator(), source, try openGpu(app.device), modifiers.items, implicit);
     }
 
     fn outputEvent(screen: *Screen, opcode: u16, args: *wire.Reader) !void {
@@ -424,7 +430,7 @@ const App = struct {
             if (app.makeDmabuf(memory, size)) |fd| {
                 buffer.dmabuf = fd;
                 // Modifier 0: rows of pixels, not tiles.
-                buffer.params = try app.shareDmabuf(fd, width, height, stride * 4, 0);
+                buffer.params = try app.shareDmabuf(&.{fd}, &.{0}, &.{stride * 4}, width, height, 0);
                 return buffer;
             }
             app.dmabuf = 0;
@@ -440,24 +446,27 @@ const App = struct {
 
     fn newTexture(app: *App, width: u32, height: u32) !Buffer {
         const texture = try app.shader.?.newTexture(width, height);
+        const n = texture.planes;
         return .{
-            .params = try app.shareDmabuf(texture.fd, width, height, texture.stride, texture.modifier),
+            .params = try app.shareDmabuf(texture.fds[0..n], texture.offsets[0..n], texture.strides[0..n], width, height, texture.modifier),
             .pixels = &.{},
             .texture = texture,
             .width = width,
             .height = height,
-            .stride = texture.stride / 4,
+            .stride = 0,
         };
     }
 
     /// Asks the compositor to accept it, and returns the request.
-    fn shareDmabuf(app: *App, fd: linux.fd_t, width: u32, height: u32, stride: u32, modifier: u64) !u32 {
+    fn shareDmabuf(app: *App, fds: []const linux.fd_t, offsets: []const u32, strides: []const u32, width: u32, height: u32, modifier: u64) !u32 {
         const params = wire.zwp_linux_buffer_params_v1;
         const xrgb8888 = std.mem.readInt(u32, "XR24", .little);
         const id = app.newId();
         try app.send(app.dmabuf, wire.zwp_linux_dmabuf_v1.req_create_params, &.{id});
-        try app.sendFd(fd);
-        try app.send(id, params.req_add, &.{ 0, 0, stride, @truncate(modifier >> 32), @truncate(modifier) });
+        for (fds, offsets, strides, 0..) |fd, offset, stride, plane| {
+            try app.sendFd(fd);
+            try app.send(id, params.req_add, &.{ @intCast(plane), offset, stride, @truncate(modifier >> 32), @truncate(modifier) });
+        }
         try app.send(id, params.req_create, &.{ width, height, xrgb8888, 0 });
         return id;
     }
@@ -541,21 +550,25 @@ const App = struct {
     }
 };
 
-/// The GPU with this device number.
+/// The GPU with this device number, which may be of either of its two nodes. Everyone may draw with
+/// the render node. The card node also controls the screens, so only for a GPU without the other.
 fn openGpu(device: u64) !linux.fd_t {
-    for (128..192) |minor| {
-        var buf: [32]u8 = undefined;
-        const path = try std.fmt.bufPrintSentinel(&buf, "/dev/dri/renderD{d}", .{minor}, 0);
+    // As the kernel's new_encode_dev and glibc's makedev have it.
+    const major = (device >> 8 & 0xfff) | (device >> 32 & 0xfffff000);
+    const minor = (device & 0xff) | (device >> 12 & 0xffffff00);
+    for ([_][]const u8{ "renderD", "card" }) |node| for (0..256) |n| {
+        var buf: [80]u8 = undefined;
+        const same = try std.fmt.bufPrintSentinel(&buf, "/sys/dev/char/{d}:{d}/device/drm/{s}{d}", .{ major, minor, node, n }, 0);
+        if (linux.errno(linux.access(same, linux.F_OK)) != .SUCCESS) continue;
+        const path = try std.fmt.bufPrintSentinel(&buf, "/dev/dri/{s}{d}", .{ node, n }, 0);
         const rc = linux.open(path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
         if (linux.errno(rc) != .SUCCESS) continue;
-        const fd: linux.fd_t = @intCast(rc);
-        var stat: linux.Statx = undefined;
-        if (linux.errno(linux.statx(fd, "", linux.AT.EMPTY_PATH, .{}, &stat)) == .SUCCESS) {
-            const major = 226;
-            if (stat.rdev_major == major and device == (major << 8 | (minor & 0xff))) return fd;
-        }
-        _ = linux.close(fd);
-    }
+        // A card opened while the compositor is away would keep the screens from it.
+        const drop_master = linux.IOCTL.IO('d', 0x1f);
+        if (node[0] == 'c') _ = linux.ioctl(@intCast(rc), drop_master, 0);
+        return @intCast(rc);
+    };
+    std.log.err("can't open the compositor's GPU, device {d}:{d}", .{ major, minor });
     return error.NoGpu;
 }
 

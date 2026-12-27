@@ -47,7 +47,7 @@ Declare only the uniforms you use: without `time`, `frame` and `previous` it is 
 [shaders/life.frag](shaders/life.frag) is Life, which reads its cells back from `previous`.
 
 This runs a second program, `md-wallpaper-shader`, because it needs the graphics driver, which takes
-about 90 MB of memory on NVIDIA. `make` builds it if the headers of EGL, OpenGL ES and GBM are
+about 40 MB of memory on NVIDIA, and 90 MB the first time it compiles a shader. `make` builds it if the headers of EGL, OpenGL ES and GBM are
 installed (on Void `libglvnd-devel` and `libgbm-devel`). It draws on the GPU the compositor uses, with
 `linux-dmabuf` version 4. [src/Shader.zig](src/Shader.zig) is all of the OpenGL.
 
@@ -88,3 +88,16 @@ A moving picture is drawn into memory that the GPU reads directly (a dmabuf made
 `/dev/udmabuf`), so the compositor copies nothing. That needs access to `/dev/udmabuf`, usually by
 being in the `kvm` group. Without it, or if the GPU refuses the memory, it looks the same but the
 compositor copies every picture: niri then took about 45% at 144 pictures/s.
+
+The same with `--shader shaders/life.frag`, measured on another day, so compare it with the CPU rows here:
+
+| Cells | Pictures/s | On the | md-wallpaper | niri |
+|---|---|---|---|---|
+| 4 px | 30 | CPU | 3% | 3% |
+| 4 px | 30 | GPU | 0.7% | 2% |
+| 4 px | 144 | CPU | 13% | 15% |
+| 4 px | 144 | GPU | 3% | 14% |
+| 1 px | 144 | CPU | 34% | 11% |
+| 1 px | 144 | GPU | 2% | 15% |
+
+The graphics card, an NVIDIA RTX 3050 Ti, drew 3 to 4 W more with the shader.
