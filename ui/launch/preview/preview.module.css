@@ -769,3 +769,40 @@
   font-variant-numeric: tabular-nums;
   opacity: 0.78;
 }
+
+.clipboardText,
+.clipboardStatus {
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+}
+.clipboardText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.clipboardImage {
+  min-height: 0;
+  width: 100%;
+  flex: 1;
+  object-fit: contain;
+}
+.clipboardFiles {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  overflow-x: auto;
+  flex: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--md-line) 75%, transparent);
+  background: color-mix(in srgb, var(--md-panel) 92%, var(--md-canvas));
+}
+.clipboardFileBody {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.clipboardFileBody > .pane {
+  border-left: 0;
+}

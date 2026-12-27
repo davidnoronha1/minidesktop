@@ -23,6 +23,7 @@ import {
   FolderCog,
   FolderDown,
   Globe,
+  Layers,
   Presentation,
   Search,
   Sparkles,
@@ -37,6 +38,7 @@ export const modeIcons = {
   files: <FileText />,
   math: <Calculator />,
   web: <Search />,
+  windows: <Layers />,
 };
 
 type IconComp = typeof FileText;
@@ -207,6 +209,28 @@ export function AppIcon({ id, host }: { id: string; host: Host<"apps.icons"> }) 
   const url = icons.value[id];
   if (url === undefined) return null;
   return url ? <img src={url} alt="" /> : <AppWindow />;
+}
+
+/** By window `appId`; undefined until asked for, null without one. */
+const windowIcons = signal<Record<string, string | null>>({});
+let wantedWindowIcons: string[] = [];
+
+function wantWindowIcon(appId: string, host: Host<"windows.icons">) {
+  if (appId in windowIcons.peek() || wantedWindowIcons.includes(appId)) return;
+  if (wantedWindowIcons.push(appId) > 1) return;
+  queueMicrotask(async () => {
+    const ids = wantedWindowIcons;
+    wantedWindowIcons = [];
+    const found = await host("windows.icons", { ids }).catch(() => ({}) as Record<string, string>);
+    windowIcons.value = { ...windowIcons.peek(), ...Object.fromEntries(ids.map((id) => [id, found[id] ?? null])) };
+  });
+}
+
+export function WindowIcon({ appId, host }: { appId: string; host: Host<"windows.icons"> }) {
+  useLayoutEffect(() => wantWindowIcon(appId, host), [appId]);
+  const url = windowIcons.value[appId];
+  if (url === undefined) return null;
+  return url ? <img src={url} alt="" /> : <Layers />;
 }
 
 /** Cached freedesktop thumbnails keyed by absolute path; undefined until checked, null if none. */

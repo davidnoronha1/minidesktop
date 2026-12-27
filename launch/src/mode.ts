@@ -28,11 +28,11 @@ export interface Item {
   /** The mode's own icon if left out. */
   icon?: ComponentChildren;
   /** Optional typed metadata for rich preview panes. */
-  meta?: FileItemMeta;
+  meta?: FileItemMeta | { kind: "clipboard"; id: string; mime?: string };
   /** From `score`. */
   score: number;
   /** For Enter, then for Ctrl+Enter. */
-  actions: [Action, Action?];
+  actions: [] | [Action, Action?];
 }
 
 /** Puts the items of all modes in one order: answers, then matches, then fallbacks. */
@@ -72,6 +72,8 @@ export interface Mode<Needs extends HostFunction = never, Data = void> {
   icon: ComponentChildren;
   /** Text starting with this goes only to this mode, without the prefix. */
   prefix?: string;
+  /** Activate a mode even when its prefix is entered without a trailing space. */
+  activateOnPrefix?: boolean;
   /** Shown only when no other mode found a real match, unless its prefix was typed. */
   fallback?: boolean;
   /** For text without the prefix: null if it is nothing for this mode. Runs at every key press, so

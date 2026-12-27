@@ -2,7 +2,7 @@
 
 import { signal } from "@aerogel/ui/signals";
 import { Flex, Kbd, Text } from "@radix-ui/themes";
-import { render } from "preact";
+import { Fragment, render } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { Search, Sparkles } from "lucide-preact";
 import { copyText } from "../../md-shared/ui/clipboard";
@@ -12,6 +12,7 @@ import { modes } from "../../launch/src/modes";
 import { getAiModel, setAiModel } from "../../launch/src/modes/ai";
 import { matchMentionPrefix } from "../../launch/src/modes/mentions";
 import { createRouter, type Row } from "../../launch/src/router";
+import { ClipboardPreview } from "./preview/ClipboardPreview";
 import { FilePreview } from "./preview/FilePreview";
 import styles from "./launch.module.css";
 import "../widget.css";
@@ -138,8 +139,8 @@ function resetAi() {
 
 function syncAiPreview(nextRows: Row[]) {
   const hasAi = nextRows.some((r) => r.mode.id === "ai");
-  const raw = input.peek().trim();
-  const query = raw.startsWith("@ai ") ? raw.slice(4).trim() : raw;
+  const raw = input.peek();
+  const query = raw.startsWith("@ai ") ? raw.slice(4).trim() : raw.trim();
   if (!hasAi || query.length < 2) {
     if (aiQuery.peek() || aiStatus.peek() !== "idle") resetAi();
     return;
@@ -296,8 +297,67 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
+function modeAccentKey(row: Row): string {
+  return row.mode.id === "mentions" && row.id !== "unknown" ? row.id : row.mode.id;
+}
+
+function rowTypeLabel(row: Row): string | null {
+  switch (row.mode.id) {
+    case "windows": return "Window";
+    case "apps": return "App";
+    case "files": return row.meta?.kind === "file" && row.meta.fileKind === "directory" ? "Folder" : "File";
+    case "clipboard": return "Clip";
+    case "math": return "Calc";
+    case "bangs": return "Site";
+    case "ai": return "AI";
+    case "web": return "Web";
+    default: return null;
+  }
+}
+
+interface RowGroup {
+  modeId: string;
+  name: string;
+  startIndex: number;
+}
+
+/** Groups visible rows when there are 2+ modes arranged in contiguous runs. */
+function computeGroups(visible: Row[]): Map<number, RowGroup> {
+  const headers = new Map<number, RowGroup>();
+  if (visible.length < 2) return headers;
+  const seen = new Set<string>();
+  const runs: RowGroup[] = [];
+  for (let i = 0; i < visible.length; i++) {
+    const mode = visible[i].mode;
+    const prev = runs[runs.length - 1];
+    if (prev && prev.modeId === mode.id) continue;
+    // If a mode repeats after another mode, results are interleaved — skip headers
+    // and let per-row icons and type labels distinguish them without clutter.
+    if (seen.has(mode.id)) return new Map();
+    seen.add(mode.id);
+    runs.push({ modeId: mode.id, name: mode.name, startIndex: i });
+  }
+  if (runs.length < 2) return headers;
+  for (const run of runs) headers.set(run.startIndex, run);
+  return headers;
+}
+
+function GroupHeader({ group }: { group: RowGroup }) {
+  return (
+    <div
+      role="presentation"
+      class={styles.groupHeader}
+      data-mode={group.modeId}
+    >
+      <span class={styles.groupLabel}>{group.name}</span>
+    </div>
+  );
+}
+
 function ResultRow({ row, id }: { row: Row; id: string }) {
   const active = row.key === selected.value;
+  const accent = modeAccentKey(row);
+  const badge = rowTypeLabel(row);
   const element = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (active) element.current?.scrollIntoView({ block: "nearest" });
@@ -308,6 +368,8 @@ function ResultRow({ row, id }: { row: Row; id: string }) {
       id={id}
       role="option"
       aria-selected={active}
+      data-mode={accent}
+      data-result-mode={row.mode.id}
       class={`md-selectable ${styles.row}`}
       // Not mouseenter: that also happens when rows move under a pointer that rests.
       onPointerMove={() => active || select(row.key, true)}
@@ -324,6 +386,11 @@ function ResultRow({ row, id }: { row: Row; id: string }) {
           {row.subtitle}
         </Text>
       </span>
+      {badge && (
+        <span data-kind-badge="true" class={styles.kindBadge}>
+          {badge}
+        </span>
+      )}
     </div>
   );
 }
@@ -333,7 +400,12 @@ function Footer() {
   const row = rows.value.find((r) => r.key === selected.value);
   return (
     <>
-      <Text size="1" color="gray">{row?.mode.name}</Text>
+      {row && (
+        <span class={styles.footerMode} data-mode={modeAccentKey(row)}>
+          {row.mode.icon && <span class={styles.footerModeIcon} aria-hidden="true">{row.mode.icon}</span>}
+          <span>{row.mode.name}</span>
+        </span>
+      )}
       <Flex gap="3" ml="auto">
         {row?.actions.map((action, i) => action && (
           <Text key={i} size="1" color="gray">
@@ -350,12 +422,17 @@ const Launcher = () => {
   const currentFileMeta = activeRow?.meta?.kind === "file" ? activeRow.meta : null;
   if (!typing.value) lastFileMeta = currentFileMeta;
   const fileMeta = typing.value ? lastFileMeta : currentFileMeta;
+  const clipboardMeta = activeRow?.meta?.kind === "clipboard" ? activeRow.meta : null;
+  const hasPreview = !!(clipboardMeta || fileMeta);
   const mention = matchMentionPrefix(input.value, modes);
   const leadingSpaces = mention ? (/^\s*/.exec(input.value)?.[0] ?? "") : "";
+  const visibleRows = rows.value.filter((row) => !(aiQuery.value && row.mode.id === "ai"));
+  const groups = computeGroups(visibleRows);
+  const activeIndex = visibleRows.findIndex((row) => row.key === selected.value);
 
   return (
     <div
-      class={fileMeta ? `${styles.panel} ${styles.panelWide}` : styles.panel}
+      class={hasPreview ? `${styles.panel} ${styles.panelWide}` : styles.panel}
       onKeyDown={onKeyDown}
     >
       <div class={styles.inputWrap}>
@@ -384,7 +461,7 @@ const Launcher = () => {
             role="combobox"
             aria-expanded="true"
             aria-controls="results"
-            aria-activedescendant={`row-${rows.value.findIndex((row) => row.key === selected.value)}`}
+            aria-activedescendant={activeIndex >= 0 ? `row-${activeIndex}` : undefined}
             value={input.value}
             onInput={(e) => type(e.currentTarget.value, true)}
           />
@@ -395,14 +472,18 @@ const Launcher = () => {
           </span>
         )}
       </div>
-      <div class={fileMeta ? styles.split : styles.single}>
+      <div class={hasPreview ? styles.split : styles.single}>
         <div class={styles.resultsCol}>
           <div id="results" role="listbox" class={styles.list}>
-            {rows.value
-              .filter((row) => !(aiQuery.value && row.mode.id === "ai"))
-              .map((row, i) => (
-                <ResultRow key={row.key} id={`row-${i}`} row={row} />
-              ))}
+            {visibleRows.map((row, i) => {
+              const group = groups.get(i);
+              return (
+                <Fragment key={row.key}>
+                  {group && <GroupHeader group={group} />}
+                  <ResultRow id={`row-${i}`} row={row} />
+                </Fragment>
+              );
+            })}
           </div>
           {aiQuery.value && (
             <div class={styles.aiCard}>
@@ -444,7 +525,9 @@ const Launcher = () => {
             </div>
           )}
         </div>
-        {fileMeta && (
+        {clipboardMeta ? (
+          <ClipboardPreview key={clipboardMeta.id} id={clipboardMeta.id} mime={clipboardMeta.mime} host={host} />
+        ) : fileMeta && (
           <FilePreview
             meta={fileMeta}
             host={host}
@@ -471,5 +554,9 @@ function App() {
 
 window.addEventListener("blur", () => window.close());
 
-type("");
 render(<App />, document.getElementById("app")!);
+
+void host("clipboard.initial", {}).catch(() => "").then((query) => {
+  const keepExact = modes.some((m) => m.activateOnPrefix && m.prefix?.trimEnd() === query);
+  if (!input.peek()) type(query && !keepExact ? `${query} ` : query);
+});

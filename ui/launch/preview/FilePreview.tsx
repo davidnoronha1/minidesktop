@@ -15,6 +15,8 @@ interface Props {
   /** True right after typing finished (already debounced), so preview loads without extra wait. */
   immediate?: boolean;
   onOpen: () => void;
+  /** Called if the initial `fs_preview` request fails (used by clipboard fallback). */
+  onUnavailable?: () => void;
 }
 
 interface LoadedPreview {
@@ -78,7 +80,7 @@ async function ensureRenderer(name: string, loaded: LoadedPreview): Promise<void
   }
 }
 
-function inferKindFromName(name: string, entryKind: string): string {
+export function inferKindFromName(name: string, entryKind = "file"): string {
   if (entryKind === "directory") return "directory";
   const dot = name.lastIndexOf(".");
   const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
@@ -186,7 +188,7 @@ function ImagePreview({ url, name, header }: { url: string; name: string; header
   );
 }
 
-export function FilePreview({ meta, host, paused = false, immediate = false, onOpen }: Props) {
+export function FilePreview({ meta, host, paused = false, immediate = false, onOpen, onUnavailable }: Props) {
   const [preview, setPreview] = useState<LoadedPreview | null>(null);
   const [error, setError] = useState("");
   const [updating, setUpdating] = useState(false);
@@ -253,6 +255,10 @@ export function FilePreview({ meta, host, paused = false, immediate = false, onO
       } catch (e) {
         grants.release(grantedToken);
         if (!cancelled) {
+          if (!loadedPathRef.current && onUnavailable) {
+            onUnavailable();
+            return;
+          }
           setError((e as Error).message || "Could not preview file");
           setUpdating(false);
         }
@@ -263,7 +269,7 @@ export function FilePreview({ meta, host, paused = false, immediate = false, onO
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [meta.path, meta.name, meta.mtimeMs, paused, immediate, host, grants]);
+  }, [meta.path, meta.name, meta.mtimeMs, paused, immediate, host, grants, onUnavailable]);
 
   if (meta.fileKind === "directory") {
     return (

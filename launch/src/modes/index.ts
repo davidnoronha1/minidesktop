@@ -4,11 +4,13 @@ import type { AnyMode } from "../mode";
 import { ai } from "./ai";
 import { apps } from "./apps";
 import { bangs } from "./bangs";
+import { clipboard } from "./clipboard";
 import { files } from "./files";
 import { math } from "./math";
 import { createMentionsMode } from "./mentions";
 import { web } from "./web";
+import { windows } from "./windows";
 
-const coreModes: AnyMode[] = [bangs, math, files, apps, ai, web];
+const coreModes: AnyMode[] = [bangs, math, files, clipboard, windows, apps, ai, web];
 export const mentions = createMentionsMode(coreModes);
 export const modes: AnyMode[] = [mentions, ...coreModes];

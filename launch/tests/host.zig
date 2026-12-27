@@ -30,3 +30,20 @@ test "freedesktop thumbnail URI encoding and MD5 hash" {
     const key = try @import("md-shared").thumbnails.thumbnailKey(testing.allocator, "/home/david/Downloads/pan.jpg");
     try testing.expectEqualStrings("12c49e5bea0f26f972df87dfa914441c", &key);
 }
+
+test "recognizes empty cliphist database errors" {
+    const ClipboardCap = @import("../src/clipboard.zig").ClipboardCap;
+    try testing.expect(ClipboardCap.isEmptyHistoryError("please store something first\n"));
+    try testing.expect(ClipboardCap.isEmptyHistoryError("opening db: please store something first\n"));
+    try testing.expect(!ClipboardCap.isEmptyHistoryError("permission denied\n"));
+}
+
+test "detects text/uri-list clipboard entries" {
+    const ClipboardCap = @import("../src/clipboard.zig").ClipboardCap;
+    try testing.expect(ClipboardCap.isUriList("file:///home/david/Videos/demo.mp4\r\n"));
+    try testing.expect(ClipboardCap.isUriList("# comment\nfile:///a.png\nfile:///b.mp4\n"));
+    try testing.expect(!ClipboardCap.isUriList(""));
+    try testing.expect(!ClipboardCap.isUriList("# comment only\n"));
+    try testing.expect(!ClipboardCap.isUriList("see file:///a.mp4\n"));
+    try testing.expect(!ClipboardCap.isUriList("https://example.com/a.mp4\n"));
+}

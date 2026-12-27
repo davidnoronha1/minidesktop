@@ -14,8 +14,13 @@ export interface Route {
   query: string;
 }
 
+function matchesPrefix(mode: AnyMode, input: string): boolean {
+  return !!mode.prefix && (input.startsWith(mode.prefix) ||
+    (!!mode.activateOnPrefix && input === mode.prefix.trimEnd()));
+}
+
 function claimOf(mode: AnyMode, input: string): Claim | null {
-  if (mode.prefix && input.startsWith(mode.prefix)) return { query: input.slice(mode.prefix.length).trim(), exclusive: true };
+  if (mode.prefix && matchesPrefix(mode, input)) return { query: input.slice(mode.prefix.length).trim(), exclusive: true };
   if (mode.claim) return mode.claim(input);
   return mode.prefix ? null : { query: input };
 }
@@ -74,7 +79,7 @@ export function createRouter(modes: readonly AnyMode[], host: Host, show: (rows:
       /** Each mode's items, kept apart so that a late answer can still change what is shown. */
       const items = new Map<AnyMode, Item[]>();
       /** A mode asked for by its prefix answers alone, so the gate leaves it out of account. */
-      const asked = new Set(routes.filter(({ mode }) => mode.prefix && input.startsWith(mode.prefix)).map(({ mode }) => mode));
+      const asked = new Set(routes.filter(({ mode }) => matchesPrefix(mode, input)).map(({ mode }) => mode));
       /** The rows to show now: fallback modes only while no other mode has a real match. */
       const visible = () => {
         const found = routes.some(({ mode }) => !mode.fallback && (items.get(mode) ?? []).some((item) => item.score >= matched));

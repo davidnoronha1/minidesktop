@@ -10,6 +10,7 @@ import http.server
 import threading
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -24,8 +25,11 @@ from headless_daemon import Page, check, env, run, tmp, wait_until  # noqa: E402
 BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "zig-out/bin/md-launch").resolve()
 SHOTS = os.environ.get("MD_LAUNCH_SHOTS")
 STARTED = tmp / "started"  # What the stand-in programs were run with, a line each.
-SELECTED = "document.querySelector('[role=option][aria-selected=true]')?.textContent ?? ''"
-TITLES = "[...document.querySelectorAll('[role=option]')].map(e => e.textContent)"
+ROW_TEXT = "e => { const c = e.cloneNode(true); c.querySelectorAll('[data-kind-badge]').forEach(n => n.remove()); return c.textContent; }"
+SELECTED = f"(() => {{ const e = document.querySelector('[role=option][aria-selected=true]'); return e ? ({ROW_TEXT})(e) : ''; }})()"
+TITLES = f"[...document.querySelectorAll('[role=option]')].map({ROW_TEXT})"
+BADGES = "[...document.querySelectorAll('[role=option] [data-kind-badge]')].map(e => e.textContent)"
+HEADERS = "[...document.querySelectorAll('[role=presentation][data-mode]')].map(e => e.dataset.mode)"
 
 
 def set_up_programs():
@@ -38,9 +42,30 @@ def set_up_programs():
     for name in ("xdg-open", "fake-editor", "foot"):
         (programs / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {STARTED}\n')
         (programs / name).chmod(0o755)
+    image = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg==")
+    (tmp / "clip.png").write_bytes(image)
+    clip_file = Path(env["HOME"]) / "note.txt"
+    clip_file.write_text("hello from file preview")
+    clip_uri = clip_file.as_uri()
+    clip_path_img = Path(env["HOME"]) / "pic.png"
+    clip_path_img.write_bytes(image)
+    (programs / "cliphist").write_text(f"""#!/bin/sh
+case "$1:$2" in
+    list:) printf '6\\t{clip_path_img}\\n5\\t{clip_uri}\\n4\\tfirst line…\\n3\\t[[ binary data 67 B png 1x1 ]]\\n' ;;
+    decode:6) printf '{clip_path_img}' ;;
+    decode:5) printf '{clip_uri}\\r\\n' ;;
+    decode:4) printf 'first line\\nsecond line' ;;
+    decode:3) cat '{tmp / "clip.png"}' ;;
+    *) exit 1 ;;
+esac
+""")
+    (programs / "wl-copy").write_text(f"#!/bin/sh\necho \"$*\" > '{tmp / 'copied_args'}'\ncat > '{tmp / 'copied'}'\n")
+    for name in ("cliphist", "wl-copy"):
+        (programs / name).chmod(0o755)
     env["PATH"] = f"{programs}:{env['PATH']}"
     env["XDG_DATA_DIRS"] = str(tmp / "system")
     env.pop("TERMINAL", None)
+    env.pop("NIRI_SOCKET", None)
     applications = tmp / "system/applications"
     applications.mkdir(parents=True)
     (tmp / "system/icons").mkdir()
@@ -60,10 +85,10 @@ def last_started():
 
 
 class Launch(Page):
-    def __init__(self):
+    def __init__(self, *args):
         STARTED.unlink(missing_ok=True)
         begun = time.time()
-        self.proc = subprocess.Popen([BIN], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
+        self.proc = subprocess.Popen([BIN, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
         self.attach("/md-launch")
         self.wait("document.querySelector('[role=option]')", "the applications")
         self.startup = time.time() - begun
@@ -151,6 +176,7 @@ def answers():
     start = time.perf_counter()
     p.type("2+2")
     p.expect("math comes first", SELECTED, "42+2")
+    p.expect("math row has Calc badge", f"{BADGES}[0]", "Calc")
     print(f"      first calculation: {(time.perf_counter() - start) * 1000:.0f} ms")
     p.shot("math")
     for kind in ("keyDown", "keyUp"):
@@ -236,6 +262,127 @@ def inline_answer():
     server.server_close()
 
 
+def clipboard_history():
+    p = Launch("@c")
+    pane = "document.querySelector('[aria-label=\"Clipboard preview\"]')"
+    file_pane = "document.querySelector('[aria-label=\"File preview\"]')"
+    p.expect("CLI opens clipboard history", "document.querySelector('input').value", "@c")
+    p.expect("plain image path previews as image via FilePreview", f"{file_pane}?.querySelector('img')?.naturalWidth", 1)
+    p.shot("clipboard")
+    p.key("ArrowDown", 40)
+    p.expect("file URI previews via FilePreview", f"{file_pane}?.textContent?.includes('hello from file preview')", True)
+    p.key("ArrowDown", 40)
+    p.expect("previews full multiline clipboard text", f"{pane}?.querySelector('pre')?.textContent",
+             "first line\nsecond line")
+    p.key("ArrowDown", 40)
+    p.expect("selection previews clipboard image", f"{pane}?.querySelector('img')?.naturalWidth", 1)
+    p.type("@c note.txt")
+    p.expect("filters clipboard file URI", f"{TITLES}[0]?.includes('note.txt')", True)
+    p.key("Enter", 13)
+    p.exits("copy file URI from clipboard history")
+    check("preserves text/uri-list MIME on wl-copy", (tmp / "copied_args").read_text().strip() == "--type text/uri-list")
+
+    p = Launch("@c")
+    p.type("@c first")
+    p.expect("filters clipboard history", TITLES, ["first line…"])
+    p.key("Enter", 13)
+    p.exits("copy from clipboard history")
+    check("copies the original bytes", (tmp / "copied").read_bytes() == b"first line\nsecond line")
+
+
+def windows_search():
+    sock_path = tmp / "niri.sock"
+    sock_path.unlink(missing_ok=True)
+    actions = []
+    stop = threading.Event()
+
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(sock_path))
+    server.listen(8)
+    server.settimeout(0.2)
+
+    ws_reply = json.dumps({"Ok": {"Workspaces": [
+        {"id": 10, "idx": 1, "name": "code", "output": "eDP-1"},
+        {"id": 20, "idx": 2, "name": None, "output": "eDP-1"},
+    ]}}) + "\n"
+    win_reply = json.dumps({"Ok": {"Windows": [
+        {"id": 101, "title": "Docs - Chromium", "app_id": "chromium", "workspace_id": 10, "is_focused": True,
+         "layout": {"pos_in_scrolling_layout": [1, 1]}, "focus_timestamp": {"secs": 200, "nanos": 0}},
+        {"id": 102, "title": "Shell", "app_id": "foot", "workspace_id": 20, "is_focused": False,
+         "layout": {"pos_in_scrolling_layout": [1, 1]}, "focus_timestamp": {"secs": 100, "nanos": 0}},
+        {"id": 103, "title": "md-launch", "app_id": "md-launch", "workspace_id": 10, "is_focused": False,
+         "layout": {"pos_in_scrolling_layout": [2, 1]}, "focus_timestamp": {"secs": 999, "nanos": 0}},
+    ]}}) + "\n"
+
+    def serve():
+        while not stop.is_set():
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                data = b""
+                while b"\n" not in data:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                req = data.decode().strip()
+                if req == '"Windows"':
+                    conn.sendall(win_reply.encode())
+                elif req == '"Workspaces"':
+                    conn.sendall(ws_reply.encode())
+                else:
+                    actions.append(json.loads(req))
+                    conn.sendall(b'{"Ok":"Handled"}\n')
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    env["NIRI_SOCKET"] = str(sock_path)
+    try:
+        p = Launch()
+        p.expect("shows windows above apps by default", TITLES, [
+            "Docs - Chromiumchromium · code",
+            "Shellfoot · ws 2",
+            "EditorText Editor",
+            "Process Viewer",
+            "Broken",
+        ])
+        p.expect("groups windows and apps with headers", HEADERS, ["windows", "apps"])
+        p.expect("badges distinguish windows from apps", BADGES, ["Window", "Window", "App", "App", "App"])
+        p.shot("windows_and_apps")
+        p.type("@w")
+        p.expect("@w shows only open windows", TITLES, [
+            "Docs - Chromiumchromium · code",
+            "Shellfoot · ws 2",
+        ])
+        p.expect("single-mode view omits group headers", HEADERS, [])
+        p.type("@w shell")
+        p.expect("@w filters windows", TITLES, ["Shellfoot · ws 2"])
+        p.key("Enter", 13)
+        p.exits("focus window")
+        check("sent FocusWindow action", actions[-1] == {"Action": {"FocusWindow": {"id": 102}}}, actions)
+
+        p = Launch("@w")
+        p.expect("CLI opens @w directly", "document.querySelector('input').value", "@w")
+        p.expect("CLI @w lists open windows", TITLES, [
+            "Docs - Chromiumchromium · code",
+            "Shellfoot · ws 2",
+        ])
+        for kind in ("keyDown", "keyUp"):
+            p.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2})
+        p.exits("close window")
+        check("sent CloseWindow action", actions[-1] == {"Action": {"CloseWindow": {"id": 101}}}, actions)
+    finally:
+        env.pop("NIRI_SOCKET", None)
+        stop.set()
+        server.close()
+        thread.join(timeout=2)
+        sock_path.unlink(missing_ok=True)
+
+
 def access_control():
     p = Launch()
     base = p.url.split("/md-launch")[0]
@@ -251,4 +398,4 @@ def access_control():
 
 
 set_up_programs()
-run(applications, answers, searches, closing, inline_answer, access_control)
+run(applications, answers, searches, closing, inline_answer, clipboard_history, windows_search, access_control)

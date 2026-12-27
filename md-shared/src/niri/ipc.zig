@@ -36,3 +36,29 @@ pub fn sendAction(io: std.Io, socket_path: []const u8, action: anytype) !void {
     var reader = stream.reader(io, &reply_buf);
     _ = reader.interface.discardDelimiterInclusive('\n') catch {};
 }
+
+/// Send a one-line JSON request (such as `"\"Windows\""`) to `$NIRI_SOCKET` and return the reply line.
+pub fn sendRequest(arena: std.mem.Allocator, io: std.Io, socket_path: []const u8, req: []const u8, max_bytes: usize) ![]const u8 {
+    const stream = try connect(io, socket_path);
+    defer stream.close(io);
+    try writeLine(io, stream, req);
+
+    var out: std.ArrayList(u8) = .empty;
+    var buf: [4096]u8 = undefined;
+    var ready = [_]std.posix.pollfd{.{ .fd = stream.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+    while (true) {
+        if (try std.posix.poll(&ready, 1000) == 0) return error.NoReply;
+        const n = std.c.read(stream.socket.handle, &buf, buf.len);
+        if (n < 0 and std.c.errno(n) == .INTR) continue;
+        if (n <= 0) break;
+        const chunk = buf[0..@intCast(n)];
+        if (std.mem.indexOfScalar(u8, chunk, '\n')) |nl| {
+            if (out.items.len + nl > max_bytes) return error.StreamTooLong;
+            try out.appendSlice(arena, chunk[0..nl]);
+            return out.items;
+        }
+        if (out.items.len + chunk.len > max_bytes) return error.StreamTooLong;
+        try out.appendSlice(arena, chunk);
+    }
+    return out.items;
+}

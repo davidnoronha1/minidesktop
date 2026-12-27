@@ -21,7 +21,7 @@ export const ai = defineMode({
   fallback: true,
   needs: ["chat.open"],
   claim: (input) => (input.trim() ? { query: input.trim() } : null),
-  results: (query, { host }) => [
+  results: (query, { host }) => query ? [
     {
       id: "ask",
       title: `Ask ${activeModel}: “${query}”`,
@@ -29,5 +29,5 @@ export const ai = defineMode({
       score: score.fallback,
       actions: [{ label: "Copy", run: () => host("chat.open", { prompt: query }) }],
     },
-  ],
+  ] : [],
 });

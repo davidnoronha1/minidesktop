@@ -161,7 +161,7 @@ export const files = defineMode({
   id: "files",
   name: "Files",
   icon: modeIcons.files,
-  prefix: "@fs ",
+  prefix: "@f ",
   needs: ["fs_search", "files.open", "files.thumbs"],
   claim: (input) => {
     const q = input.trim();

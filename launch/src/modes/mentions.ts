@@ -25,7 +25,7 @@ export function matchMentionPrefix(input: string, allModes: readonly AnyMode[]):
   return {
     mode: found,
     token: m[1],
-    active: m[2].length > 0,
+    active: m[2].length > 0 || !!found.activateOnPrefix,
   };
 }
 
@@ -39,6 +39,7 @@ export function createMentionsMode(allModes: readonly AnyMode[]) {
     icon: null,
     claim: (input) => {
       const m = /^\s*@([a-z0-9_-]*)$/i.exec(input);
+      if (prefixed.some((mode) => mode.activateOnPrefix && input === mode.prefix?.trimEnd())) return null;
       return m ? { query: m[1].toLowerCase(), exclusive: true } : null;
     },
     results(word) {

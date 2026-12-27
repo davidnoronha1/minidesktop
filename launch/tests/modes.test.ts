@@ -5,45 +5,51 @@ import { matchMentionPrefix } from "../src/modes/mentions";
 import { ai } from "../src/modes/ai";
 import { searcher } from "../src/modes/apps";
 import { bangs, parseBang } from "../src/modes/bangs";
+import { parseClipboardPaths, parseFileUris } from "../src/modes/clipboard";
 import { files, isFuzzyMatch, mapPathIndexesToCompactDir, rankFiles } from "../src/modes/files";
 import { looksLikeMath } from "../src/modes/math";
 import { calculate } from "../src/modes/mathjs";
 import { web } from "../src/modes/web";
+import { formatWindowSubtitle, windows, windowSearcher } from "../src/modes/windows";
 import { route } from "../src/router";
 
 const asked = (input: string) => route(input, modes).map((r) => r.mode.id);
 
 test("who gets what", () => {
-  expect(asked("")).toEqual(["apps"]);
-  expect(asked("fire")).toEqual(["files", "apps", "ai", "web"]);
-  expect(asked("2+2")).toEqual(["math", "apps", "ai", "web"]);
+  expect(asked("")).toEqual(["windows", "apps"]);
+  expect(asked("fire")).toEqual(["files", "windows", "apps", "ai", "web"]);
+  expect(asked("2+2")).toEqual(["math", "windows", "apps", "ai", "web"]);
   expect(asked("=pi")).toEqual(["math"]);
   expect(asked("!gh zig")).toEqual(["bangs"]);
   expect(asked("zig !gh")).toEqual(["bangs"]);
-  expect(asked("hello world!")).toEqual(["apps", "ai", "web"]);
+  expect(asked("hello world!")).toEqual(["windows", "apps", "ai", "web"]);
   expect(asked("@")).toEqual(["mentions"]);
   expect(asked("@f")).toEqual(["mentions"]);
-  expect(asked("@fs")).toEqual(["mentions"]);
+  expect(asked("@c")).toEqual(["clipboard"]);
+  expect(asked("@c report")).toEqual(["clipboard"]);
+  expect(asked("@w")).toEqual(["windows"]);
+  expect(asked("@w report")).toEqual(["windows"]);
   expect(asked("@ai")).toEqual(["mentions"]);
   expect(asked("@ai what is a monad")).toEqual(["ai"]);
-  expect(asked("@fs report")).toEqual(["files"]);
-  expect(asked("PLAN.md")).toEqual(["files", "apps", "ai", "web"]);
-  expect(asked("~/Downloads")).toEqual(["files", "apps", "ai", "web"]);
+  expect(asked("@f report")).toEqual(["files"]);
+  expect(asked("PLAN.md")).toEqual(["files", "windows", "apps", "ai", "web"]);
+  expect(asked("~/Downloads")).toEqual(["files", "windows", "apps", "ai", "web"]);
 });
 
 test("@ mentions list available prefixes and match valid tokens", () => {
   expect(matchMentionPrefix("@", modes)).toBeNull();
-  expect(matchMentionPrefix("@f", modes)).toBeNull();
   expect(matchMentionPrefix("@nope ", modes)).toBeNull();
-  expect(matchMentionPrefix("@fs", modes)).toMatchObject({ token: "@fs", active: false, mode: { id: "files" } });
-  expect(matchMentionPrefix("@fs router.ts", modes)).toMatchObject({ token: "@fs", active: true, mode: { id: "files" } });
+  expect(matchMentionPrefix("@f", modes)).toMatchObject({ token: "@f", active: false, mode: { id: "files" } });
+  expect(matchMentionPrefix("@f router.ts", modes)).toMatchObject({ token: "@f", active: true, mode: { id: "files" } });
+  expect(matchMentionPrefix("@w", modes)).toMatchObject({ token: "@w", active: true, mode: { id: "windows" } });
+  expect(matchMentionPrefix("@w github", modes)).toMatchObject({ token: "@w", active: true, mode: { id: "windows" } });
   expect(matchMentionPrefix("@ai", modes)).toMatchObject({ token: "@ai", active: false, mode: { id: "ai" } });
   expect(matchMentionPrefix("@ai hi", modes)).toMatchObject({ token: "@ai", active: true, mode: { id: "ai" } });
 
   const mentionMode = modes.find((m) => m.id === "mentions")!;
   const all = mentionMode.results("", { host: {} as any, signal: new AbortController().signal, data: undefined }) as any[];
-  expect(all.map((i) => i.subtitle)).toEqual(["@fs", "@ai"]);
-  expect(all[0].actions[0].run()).toEqual({ input: "@fs " });
+  expect(all.map((i) => i.subtitle)).toEqual(["@f", "@c", "@w", "@ai"]);
+  expect(all[0].actions[0].run()).toEqual({ input: "@f " });
 
   const filtered = mentionMode.results("a", { host: {} as any, signal: new AbortController().signal, data: undefined }) as any[];
   expect(filtered.map((i) => i.subtitle)).toEqual(["@ai"]);
@@ -53,7 +59,7 @@ test("@ mentions list available prefixes and match valid tokens", () => {
 });
 
 test("files mode fuzzy-ranks matches and opens via files.open", async () => {
-  expect(files.prefix).toBe("@fs ");
+  expect(files.prefix).toBe("@f ");
   expect(files.claim?.("a")).toBeNull();
   expect(files.claim?.("what is a monad")).toBeNull();
   expect(files.claim?.("docs")).toEqual({ query: "docs" });
@@ -188,4 +194,58 @@ test("applications", () => {
   expect(names("fi")).toContain("Thunar");
   expect(names("zzz")).toEqual([]);
   expect(names("chrom").length).toBe(1);
+});
+
+test("windows mode searches title, appId and workspace, and exposes focus/close", async () => {
+  const winList = [
+    { id: 1, title: "GitHub - minidesktop", appId: "chromium", workspace: "code", workspaceIdx: 1, focused: true },
+    { id: 2, title: "zig build", appId: "foot", workspace: "2", workspaceIdx: 2, focused: false },
+    { id: 3, title: "Notes.md", appId: "editor", workspace: "2", workspaceIdx: 2, focused: false },
+  ];
+  const search = windowSearcher(winList);
+  expect(search("").map((r) => r.window.id)).toEqual([1, 2, 3]);
+  expect(search("github").map((r) => r.window.id)).toEqual([1]);
+  expect(search("chrom").map((r) => r.window.id)).toEqual([1]);
+  expect(search("foot").map((r) => r.window.id)).toEqual([2]);
+  expect(search("code").map((r) => r.window.id)).toEqual([1]);
+  expect(search("zzz")).toEqual([]);
+
+  expect(formatWindowSubtitle(winList[0])).toBe("chromium · code");
+  expect(formatWindowSubtitle(winList[1])).toBe("foot · ws 2");
+
+  const calls: string[] = [];
+  const host = async (name: string, args: any) => {
+    calls.push(`${name}:${JSON.stringify(args)}`);
+    if (name === "windows.list") return { available: true, windows: winList };
+    return null;
+  };
+  const data = await windows.load!(host as any);
+  const items = windows.results("git", { host: host as any, signal: new AbortController().signal, data, prefixed: false }) as any[];
+  expect(items.length).toBe(1);
+  expect(items[0].title).toBe("GitHub - minidesktop");
+  expect(items[0].subtitle).toBe("chromium · code");
+  await items[0].actions[0].run();
+  await items[0].actions[1].run();
+  expect(calls).toEqual(["windows.list:{}", 'windows.focus:{"id":1}', 'windows.close:{"id":1}']);
+
+  const unavailable = { available: false, search: windowSearcher([]) };
+  expect(windows.results("", { host: host as any, signal: new AbortController().signal, data: unavailable, prefixed: false })).toEqual([]);
+  expect((windows.results("", { host: host as any, signal: new AbortController().signal, data: unavailable, prefixed: true }) as any[])[0].id).toBe("status");
+});
+
+test("parseFileUris decodes local file URI lists and rejects non-URI text", () => {
+  expect(parseFileUris("file:///home/david/My%20Videos/clip.mp4\r\n")).toEqual(["/home/david/My Videos/clip.mp4"]);
+  expect(parseFileUris("# comment\nfile://localhost/tmp/a.png\nfile:///tmp/b.mp4\n")).toEqual(["/tmp/a.png", "/tmp/b.mp4"]);
+  expect(parseFileUris("")).toBeNull();
+  expect(parseFileUris("plain text")).toBeNull();
+  expect(parseFileUris("see file:///tmp/a.mp4")).toBeNull();
+  expect(parseFileUris("file://remote/share/a.mp4")).toBeNull();
+  expect(parseFileUris("file:///bad%ZZ")).toBeNull();
+
+  expect(parseClipboardPaths("/home/david/Pictures/map.png")).toEqual({ paths: ["/home/david/Pictures/map.png"], isUri: false });
+  expect(parseClipboardPaths("file:///home/david/map.png\n")).toEqual({ paths: ["/home/david/map.png"], isUri: true });
+  expect(parseClipboardPaths("/root-only")).toBeNull();
+  expect(parseClipboardPaths("https://example.com/a.png")).toBeNull();
+  expect(parseClipboardPaths("/a\n/b")).toBeNull();
+  expect(parseClipboardPaths("see /home/david/map.png")).toBeNull();
 });
