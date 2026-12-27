@@ -1,193 +1,146 @@
 # minidesktop
 
-**One browser, a few good native tools, and small glue that makes them act like one desktop.**
+**A fast, good-looking Linux desktop made of small tools you can read, theme and change in an afternoon.**
 
-minidesktop is a set of small, independent desktop tools for a Linux Wayland session (built
-around [niri](https://github.com/YaLTeR/niri), Thunar and foot). Each tool replaces one bigger
-app: a PDF viewer, an archive manager, a launcher, a bar, a lock screen. Tools that need a UI run
-as windows of one shared, warm Chromium through [aerogel](https://github.com/davidnoronha1/aerogel),
-so a window opens in about 100 ms instead of a cold browser start. Tools that don't need a UI
-(archives, the wallpaper, the lock screen) are plain native programs.
+You already run a browser that renders text, images, PDFs and video better than most desktop apps.
+minidesktop uses it. The launcher, the bar, the PDF viewer, the dialogs and the image viewer are web
+pages with a little native Zig behind them, so they look the same, open in about 100 ms, and are as
+easy to restyle as a web page.
 
-You can install one tool, a few, or all of them. Removing one leaves the others working.
+Everything else stays native and small: the lock screen, the wallpaper and the archive mounter don't
+use a browser at all.
 
-See [VISION.md](VISION.md) for the reasoning behind the design.
+<p align="center">
+  <img src="image-viewer/docs/viewer.png" alt="md-image-viewer showing an image" width="49%" />
+  <img src="image-viewer/docs/wallpaper.png" alt="md-image-viewer previewing wallpaper layouts" width="49%" />
+</p>
 
----
+## What you get
 
-## Tools
+| Tool | What it does | Instead of |
+|---|---|---|
+| **md-launch** | Apps, math, unit conversion, `!bang` searches, clipboard history, files, windows, browser tabs and quick AI answers, all from one box | fuzzel, rofi |
+| **md-bar** | Workspaces, windows, tray, battery, volume and a power menu for niri | waybar |
+| **md-pdf** | Read, highlight, draw on and sign PDFs, then save back to the same file | evince, xournal |
+| **md-image-viewer** | Browse folders, crop, and see how a picture looks as a wallpaper | eog, nitrogen |
+| **md-dialog** | zenity-compatible dialogs that match the rest of the desktop | zenity |
+| **md-archive** | Open archives in Thunar like folders, and edit zip, 7z and tar in place | xarchiver |
+| **md-record** | Record the screen, a window or a region, with no ffmpeg | screen recorders |
+| **md-font** | Preview installed fonts and font files | font viewers |
+| **md-chat** | A chat window for longer AI answers, with code, math and diagrams | |
+| **md-wallpaper** | Game of Life, a flower garden or your own shader as a live wallpaper | swaybg |
+| **md-lock** | A native lock screen | swaylock |
 
-| Tool | Replaces | What it is | Docs |
-|---|---|---|---|
-| `md-launch` | fuzzel | One input for apps, math, unit conversion, `!bang` web searches, clipboard history (`@c`), files (`@f`), niri windows (`@w`), browser tabs (`@t`) and inline AI answers (`@ai`) | [launch/](launch/README.md) |
-| `md-chat` | — | Markdown chat window for AI answers (code, KaTeX math, Mermaid, SVG). `@ai` in md-launch hands off to it | [chat/](chat/) |
-| `md-bar` | waybar | Top panel for niri: workspaces, windows, system info, tray and a power menu. A Chromium window turned into a layer-shell panel by `md-layer-proxy` | [bar/](bar/README.md) |
-| `md-dialog` | zenity | zenity-compatible dialogs (`--progress`, `--file-selection`, …) as aerogel daemon windows | [dialog/](dialog/README.md) |
-| `md-pdf` | evince / atril / xournal | pdf.js viewer and annotator with in-place save | [pdf/](pdf/README.md) |
-| `md-image-viewer` | image viewers, wallpaper previewers | Image viewer that also previews a picture as a wallpaper (fill, fit, stretch, center, tile). Never changes your wallpaper | [image-viewer/](image-viewer/README.md) |
-| `md-font` | font viewers | Preview installed fonts and font files (`.ttf`, `.otf`, `.woff`, `.woff2`) | [font/](font/) |
-| `md-record` | screen recorders | Record the screen, a window or a selection (by default H.264 in `.mkv`) with Chromium's own encoders, no ffmpeg | [record/](record/README.md) |
-| `md-archive` | xarchiver | FUSE mount for archives, opened in Thunar like a folder. Writable for zip, 7z and tar. Uses 7-Zip's library, no browser | [archive/](archive/README.md) |
-| `md-wallpaper` | swaybg | Game of Life, a flower garden, or your own GLSL shader as the wallpaper. Native Zig, no browser | [wallpaper/](wallpaper/README.md) |
-| `md-lock` | swaylock | Native Wayland session lock with a separate PAM worker. No browser | [lock/](lock/README.md) |
+Take one, a few, or all of them. Each tool installs and uninstalls on its own and leaves the others
+working.
 
-All tools are in progress.
+## Install
 
----
+### Dependencies
 
-## How it fits together
+- Linux on Wayland. md-bar, md-lock, md-wallpaper and the window list in md-launch are made for
+  [niri](https://github.com/YaLTeR/niri). md-archive opens archives in Thunar.
+- [Zig 0.17](https://ziglang.org/download/), at `~/.local/bin/zig` or passed as `ZIG=/path/to/zig`
+- [Bun](https://bun.sh/)
+- Chromium or another Chromium-based browser
+- For some tools:
 
-```mermaid
-flowchart LR
-    subgraph Launchers ["Tool binaries (small, exit fast)"]
-        L[md-launch]
-        P[md-pdf]
-        D[md-dialog]
-        B[md-bar]
-    end
+| Tool | Needs |
+|---|---|
+| md-archive | `libfuse3` development files, `pkg-config` |
+| md-lock | a C compiler, Linux-PAM, libxkbcommon, Cairo, FreeType |
+| md-bar | libdbus development files |
+| md-launch clipboard history | `cliphist`, `wl-clipboard` |
 
-    subgraph Daemon ["aerogel daemon (starts on demand, exits when idle)"]
-        H[HTTP server + bridge]
-        C[Shared Chromium profile]
-        Hub["Channel hub (--hub, optional)"]
-    end
-
-    subgraph Native ["Native-only tools"]
-        A[md-archive → FUSE → Thunar]
-        W[md-wallpaper]
-        K[md-lock]
-    end
-
-    L & P & D & B -->|"launch over daemon.sock"| H
-    H --> C
-    B -.->|"layer-shell"| LP[md-layer-proxy]
-    L -.->|"@t tabs"| Hub
-    Ext[md-launch Tabs extension] -.-> Hub
-```
-
-- **Launchers only launch.** Each tool's binary parses its arguments and asks the shared aerogel
-  daemon for a window. The daemon starts itself the first time and exits after 5 idle minutes.
-- **Native code only where it's felt.** File I/O, decoding the browser can't do, and OS
-  integration (niri, PipeWire, D-Bus, PAM, FUSE) are in Zig. The UI is Preact + Radix Themes.
-- **Shared code is a source dependency.** [md-shared](md-shared/) holds the capabilities several
-  tools use (desktop entries and icons, file roots, the AI provider, dialogs, niri, sysinfo, tray).
-  Each tool compiles what it imports. See [CAPABILITIES.md](CAPABILITIES.md).
-- **Shared look.** [ui/](ui/README.md) holds the desktop theme and shared components on top of
-  `@aerogel/ui`.
-
----
-
-## Requirements
-
-- Linux with a Wayland compositor. `md-bar`, `md-lock`, `md-wallpaper` and the `@w` mode expect
-  **niri**; `md-archive` expects **Thunar**.
-- **Zig 0.17.1**. The Makefiles look for it at `~/.local/bin/zig`; set `ZIG=/path/to/zig` otherwise.
-- **[Bun](https://bun.sh/)** for the front ends.
-- A **Chromium-family browser** for the aerogel daemon.
-- Per tool, only if you build it:
-  - `md-archive`: `libfuse3` development files and `pkg-config`
-  - `md-lock`: a C compiler, Linux-PAM, libxkbcommon, Cairo, FreeType with WOFF2
-  - `md-bar`: libdbus development headers (tray and sysinfo)
-  - `md-launch` clipboard mode: `cliphist` and `wl-clipboard`
-
----
-
-## Getting started
+### Build and install
 
 ```sh
 git clone --recurse-submodules https://github.com/davidnoronha1/minidesktop
 cd minidesktop
+make install
 ```
 
-The `aerogel` submodule URL is relative (`../aerogel.git`), so it follows however you cloned
-minidesktop: HTTPS or SSH. In an older clone, run `git submodule sync` once to pick that up.
-
-### Build, test, install
-
-From the top, these run for every tool:
+`make install` builds everything and installs it to `~/.local`, with a progress window that shows
+each tool as it goes. To pick tools:
 
 ```sh
-make build              # build all tools (Debug)
-make build PRODUCTION=1 # ReleaseSafe
-make test               # md-shared tests, then each tool's tests
-make install            # installs to ~/.local, with an md-dialog progress window
-make uninstall
+make install TOOLS="launch bar pdf"
 ```
 
-One tool at a time:
+Then add them to your niri config, for example:
 
-```sh
-make build-pdf
-make install TOOLS="launch bar"   # or ./install.sh launch bar
-make -C pdf run
-```
-
-Every tool folder has the same targets for itself: `build`, `test`, `install`, `uninstall`,
-`clean`, and most have `run`. `PREFIX=…` changes the install location, and `V=1` shows the raw
-commands.
-
-Only `md-archive` makes itself a default application on install, because Thunar's archive plugin
-uses the default one. To make md-pdf or md-image-viewer the default, set it yourself, for example
-`xdg-mime default md-pdf.desktop application/pdf`.
-
----
-
-## Optional setup
-
-### AI answers (`@ai` and md-chat)
-
-Both use NVIDIA NIM chat completions. Set `NVIDIA_API_KEY`, or write
-`~/.config/md-chat/provider.json`:
-
-```json
-{
-  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
-  "endpoint": "https://integrate.api.nvidia.com/v1/chat/completions",
-  "api_key": "…",
-  "enable_thinking": false
+```kdl
+spawn-at-startup "md-bar"
+binds {
+    Mod+Space { spawn "md-launch"; }
+    Super+Alt+L { spawn "md-lock" "-f"; }
 }
 ```
 
-All fields are optional. The values above are the defaults (except `api_key`).
+`make uninstall` removes everything again, and `make -C pdf uninstall` removes one tool.
 
-### Browser tabs in md-launch (`@t`)
+## Make it yours
 
-`@t` lists and switches between your open Chromium tabs. It needs two things:
+### Change the look
 
-1. The aerogel daemon started with its channel hub: `aerogel-prod daemon --hub`. The hub listens
-   on `127.0.0.1:47311`. Start it yourself before any tool does (for example from niri's
-   `spawn-at-startup`), because a tool that starts the daemon starts it without the hub. See
-   [aerogel's hub docs](aerogel/docs/hub.md).
-2. The **md-launch Tabs** extension loaded in the Chromium you browse with: open
-   `chrome://extensions`, turn on Developer mode, **Load unpacked**, and pick
-   [launch/chromium-tabs/](launch/chromium-tabs/).
+The whole desktop's palette is a handful of CSS variables in [ui/desktop.css](ui/desktop.css):
 
-Without the hub, `@t` shows "Start aerogel daemon with --hub to enable browser tabs".
-
----
-
-## Repository layout
-
-```text
-minidesktop/
-├── aerogel/        submodule: the native host, md-layer-proxy, and @aerogel/ui
-├── md-shared/      capabilities shared by several tools (Zig + TypeScript)
-├── ui/             desktop theme and shared components
-├── viewers/        shared launcher and install rules for md-pdf and md-image-viewer
-├── tests/          shared desktop tests and headless browser helpers
-├── launch/ chat/ bar/ dialog/ pdf/ image-viewer/ font/ record/
-│                   tools that run as aerogel daemon windows
-├── archive/ wallpaper/ lock/
-│                   native-only tools
-├── design/         mockups and wallpaper explorations
-├── VISION.md       why the project is shaped this way
-├── CAPABILITIES.md how to add a shared capability to a tool
-└── WORKAROUNDS.md  known browser and compositor workarounds
+```css
+:root {
+  --md-background: #181824;
+  --md-panel: #1e1e2e;
+  --md-accent: #a4b5ff;
+  --md-text: #efeff7;
+}
 ```
 
-## Further reading
+Change them and every tool follows. Each app's own styles sit next to its components in
+[ui/](ui/README.md), as plain `*.module.css` files.
 
-- [VISION.md](VISION.md): principles and non-goals
-- [CAPABILITIES.md](CAPABILITIES.md): md-shared modules and how to use them
-- [WORKAROUNDS.md](WORKAROUNDS.md): workarounds and why they exist
-- [aerogel's docs](aerogel/README.md#documentation): the daemon, bridge, file grants, desktop windows
+### Change what it does
+
+The pages are Preact and TypeScript. Run a tool with live reload and edit away:
+
+```sh
+cd launch
+bun run dev
+```
+
+The real native host runs behind Vite, so your edits show up straight away, with real data. For the
+bar, `make -C bar reload` rebuilds and restarts just the bar.
+
+Adding a launcher mode is one small file:
+
+```tsx
+export const colour = defineMode({
+  id: "colour",
+  name: "Colours",
+  icon: <Palette />,
+  claim: (input) => (CSS.supports("color", input) ? { query: input } : null),
+  results: (query) => [
+    {
+      id: "copy",
+      title: query,
+      icon: <span style={{ background: query, width: 20, height: 20 }} />,
+      score: score.answer,
+      actions: [{ label: "Copy", run: () => navigator.clipboard.writeText(query) }],
+    },
+  ],
+});
+```
+
+Add it to [launch/src/modes/index.ts](launch/src/modes/index.ts) and type a colour into the
+launcher. [launch/README.md](launch/README.md) has the rest.
+
+### Build your own tool
+
+Every browser-based tool runs on [aerogel](https://github.com/davidnoronha1/aerogel), a tiny Zig
+host that gives a web page a fast bridge to native code and opens it as a desktop window, panel or
+dialog. Start with [aerogel's developer guide](aerogel/docs/dev.md), which walks through the whole
+API using minidesktop's own tools as examples.
+
+## More
+
+- [VISION.md](VISION.md): why minidesktop is built this way
+- [CAPABILITIES.md](CAPABILITIES.md): the shared native pieces (apps, files, niri, tray, AI) and how to reuse them
+- Each tool's folder has a README with all of its options
