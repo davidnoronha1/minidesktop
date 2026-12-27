@@ -8,7 +8,6 @@ const std = @import("std");
 const linux = std.os.linux;
 const wayland = @import("wayland");
 const wire = wayland.wire;
-const socket = wayland.socket;
 const Canvas = @import("Canvas.zig");
 const priority = @import("priority.zig");
 const Flowers = @import("Flowers.zig");
@@ -82,13 +81,6 @@ const Screen = struct {
     }
 };
 
-fn readPoint(args: *wire.Reader) ![2]f32 {
-    // In 256ths.
-    const x: f32 = @floatFromInt(try args.readI32());
-    const y: f32 = @floatFromInt(try args.readI32());
-    return .{ x / 256, y / 256 };
-}
-
 const Globals = struct {
     wl_compositor: u32 = 0,
     wl_shm: u32 = 0,
@@ -124,15 +116,8 @@ const Stats = struct {
 };
 
 const App = struct {
-    fd: linux.fd_t,
-    out: socket.ByteQueue = .{},
-    out_fds: socket.FdQueue = .{},
-    next_id: u32 = wire.wl_display_id + 1,
-    free_ids: std.ArrayList(u32) = .empty,
-
-    registry: u32 = 0,
-    /// Done once every global has been announced.
-    announced: u32 = 0,
+    client: wayland.Client,
+    /// Every global has been announced.
     ready: bool = false,
     globals: Globals = .{},
     /// With both, a moving picture is in memory the GPU reads directly, instead of the compositor
@@ -156,42 +141,12 @@ const App = struct {
     options: Options,
     stats: ?Stats,
 
-    fn newId(app: *App) u32 {
-        if (app.free_ids.pop()) |id| return id;
-        defer app.next_id += 1;
-        return app.next_id;
-    }
-
-    fn send(app: *App, object: u32, opcode: u16, args: []const u32) !void {
-        try wire.writeMessage(&app.out.buf, alloc, object, opcode, args);
-    }
-
-    fn bind(app: *App, name: u32, interface: []const u8, version: u32) !u32 {
-        const id = app.newId();
-        const out = &app.out.buf;
-        const start = try wire.beginMessage(out, alloc, app.registry, wire.wl_registry.req_bind);
-        try wire.writeU32(out, alloc, name);
-        try wire.writeString(out, alloc, interface);
-        try wire.writeU32(out, alloc, version);
-        try wire.writeU32(out, alloc, id);
-        wire.endMessage(out, start);
-        return id;
-    }
-
     fn handle(app: *App, message: wire.Message) !void {
         const object = message.header.object_id;
         const opcode = message.header.opcode;
         var args: wire.Reader = try .init(message.bytes);
 
-        if (object == wire.wl_display_id) switch (opcode) {
-            wire.wl_display.ev_error => {
-                const id, const code = .{ try args.readU32(), try args.readU32() };
-                std.log.err("the compositor refused object {d}: {s} (code {d})", .{ id, try args.readString() orelse "", code });
-                return error.Protocol;
-            },
-            wire.wl_display.ev_delete_id => try app.free_ids.append(alloc, try args.readU32()),
-            else => {},
-        } else if (object == app.registry) switch (opcode) {
+        if (object == wayland.Client.registry) switch (opcode) {
             wire.wl_registry.ev_global => {
                 const name = try args.readU32();
                 const interface = try args.readString() orelse return error.MalformedMessage;
@@ -204,7 +159,7 @@ const App = struct {
                 }
             },
             else => {},
-        } else if (object == app.announced) {
+        } else if (object == wayland.Client.announced) {
             inline for (@typeInfo(Globals).@"struct".field_names) |name| {
                 if (@field(app.globals, name) == 0) {
                     std.log.err("the compositor has no {s}", .{name});
@@ -215,28 +170,25 @@ const App = struct {
                 std.log.err("the compositor has no zwp_linux_dmabuf_v1 version 4, which life and --shader need", .{});
                 return error.Unsupported;
             }
-            app.announced = 0;
             app.ready = true;
             for (app.screens.items) |*screen| try app.addSurface(screen);
         } else if (gpu and object == app.feedback) {
             try app.feedbackEvent(opcode, &args);
         } else if (object == app.seat) {
-            const ev_capabilities = 0;
-            const has_pointer = 1;
-            if (opcode != ev_capabilities or try args.readU32() & has_pointer == 0 or app.pointer != 0) return;
-            app.pointer = app.newId();
-            try app.send(app.seat, wire.wl_seat.req_get_pointer, &.{app.pointer});
+            if (opcode != wire.wl_seat.ev_capabilities or app.pointer != 0) return;
+            if (try args.readU32() & wire.wl_seat.capability_pointer == 0) return;
+            app.pointer = app.client.newId();
+            try app.client.send(app.seat, wire.wl_seat.req_get_pointer, &.{app.pointer});
             if (app.cursor_shapes == 0) return;
-            app.cursor_shape = app.newId();
-            const req_get_pointer = 1;
-            try app.send(app.cursor_shapes, req_get_pointer, &.{ app.cursor_shape, app.pointer });
+            app.cursor_shape = app.client.newId();
+            try app.client.send(app.cursor_shapes, wire.wp_cursor_shape_manager_v1.req_get_pointer, &.{ app.cursor_shape, app.pointer });
         } else if (object == app.pointer) {
             try app.pointerEvent(opcode, &args);
         } else for (app.screens.items, 0..) |*screen, i| {
             if (object == screen.output) return outputEvent(screen, opcode, &args);
             if (object == screen.layer_surface) switch (opcode) {
                 wire.zwlr_layer_surface_v1.ev_configure => {
-                    try app.send(object, wire.zwlr_layer_surface_v1.req_ack_configure, &.{try args.readU32()});
+                    try app.client.send(object, wire.zwlr_layer_surface_v1.req_ack_configure, &.{try args.readU32()});
                     screen.size = .{ try args.readU32(), try args.readU32() };
                     screen.needs_draw = true;
                     return;
@@ -252,7 +204,7 @@ const App = struct {
                 if (object == buffer.params) {
                     if (opcode == wire.zwp_linux_buffer_params_v1.ev_created) {
                         buffer.id = try args.readU32();
-                        try app.send(object, wire.zwp_linux_buffer_params_v1.req_destroy, &.{});
+                        try app.client.send(object, wire.zwp_linux_buffer_params_v1.req_destroy, &.{});
                         buffer.params = 0;
                     } else if (gpu) {
                         return error.CompositorRefusedMemory;
@@ -272,24 +224,22 @@ const App = struct {
     }
 
     fn pointerEvent(app: *App, opcode: u16, args: *wire.Reader) !void {
-        const ev_motion = 2;
         // Not every shader looks at it.
         const used = !gpu or (if (app.shader) |shader| shader.pointer >= 0 else false);
         switch (opcode) {
             wire.wl_pointer.ev_enter => {
                 const serial = try args.readU32();
                 const surface = try args.readU32();
-                const at = try readPoint(args);
+                const at: [2]f32 = .{ try args.readFixed(), try args.readFixed() };
                 for (app.screens.items) |*screen| {
                     if (used and screen.surface == surface) screen.movePointer(at);
                 }
-                const req_set_shape = 1;
-                const default = 1;
-                if (app.cursor_shape != 0) try app.send(app.cursor_shape, req_set_shape, &.{ serial, default });
+                const shape = wire.wp_cursor_shape_device_v1;
+                if (app.cursor_shape != 0) try app.client.send(app.cursor_shape, shape.req_set_shape, &.{ serial, shape.shape_default });
             },
-            ev_motion => {
+            wire.wl_pointer.ev_motion => {
                 _ = try args.readU32();
-                const at = try readPoint(args);
+                const at: [2]f32 = .{ try args.readFixed(), try args.readFixed() };
                 // It is over the one it entered last.
                 for (app.screens.items) |*screen| {
                     if (screen.pointer != null) screen.movePointer(at);
@@ -304,47 +254,51 @@ const App = struct {
 
     fn addGlobal(app: *App, name: u32, interface: []const u8, version: u32) !void {
         if (app.options.hole > 0 and app.seat == 0 and std.mem.eql(u8, interface, "wl_seat")) {
-            app.seat = try app.bind(name, interface, 1);
+            app.seat = try app.client.bind(name, interface, 1);
             return;
         }
         if (std.mem.eql(u8, interface, "wp_cursor_shape_manager_v1")) {
-            app.cursor_shapes = try app.bind(name, interface, 1);
+            app.cursor_shapes = try app.client.bind(name, interface, 1);
             return;
         }
         if (std.mem.eql(u8, interface, "wl_output")) {
             if (version < 3) return error.OldCompositor;
-            try app.screens.append(alloc, .{ .global = name, .output = try app.bind(name, interface, 3) });
+            try app.screens.append(alloc, .{ .global = name, .output = try app.client.bind(name, interface, 3) });
             if (app.ready) try app.addSurface(&app.screens.items[app.screens.items.len - 1]);
             return;
         }
         if (gpu and std.mem.eql(u8, interface, "zwp_linux_dmabuf_v1")) {
             if (version < 4) return;
-            app.dmabuf = try app.bind(name, interface, 4);
-            app.feedback = app.newId();
-            const req_get_default_feedback = 2;
-            return app.send(app.dmabuf, req_get_default_feedback, &.{app.feedback});
+            app.dmabuf = try app.client.bind(name, interface, 4);
+            app.feedback = app.client.newId();
+            return app.client.send(app.dmabuf, wire.zwp_linux_dmabuf_v1.req_get_default_feedback, &.{app.feedback});
         }
         if (std.mem.eql(u8, interface, "zwp_linux_dmabuf_v1") and version >= 3 and app.udmabuf >= 0) {
-            app.dmabuf = try app.bind(name, interface, 3);
+            app.dmabuf = try app.client.bind(name, interface, 3);
             return;
         }
         inline for (@typeInfo(Globals).@"struct".field_names) |wanted| {
             if (std.mem.eql(u8, interface, wanted)) {
                 const needed = @field(Globals.versions, wanted);
                 if (version < needed) return error.OldCompositor;
-                @field(app.globals, wanted) = try app.bind(name, interface, needed);
+                @field(app.globals, wanted) = try app.client.bind(name, interface, needed);
             }
         }
     }
 
     /// zwp_linux_dmabuf_feedback_v1: which GPU to use, and which formats.
     fn feedbackEvent(app: *App, opcode: u16, args: *wire.Reader) !void {
-        // Sent again when something changes, which a restart picks up.
-        if (app.shader != null) return;
         switch (opcode) {
-            0 => app.shader = try app.loadShader(), // done
-            1 => app.formats_size = try args.readU32(), // format_table, whose descriptor `run` got
-            2 => app.device = std.mem.bytesToValue(u64, try args.readArray()), // main_device
+            wire.zwp_linux_dmabuf_feedback_v1.ev_done => {
+                // Sent again when something changes, which a restart picks up.
+                if (app.shader == null) app.shader = try app.loadShader();
+            },
+            wire.zwp_linux_dmabuf_feedback_v1.ev_format_table => {
+                if (app.formats >= 0) _ = linux.close(app.formats);
+                app.formats = try app.client.takeFd();
+                app.formats_size = try args.readU32();
+            },
+            wire.zwp_linux_dmabuf_feedback_v1.ev_main_device => app.device = std.mem.bytesToValue(u64, try args.readArray()),
             else => {},
         }
     }
@@ -384,43 +338,43 @@ const App = struct {
     /// A surface over the whole screen, behind everything, that takes no input but the mouse for a hole.
     fn addSurface(app: *App, screen: *Screen) !void {
         const layer = wire.zwlr_layer_surface_v1;
-        screen.surface = app.newId();
-        try app.send(app.globals.wl_compositor, wire.wl_compositor.req_create_surface, &.{screen.surface});
-        screen.viewport = app.newId();
-        try app.send(app.globals.wp_viewporter, wire.wp_viewporter.req_get_viewport, &.{ screen.viewport, screen.surface });
+        screen.surface = app.client.newId();
+        try app.client.send(app.globals.wl_compositor, wire.wl_compositor.req_create_surface, &.{screen.surface});
+        screen.viewport = app.client.newId();
+        try app.client.send(app.globals.wp_viewporter, wire.wp_viewporter.req_get_viewport, &.{ screen.viewport, screen.surface });
 
-        screen.layer_surface = app.newId();
-        const out = &app.out.buf;
+        screen.layer_surface = app.client.newId();
+        const out = &app.client.out.buf;
         const start = try wire.beginMessage(out, alloc, app.globals.zwlr_layer_shell_v1, wire.zwlr_layer_shell_v1.req_get_layer_surface);
         for ([_]u32{ screen.layer_surface, screen.surface, screen.output, @backingInt(wayland.Layer.background) }) |arg| {
             try wire.writeU32(out, alloc, arg);
         }
         try wire.writeString(out, alloc, "wallpaper");
         wire.endMessage(out, start);
-        try app.send(screen.layer_surface, layer.req_set_anchor, &.{layer.anchor_top | layer.anchor_bottom | layer.anchor_left | layer.anchor_right});
+        try app.client.send(screen.layer_surface, layer.req_set_anchor, &.{layer.anchor_top | layer.anchor_bottom | layer.anchor_left | layer.anchor_right});
         // Reach under panels that reserve space.
-        try app.send(screen.layer_surface, layer.req_set_exclusive_zone, &.{@bitCast(@as(i32, -1))});
+        try app.client.send(screen.layer_surface, layer.req_set_exclusive_zone, &.{@bitCast(@as(i32, -1))});
 
         if (app.options.hole == 0) {
-            const region = app.newId();
-            try app.send(app.globals.wl_compositor, wire.wl_compositor.req_create_region, &.{region});
-            try app.send(screen.surface, wire.wl_surface.req_set_input_region, &.{region});
-            try app.send(region, wire.wl_region.req_destroy, &.{});
+            const region = app.client.newId();
+            try app.client.send(app.globals.wl_compositor, wire.wl_compositor.req_create_region, &.{region});
+            try app.client.send(screen.surface, wire.wl_surface.req_set_input_region, &.{region});
+            try app.client.send(region, wire.wl_region.req_destroy, &.{});
         }
         // Without a buffer: asks for the size.
-        try app.send(screen.surface, wire.wl_surface.req_commit, &.{});
+        try app.client.send(screen.surface, wire.wl_surface.req_commit, &.{});
     }
 
     fn removeScreen(app: *App, index: usize) !void {
         var screen = app.screens.swapRemove(index);
         if (screen.surface != 0) {
-            try app.send(screen.viewport, wire.wp_viewport.req_destroy, &.{});
-            try app.send(screen.layer_surface, wire.zwlr_layer_surface_v1.req_destroy, &.{});
-            try app.send(screen.surface, wire.wl_surface.req_destroy, &.{});
+            try app.client.send(screen.viewport, wire.wp_viewport.req_destroy, &.{});
+            try app.client.send(screen.layer_surface, wire.zwlr_layer_surface_v1.req_destroy, &.{});
+            try app.client.send(screen.surface, wire.wl_surface.req_destroy, &.{});
         }
         for (&screen.buffers) |*slot| try app.freeBuffer(slot);
         screen.flowers.deinit();
-        try app.send(screen.output, wire.wl_output.req_release, &.{});
+        try app.client.send(screen.output, wire.wl_output.req_release, &.{});
     }
 
     fn drawScreen(app: *App, screen: *Screen) !void {
@@ -502,20 +456,18 @@ const App = struct {
         buffer.busy = true;
 
         const surface = wire.wl_surface;
-        try app.send(screen.viewport, wire.wp_viewport.req_set_destination, &screen.size);
+        try app.client.send(screen.viewport, wire.wp_viewport.req_set_destination, &screen.size);
         if (gpu) {
             // OpenGL's first row is the lowest.
-            const req_set_buffer_transform = 7;
-            const flipped_180 = 6;
-            try app.send(screen.surface, req_set_buffer_transform, &.{flipped_180});
+            try app.client.send(screen.surface, surface.req_set_buffer_transform, &.{wire.wl_output.transform_flipped_180});
         }
-        try app.send(screen.surface, surface.req_attach, &.{ buffer.id, 0, 0 });
-        try app.send(screen.surface, surface.req_damage_buffer, &.{ changed[0], changed[1], changed[2] - changed[0], changed[3] - changed[1] });
+        try app.client.send(screen.surface, surface.req_attach, &.{ buffer.id, 0, 0 });
+        try app.client.send(screen.surface, surface.req_damage_buffer, &.{ changed[0], changed[1], changed[2] - changed[0], changed[3] - changed[1] });
         if (screen.due != null) {
-            screen.frame = app.newId();
-            try app.send(screen.surface, surface.req_frame, &.{screen.frame});
+            screen.frame = app.client.newId();
+            try app.client.send(screen.surface, surface.req_frame, &.{screen.frame});
         }
-        try app.send(screen.surface, surface.req_commit, &.{});
+        try app.client.send(screen.surface, surface.req_commit, &.{});
         // A still picture needs only its own memory.
         const other = &screen.buffers[1 - index];
         if (screen.due == null) if (other.*) |b| if (!b.busy) try app.freeBuffer(other);
@@ -543,12 +495,12 @@ const App = struct {
             }
             app.dmabuf = 0;
         }
-        const pool = app.newId();
-        buffer.id = app.newId();
-        try app.sendFd(memory);
-        try app.send(app.globals.wl_shm, wire.wl_shm.req_create_pool, &.{ pool, size });
-        try app.send(pool, wire.wl_shm_pool.req_create_buffer, &.{ buffer.id, 0, width, height, stride * 4, wire.wl_shm.format_xrgb8888 });
-        try app.send(pool, wire.wl_shm_pool.req_destroy, &.{});
+        const pool = app.client.newId();
+        buffer.id = app.client.newId();
+        try app.client.sendFd(memory);
+        try app.client.send(app.globals.wl_shm, wire.wl_shm.req_create_pool, &.{ pool, size });
+        try app.client.send(pool, wire.wl_shm_pool.req_create_buffer, &.{ buffer.id, 0, width, height, stride * 4, wire.wl_shm.format_xrgb8888 });
+        try app.client.send(pool, wire.wl_shm_pool.req_destroy, &.{});
         return buffer;
     }
 
@@ -569,13 +521,13 @@ const App = struct {
     fn shareDmabuf(app: *App, fds: []const linux.fd_t, offsets: []const u32, strides: []const u32, width: u32, height: u32, modifier: u64) !u32 {
         const params = wire.zwp_linux_buffer_params_v1;
         const xrgb8888 = std.mem.readInt(u32, "XR24", .little);
-        const id = app.newId();
-        try app.send(app.dmabuf, wire.zwp_linux_dmabuf_v1.req_create_params, &.{id});
+        const id = app.client.newId();
+        try app.client.send(app.dmabuf, wire.zwp_linux_dmabuf_v1.req_create_params, &.{id});
         for (fds, offsets, strides, 0..) |fd, offset, stride, plane| {
-            try app.sendFd(fd);
-            try app.send(id, params.req_add, &.{ @intCast(plane), offset, stride, @truncate(modifier >> 32), @truncate(modifier) });
+            try app.client.sendFd(fd);
+            try app.client.send(id, params.req_add, &.{ @intCast(plane), offset, stride, @truncate(modifier >> 32), @truncate(modifier) });
         }
-        try app.send(id, params.req_create, &.{ width, height, xrgb8888, 0 });
+        try app.client.send(id, params.req_create, &.{ width, height, xrgb8888, 0 });
         return id;
     }
 
@@ -591,18 +543,10 @@ const App = struct {
         return if (linux.errno(rc) == .SUCCESS) @intCast(rc) else null;
     }
 
-    /// A descriptor for the next message that takes one: it travels beside the bytes.
-    fn sendFd(app: *App, fd: linux.fd_t) !void {
-        const copy = linux.fcntl(fd, linux.F.DUPFD_CLOEXEC, 0);
-        if (linux.errno(copy) != .SUCCESS) return error.TooManyFiles;
-        // Closed once sent.
-        try app.out_fds.buf.append(alloc, @intCast(copy));
-    }
-
     fn freeBuffer(app: *App, slot: *?Buffer) !void {
         const buffer = slot.* orelse return;
-        if (buffer.id != 0) try app.send(buffer.id, wire.wl_buffer.req_destroy, &.{});
-        if (buffer.params != 0) try app.send(buffer.params, wire.zwp_linux_buffer_params_v1.req_destroy, &.{});
+        if (buffer.id != 0) try app.client.send(buffer.id, wire.wl_buffer.req_destroy, &.{});
+        if (buffer.params != 0) try app.client.send(buffer.params, wire.zwp_linux_buffer_params_v1.req_destroy, &.{});
         if (buffer.dmabuf >= 0) _ = linux.close(buffer.dmabuf);
         if (gpu) buffer.texture.deinit() else std.posix.munmap(@ptrCast(buffer.pixels));
         slot.* = null;
@@ -621,38 +565,11 @@ const App = struct {
     }
 
     fn run(app: *App) !noreturn {
-        app.registry = app.newId();
-        try app.send(wire.wl_display_id, wire.wl_display.req_get_registry, &.{app.registry});
-        app.announced = app.newId();
-        try app.send(wire.wl_display_id, wire.wl_display.req_sync, &.{app.announced});
-
-        var in: [64 * 1024]u8 = undefined;
-        var len: usize = 0;
         while (true) {
-            // An error here also means a closed connection; reading first shows the reason.
-            const send_error = socket.flush(app.fd, &app.out, &app.out_fds);
-            var poll = [_]linux.pollfd{.{ .fd = app.fd, .events = linux.POLL.IN, .revents = 0 }};
-            if (app.out.len() > 0) poll[0].events |= linux.POLL.OUT;
-            if (send_error == null) _ = linux.poll(&poll, 1, app.timeout());
-
-            // Only the table of formats comes with a descriptor.
-            var fds: [1]linux.fd_t = undefined;
-            switch (socket.recvWithFds(app.fd, in[len..], &fds)) {
-                .data => |data| {
-                    len += data.nbytes;
-                    if (data.nfds > 0) {
-                        if (app.formats >= 0) _ = linux.close(app.formats);
-                        app.formats = fds[0];
-                    }
-                },
-                .would_block => if (send_error != null) return error.Disconnected,
-                .eof, .truncated, .err => return error.Disconnected,
-            }
-            var messages: wire.Messages = .{ .buf = in[0..len] };
-            while (try messages.next()) |message| try app.handle(message);
-            std.mem.copyForwards(u8, &in, in[messages.pos..len]);
-            len -= messages.pos;
-
+            var poll = [_]linux.pollfd{.{ .fd = app.client.fd, .events = app.client.flush(), .revents = 0 }};
+            _ = linux.poll(&poll, 1, app.timeout());
+            try app.client.receive();
+            while (try app.client.next()) |message| try app.handle(message);
             for (app.screens.items) |*screen| try app.drawScreen(screen);
         }
     }
@@ -769,13 +686,11 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     if (stats != null) stats = .start();
     const runtime_dir = init.environ.getPosix("XDG_RUNTIME_DIR") orelse "";
     const display = init.environ.getPosix("WAYLAND_DISPLAY") orelse "wayland-0";
-    var path_buf: [socket.max_un_path]u8 = undefined;
-    const path = socket.displayPath(&path_buf, runtime_dir, display) catch display;
-    const fd = socket.connect(path) catch |err| {
-        std.log.err("no Wayland compositor at {s}: {t}", .{ path, err });
+    const client = wayland.Client.init(alloc, runtime_dir, display) catch |err| {
+        std.log.err("no Wayland compositor at {s}: {t}", .{ display, err });
         return 1;
     };
-    var app: App = .{ .fd = fd, .udmabuf = openUdmabuf(), .started = now(), .options = options, .stats = stats };
+    var app: App = .{ .client = client, .udmabuf = openUdmabuf(), .started = now(), .options = options, .stats = stats };
     app.run() catch |err| {
         std.log.err("stopped: {t}", .{err});
         return 1;
