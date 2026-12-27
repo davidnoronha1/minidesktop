@@ -1,4 +1,4 @@
-//! md-chat host: serves embedded UI, exposes `chat.init` / `chat.send` via
+//! md-chat host: serves the packaged UI, exposes `chat.init` / `chat.send` via
 //! aerogel's compiled-in Zig Capability (returning JSON), and streams reply
 //! events (`chat.delta`, `chat.done`, `chat.error`) over `bridge.outbox`.
 
@@ -6,12 +6,6 @@ const std = @import("std");
 const aerogel = @import("aerogel");
 const build_options = @import("build_options");
 const provider_mod = @import("md-shared").provider;
-
-const assets: []const aerogel.Asset = if (build_options.production) &.{
-    .{ .path = "index.html", .bytes = @embedFile("chat_html") },
-    .{ .path = "app.js", .bytes = @embedFile("chat_js") },
-    .{ .path = "app.css", .bytes = @embedFile("chat_css") },
-} else &.{};
 
 pub const Options = struct {
     prompt: ?[]const u8 = null,
@@ -75,13 +69,14 @@ pub fn run(init: std.process.Init, opts: Options) !u8 {
                 .sandbox = .{ .enabled = false },
             },
         },
-        .assets = if (ui_dir == null) assets else null,
+        .assets = if (!build_options.production and ui_dir == null) &.{} else null,
         .watch_ui = ui_dir != null,
-        .allow_embedded_package = false,
+        .allow_embedded_package = build_options.production and ui_dir == null,
         .default_installer = false,
         .capabilities = &.{.init("chat", &cap)},
     });
     defer app.deinit();
+    if (build_options.production and ui_dir == null and init.environ_map.get("AEROGEL_DEV_URL") == null and app.package == null) return error.MissingFrontendBundle;
 
     _ = try app.runDesktopWindow(init, .{});
     return 0;

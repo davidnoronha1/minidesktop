@@ -11,18 +11,6 @@ const aerogel = @import("aerogel");
 const build_options = @import("build_options");
 const spec = @import("spec.zig");
 
-const page_html = if (build_options.production) @embedFile("dialog_html") else "";
-
-const js_mime = "text/javascript; charset=utf-8";
-const css_mime = "text/css; charset=utf-8";
-const Asset = struct { path: []const u8, mime: []const u8, body: []const u8 };
-
-/// Built frontend assets (embedded in production builds only).
-const assets: []const Asset = if (build_options.production) &.{
-    .{ .path = "/app.js", .mime = js_mime, .body = @embedFile("dialog_js") },
-    .{ .path = "/app.css", .mime = css_mime, .body = @embedFile("dialog_css") },
-} else &.{};
-
 /// The file chooser browses the whole filesystem through aerogel's built-in fs functions.
 /// It never reads or writes a file.
 const commands = [_][]const u8{ "dialog.spec", "dialog.submit", "dialog.cancel" };
@@ -264,39 +252,6 @@ pub const Host = struct {
         if (self.outcome != null) return;
         if (values) |items| self.finish(.{ .ok = try self.formatOutput(items) }) else self.finish(.cancel);
     }
-
-    fn middleware(ctx: ?*anyopaque, req: *aerogel.Request, res: *aerogel.Response, next: *const aerogel.Next) anyerror!void {
-        const self: *Host = @ptrCast(@alignCast(ctx.?));
-        const server = self.app.?.server.?;
-        const get = std.mem.eql(u8, req.method, "GET");
-
-        if (build_options.production) {
-            for (assets) |asset| {
-                if (get and std.mem.eql(u8, req.path, asset.path)) {
-                    return server.sendWithSecurityHeaders(res, asset.mime, asset.body, null);
-                }
-            }
-
-            // The page carries the bridge's secret, so it needs the token too (`?k=`).
-            if (get and std.mem.eql(u8, req.path, "/")) {
-                if (!std.mem.startsWith(u8, req.query, "k=") or !self.tokenMatches(req.query["k=".len..])) {
-                    return res.send(403, "text/plain; charset=utf-8", "forbidden");
-                }
-                const html = try server.injectShim(page_html);
-                defer self.allocator.free(html);
-                return server.sendWithSecurityHeaders(res, "text/html; charset=utf-8", html, null);
-            }
-
-            // Never call `next`: aerogel's file server would expose the current directory.
-            return res.notFound("not found");
-        }
-        return next.run();
-    }
-
-    fn tokenMatches(self: *const Host, candidate: []const u8) bool {
-        if (candidate.len != self.token.len) return false;
-        return std.crypto.timing_safe.eql([32]u8, self.token, candidate[0..32].*);
-    }
 };
 
 /// Show the dialog, write the answer and exit the process with the dialog's exit code.
@@ -346,12 +301,11 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
         },
         .capabilities = &.{.init("dialog", &dialog)},
         .watch_ui = !build_options.production,
-        .allow_embedded_package = false,
+        .allow_embedded_package = build_options.production,
         .default_installer = false,
     });
     host.app = app;
-    // Ahead of the file server.
-    try app.server.?.useFirst(&host, Host.middleware);
+    if (build_options.production and init.environ_map.get("AEROGEL_DEV_URL") == null and app.package == null) return error.MissingFrontendBundle;
 
     const loop = app.tasks().?;
     if (shown.mode == .progress) host.input = std.posix.STDIN_FILENO;

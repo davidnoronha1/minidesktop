@@ -48,7 +48,7 @@ run: build | _md-banner
 	$(call md_step,Run,./$(BIN))
 	$(Q)AEROGEL_LAYER_PROXY="$(PROXY)" AEROGEL_DAEMON="$(DAEMON)" ./$(BIN)
 
-reload: install | _md-banner
+reload: build-ui install | _md-banner
 	$(call md_step,Reload,stop md-chat (next launch uses new build))
 	$(Q)pkill -x md-chat || true
 	$(call md_done,md-chat reloaded)

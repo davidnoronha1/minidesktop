@@ -112,7 +112,7 @@ Environment variables:
   memory-saving flags affect all daemon apps and reduce site isolation. When another app starts the
   browser, the bar uses the existing browser flags.
 - Exits cleanly when the daemon reports the window closed or on `SIGTERM`/`SIGINT`/`SIGHUP` (disconnecting closes only the bar window). Fails with a clear error if an aerogel daemon is already running without the matching `md-layer-proxy` wrapper.
-- aerogel serves the embedded page and lets in only the window it opened.
+- aerogel serves the packaged page and lets in only the window it opened.
 - niri workspaces and windows come from `$NIRI_SOCKET`'s `EventStream`, the tray and its menus
   from D-Bus signals, and everything else from `sysinfo` (below). Without niri or a session bus,
   those parts stay empty.

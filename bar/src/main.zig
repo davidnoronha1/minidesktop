@@ -29,17 +29,10 @@ const browser_args = "--disable-gpu --in-process-gpu" ++
     ",Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,BackForwardCache" ++
     ",AutofillServerCommunication,SegmentationPlatform,HistoryEmbeddings,Compose,LensOverlay";
 
-/// The page, built into dist/ (embedded in production builds only).
-const assets: []const aerogel.Asset = if (build_options.production) &.{
-    .{ .path = "index.html", .bytes = @embedFile("index.html") },
-    .{ .path = "app.js", .bytes = @embedFile("app.js") },
-    .{ .path = "app.css", .bytes = @embedFile("app.css") },
-} else &.{};
-
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
 
-    // Where to read the page from, instead of `assets`.
+    // Where to read the page from, instead of the embedded package.
     var ui_dir: ?[:0]const u8 = null;
     var args = init.minimal.args.iterate();
     _ = args.next();
@@ -82,13 +75,14 @@ pub fn main(init: std.process.Init) !u8 {
                 .csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*;",
             },
         },
-        .assets = if (ui_dir == null) assets else null,
+        .assets = if (!build_options.production and ui_dir == null) &.{} else null,
         .watch_ui = ui_dir != null,
-        .allow_embedded_package = false,
+        .allow_embedded_package = build_options.production and ui_dir == null,
         .default_installer = false,
         .capabilities = if (power) &.{.init("session", &session)} else &.{ .init("shortcuts", &shortcuts), .init("niri", &niri), .init("sysinfo", &system), .init("tray", &tray) },
     });
     defer app.deinit();
+    if (build_options.production and ui_dir == null and init.environ_map.get("AEROGEL_DEV_URL") == null and app.package == null) return error.MissingFrontendBundle;
 
     _ = try app.runDesktopWindow(init, .{
         .widget = if (power) .{
@@ -99,6 +93,8 @@ pub fn main(init: std.process.Init) !u8 {
             .exclusive = -1,
             .keyboard = .exclusive,
             .transparent = true,
+            // Use the proxy's explicit input region for the full bar strip.
+            .popouts = true,
         } else .{
             .anchor = &.{ .top, .left, .right },
             .width = 0,
