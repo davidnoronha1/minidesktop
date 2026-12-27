@@ -24,6 +24,7 @@ import {
   FolderDown,
   Globe,
   Layers,
+  PanelTop,
   Presentation,
   Search,
   Sparkles,
@@ -37,6 +38,7 @@ export const modeIcons = {
   bangs: <Globe />,
   files: <FileText />,
   math: <Calculator />,
+  tabs: <PanelTop />,
   web: <Search />,
   windows: <Layers />,
 };

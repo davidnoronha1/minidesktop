@@ -49,6 +49,7 @@
   --mode-color: var(--md-accent);
 }
 .panel [data-mode="windows"] { --mode-color: #34d399; }
+.panel [data-mode="tabs"] { --mode-color: #38bdf8; }
 .panel [data-mode="apps"] { --mode-color: #a4b5ff; }
 .panel [data-mode="files"] { --mode-color: #60a5fa; }
 .panel [data-mode="clipboard"] { --mode-color: #2dd4bf; }
@@ -260,15 +261,15 @@
 .row[data-result-mode="windows"][aria-selected="true"] .icon:not(:empty)::after {
   border-color: var(--md-selected);
 }
-.row:is([data-result-mode="clipboard"], [data-result-mode="math"], [data-result-mode="bangs"], [data-result-mode="ai"], [data-result-mode="web"], [data-result-mode="mentions"]) .icon svg {
+.row:is([data-result-mode="clipboard"], [data-result-mode="math"], [data-result-mode="bangs"], [data-result-mode="tabs"], [data-result-mode="ai"], [data-result-mode="web"], [data-result-mode="mentions"]) .icon svg {
   width: 17px;
   height: 17px;
 }
-.row:is([data-result-mode="math"], [data-result-mode="bangs"], [data-result-mode="ai"], [data-result-mode="mentions"]) .icon {
+.row:is([data-result-mode="math"], [data-result-mode="bangs"], [data-result-mode="tabs"], [data-result-mode="ai"], [data-result-mode="mentions"]) .icon {
   color: color-mix(in srgb, var(--mode-color) 80%, var(--md-muted));
 }
 .row[aria-selected="true"] .icon { color: var(--md-text); }
-.row[aria-selected="true"]:is([data-result-mode="math"], [data-result-mode="bangs"], [data-result-mode="ai"], [data-result-mode="mentions"]) .icon {
+.row[aria-selected="true"]:is([data-result-mode="math"], [data-result-mode="bangs"], [data-result-mode="tabs"], [data-result-mode="ai"], [data-result-mode="mentions"]) .icon {
   color: var(--mode-color);
 }
 .row :global(.md-match) {

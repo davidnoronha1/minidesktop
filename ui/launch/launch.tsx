@@ -304,6 +304,7 @@ function modeAccentKey(row: Row): string {
 function rowTypeLabel(row: Row): string | null {
   switch (row.mode.id) {
     case "windows": return "Window";
+    case "tabs": return "Tab";
     case "apps": return "App";
     case "files": return row.meta?.kind === "file" && row.meta.fileKind === "directory" ? "Folder" : "File";
     case "clipboard": return "Clip";

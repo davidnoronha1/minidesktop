@@ -8,6 +8,7 @@ const Apps = @import("md-shared").apps.Apps;
 const host = @import("host.zig");
 const ClipboardCap = @import("clipboard.zig").ClipboardCap;
 const WindowsCap = @import("windows.zig").WindowsCap;
+const TabsCap = @import("tabs.zig").TabsCap;
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -25,9 +26,10 @@ pub fn main(init: std.process.Init) !u8 {
     const initial_query = if (args.len > next) args[next] else "";
     if (args.len > next + 1 or (args.len > next and
         !std.mem.eql(u8, initial_query, "@c") and !std.mem.eql(u8, initial_query, "@f") and
-        !std.mem.eql(u8, initial_query, "@w") and !std.mem.eql(u8, initial_query, "@ai")))
+        !std.mem.eql(u8, initial_query, "@w") and !std.mem.eql(u8, initial_query, "@t") and
+        !std.mem.eql(u8, initial_query, "@ai")))
     {
-        std.debug.print("usage: md-launch [--ui FOLDER] [@c|@f|@w|@ai]\n", .{});
+        std.debug.print("usage: md-launch [--ui FOLDER] [@c|@f|@w|@t|@ai]\n", .{});
         return 2;
     }
     if (ui_dir == null and !build_options.production and init.environ_map.get("AEROGEL_DEV_URL") == null) {
@@ -49,6 +51,7 @@ pub fn main(init: std.process.Init) !u8 {
     var open_cap: host.OpenCap = .{};
     var clipboard: ClipboardCap = .{ .initial_query = initial_query };
     var windows_cap: WindowsCap = .{ .apps = &apps };
+    var tabs_cap: TabsCap = .{};
     var chat_cap: host.ChatCap = .{};
     const provider = @import("md-shared").provider;
     var ai: @import("md-shared").chat.Capability = .{
@@ -67,7 +70,7 @@ pub fn main(init: std.process.Init) !u8 {
             .builtinFs = .{ .roots = &roots },
             .permissions = .{
                 .strictOrigin = true,
-                .functions = &.{ "apps.list", "apps.icons", "apps.launch", "windows.list", "windows.icons", "windows.focus", "windows.close", "open.url", "fs_search", "fs_list", "fs_preview", "fs_open", "fs_revoke", "files.open", "files.thumbs", "ai.init", "ai.send", "ai.cancel", "chat.open", "clipboard.initial", "clipboard.list", "clipboard.preview", "clipboard.copy" },
+                .functions = &.{ "apps.list", "apps.icons", "apps.launch", "windows.list", "windows.icons", "windows.focus", "windows.close", "tabs.list", "tabs.focus", "tabs.close", "open.url", "fs_search", "fs_list", "fs_preview", "fs_open", "fs_revoke", "files.open", "files.thumbs", "ai.init", "ai.send", "ai.cancel", "chat.open", "clipboard.initial", "clipboard.list", "clipboard.preview", "clipboard.copy" },
                 .csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*;",
                 // It starts programs, which would inherit the sandbox.
                 .sandbox = .{ .enabled = false },
@@ -80,6 +83,7 @@ pub fn main(init: std.process.Init) !u8 {
             .init("files", &files),
             .init("apps", &apps_cap),
             .init("windows", &windows_cap),
+            .init("tabs", &tabs_cap),
             .init("open", &open_cap),
             .init("ai", &ai),
             .init("chat", &chat_cap),

@@ -17,6 +17,24 @@ export interface WindowList {
   windows: WindowInfo[];
 }
 
+export interface TabInfo {
+  id: number;
+  windowId: number;
+  title: string;
+  url: string;
+  favIconUrl: string;
+  active: boolean;
+  pinned: boolean;
+  lastAccessed: number;
+}
+
+export interface TabList {
+  available: boolean;
+  connected: boolean;
+  tabs: TabInfo[];
+  favicons?: Record<string, string>;
+}
+
 export interface HostFunctions extends DesktopCommands, ChatCommands<"ai">,
   Pick<FileCommands, "fs_search" | "fs_list" | "fs_preview" | "fs_open" | "fs_revoke" | "files.open" | "files.thumbs"> {
   "windows.list": (args: Record<string, never>) => WindowList;
@@ -24,6 +42,9 @@ export interface HostFunctions extends DesktopCommands, ChatCommands<"ai">,
   "windows.icons": (args: { ids: string[] }) => Record<string, string>;
   "windows.focus": (args: { id: number }) => void;
   "windows.close": (args: { id: number }) => void;
+  "tabs.list": (args: Record<string, never>) => TabList;
+  "tabs.focus": (args: { id: number; windowId: number; windowTitle?: string }) => void;
+  "tabs.close": (args: { id: number }) => void;
   "clipboard.initial": (args: Record<string, never>) => string;
   "clipboard.list": (args: Record<string, never>) => string;
   "clipboard.preview": (args: { id: string }) => string;

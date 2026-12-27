@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "md-launch Tabs",
+  "version": "0.1.0",
+  "description": "Shares open Chromium tabs with md-launch through aerogel daemon's local hub.",
+  "permissions": ["tabs", "alarms", "favicon"],
+  "host_permissions": ["http://127.0.0.1/*", "ws://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

@@ -8,9 +8,10 @@ import { clipboard } from "./clipboard";
 import { files } from "./files";
 import { math } from "./math";
 import { createMentionsMode } from "./mentions";
+import { tabs } from "./tabs";
 import { web } from "./web";
 import { windows } from "./windows";
 
-const coreModes: AnyMode[] = [bangs, math, files, clipboard, windows, apps, ai, web];
+const coreModes: AnyMode[] = [bangs, math, files, clipboard, windows, tabs, apps, ai, web];
 export const mentions = createMentionsMode(coreModes);
 export const modes: AnyMode[] = [mentions, ...coreModes];

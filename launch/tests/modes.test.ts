@@ -9,6 +9,7 @@ import { parseClipboardPaths, parseFileUris } from "../src/modes/clipboard";
 import { files, isFuzzyMatch, mapPathIndexesToCompactDir, rankFiles } from "../src/modes/files";
 import { looksLikeMath } from "../src/modes/math";
 import { calculate } from "../src/modes/mathjs";
+import { formatTabSubtitle, tabs, tabSearcher } from "../src/modes/tabs";
 import { web } from "../src/modes/web";
 import { formatWindowSubtitle, windows, windowSearcher } from "../src/modes/windows";
 import { route } from "../src/router";
@@ -16,24 +17,26 @@ import { route } from "../src/router";
 const asked = (input: string) => route(input, modes).map((r) => r.mode.id);
 
 test("who gets what", () => {
-  expect(asked("")).toEqual(["windows", "apps"]);
-  expect(asked("fire")).toEqual(["files", "windows", "apps", "ai", "web"]);
-  expect(asked("2+2")).toEqual(["math", "windows", "apps", "ai", "web"]);
+  expect(asked("")).toEqual(["windows", "tabs", "apps"]);
+  expect(asked("fire")).toEqual(["files", "windows", "tabs", "apps", "ai", "web"]);
+  expect(asked("2+2")).toEqual(["math", "windows", "tabs", "apps", "ai", "web"]);
   expect(asked("=pi")).toEqual(["math"]);
   expect(asked("!gh zig")).toEqual(["bangs"]);
   expect(asked("zig !gh")).toEqual(["bangs"]);
-  expect(asked("hello world!")).toEqual(["windows", "apps", "ai", "web"]);
+  expect(asked("hello world!")).toEqual(["windows", "tabs", "apps", "ai", "web"]);
   expect(asked("@")).toEqual(["mentions"]);
   expect(asked("@f")).toEqual(["mentions"]);
   expect(asked("@c")).toEqual(["clipboard"]);
   expect(asked("@c report")).toEqual(["clipboard"]);
   expect(asked("@w")).toEqual(["windows"]);
   expect(asked("@w report")).toEqual(["windows"]);
+  expect(asked("@t")).toEqual(["tabs"]);
+  expect(asked("@t github")).toEqual(["tabs"]);
   expect(asked("@ai")).toEqual(["mentions"]);
   expect(asked("@ai what is a monad")).toEqual(["ai"]);
   expect(asked("@f report")).toEqual(["files"]);
-  expect(asked("PLAN.md")).toEqual(["files", "windows", "apps", "ai", "web"]);
-  expect(asked("~/Downloads")).toEqual(["files", "windows", "apps", "ai", "web"]);
+  expect(asked("PLAN.md")).toEqual(["files", "windows", "tabs", "apps", "ai", "web"]);
+  expect(asked("~/Downloads")).toEqual(["files", "windows", "tabs", "apps", "ai", "web"]);
 });
 
 test("@ mentions list available prefixes and match valid tokens", () => {
@@ -48,7 +51,7 @@ test("@ mentions list available prefixes and match valid tokens", () => {
 
   const mentionMode = modes.find((m) => m.id === "mentions")!;
   const all = mentionMode.results("", { host: {} as any, signal: new AbortController().signal, data: undefined }) as any[];
-  expect(all.map((i) => i.subtitle)).toEqual(["@f", "@c", "@w", "@ai"]);
+  expect(all.map((i) => i.subtitle)).toEqual(["@f", "@c", "@w", "@t", "@ai"]);
   expect(all[0].actions[0].run()).toEqual({ input: "@f " });
 
   const filtered = mentionMode.results("a", { host: {} as any, signal: new AbortController().signal, data: undefined }) as any[];
@@ -248,4 +251,54 @@ test("parseFileUris decodes local file URI lists and rejects non-URI text", () =
   expect(parseClipboardPaths("https://example.com/a.png")).toBeNull();
   expect(parseClipboardPaths("/a\n/b")).toBeNull();
   expect(parseClipboardPaths("see /home/david/map.png")).toBeNull();
+});
+
+test("tabs mode searches title and url, orders active/recent first, and sends focus/close", async () => {
+  const tabList = [
+    { id: 10, windowId: 1, title: "Docs", url: "https://www.ziglang.org/documentation/master/", favIconUrl: "", active: false, pinned: false, lastAccessed: 100 },
+    { id: 20, windowId: 2, title: "Pull Requests", url: "https://github.com/example/repo/pulls", favIconUrl: "", active: true, pinned: false, lastAccessed: 50 },
+    { id: 30, windowId: 1, title: "Settings", url: "chrome://settings", favIconUrl: "", active: false, pinned: false, lastAccessed: 200 },
+  ];
+  expect(formatTabSubtitle(tabList[0])).toBe("ziglang.org");
+  expect(formatTabSubtitle(tabList[2])).toBe("chrome");
+
+  const search = tabSearcher(tabList);
+  expect(search("").map((r) => r.tab.id)).toEqual([20, 30, 10]);
+  expect(search("zig").map((r) => r.tab.id)).toEqual([10]);
+  expect(search("pulls").map((r) => r.tab.id)).toEqual([20]);
+  expect(search("zzz")).toEqual([]);
+
+  const calls: string[] = [];
+  const host = async (name: string, args: any) => {
+    calls.push(`${name}:${JSON.stringify(args)}`);
+    if (name === "tabs.list") {
+      return {
+        available: true,
+        connected: true,
+        tabs: tabList,
+        favicons: { "https://www.ziglang.org": "data:image/png;base64,iVBORw0KGgo=" },
+      };
+    }
+    return null;
+  };
+  const data = await tabs.load!(host as any);
+  const items = tabs.results("zig", { host: host as any, signal: new AbortController().signal, data, prefixed: false }) as any[];
+  expect(items.length).toBe(1);
+  expect(items[0].title).toBe("Docs");
+  expect(items[0].subtitle).toBe("ziglang.org");
+  expect(items[0].icon?.props?.src).toBe("data:image/png;base64,iVBORw0KGgo=");
+  await items[0].actions[0].run();
+  await items[0].actions[1].run();
+  expect(calls).toEqual([
+    "tabs.list:{}",
+    'tabs.focus:{"id":10,"windowId":1}',
+    'tabs.close:{"id":10}',
+  ]);
+
+  const unavailable = { available: false, connected: false, activeByWindow: new Map(), favicons: {}, search: tabSearcher([]) };
+  expect(tabs.results("", { host: host as any, signal: new AbortController().signal, data: unavailable, prefixed: false })).toEqual([]);
+  expect((tabs.results("", { host: host as any, signal: new AbortController().signal, data: unavailable, prefixed: true }) as any[])[0].id).toBe("status");
+  const disconnected = { available: true, connected: false, activeByWindow: new Map(), favicons: {}, search: tabSearcher([]) };
+  expect(tabs.results("", { host: host as any, signal: new AbortController().signal, data: disconnected, prefixed: false })).toEqual([]);
+  expect((tabs.results("", { host: host as any, signal: new AbortController().signal, data: disconnected, prefixed: true }) as any[])[0].id).toBe("status");
 });
