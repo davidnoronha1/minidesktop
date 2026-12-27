@@ -12,6 +12,8 @@ pub const Options = struct {
     px: u16 = 4,
     /// life: generations per second. 0 is every frame of the screen.
     fps: u16 = 30,
+    /// The radius in pixels of the hole around the mouse. 0 is none, and ignores the mouse.
+    hole: u16 = 120,
     /// flowers: which to grow.
     flower: Flowers.Choice = .mixed,
     /// flowers: the same number grows the same garden. 0 is a new one every time.
@@ -36,5 +38,6 @@ pub const Drawing = struct {
 
     pub fn deinit(d: *Drawing) void {
         d.life.deinit();
+        d.flowers.deinit();
     }
 };

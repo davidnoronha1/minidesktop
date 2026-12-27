@@ -7,6 +7,12 @@ height: u32,
 stride: u32,
 /// Since the program started.
 seconds: f64,
+/// Where the mouse is, in pixels, while it is over the wallpaper.
+pointer: ?[2]f32 = null,
+/// How many pictures ago `pixels` was drawn, and still has. 0 is never.
+age: u64 = 0,
+/// What differs from the last picture, as left, top, right and bottom. Everything unless it's set.
+changed: ?*[4]u32 = null,
 
 const Canvas = @This();
 

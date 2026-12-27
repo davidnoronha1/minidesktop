@@ -5,6 +5,7 @@
 //!   uniform float time;             seconds since the start
 //!   uniform int frame;              pictures drawn before this one
 //!   uniform vec2 resolution;        of the screen, in pixels
+//!   uniform vec2 pointer;           where the mouse is, in pixels, or negative while it is elsewhere
 //!   uniform sampler2D previous;     the last picture, black in frame 0. Repeats past its edges.
 
 const std = @import("std");
@@ -23,6 +24,7 @@ imageToTexture: *const fn (c.GLenum, c.EGLImage) callconv(.c) void,
 time: c.GLint,
 frame: c.GLint,
 resolution: c.GLint,
+pointer: c.GLint,
 moves: bool,
 
 pub const format = c.GBM_FORMAT_XRGB8888;
@@ -62,6 +64,7 @@ pub fn init(arena: std.mem.Allocator, source: [:0]const u8, device: linux.fd_t, 
         .time = c.glGetUniformLocation(program, "time"),
         .frame = c.glGetUniformLocation(program, "frame"),
         .resolution = c.glGetUniformLocation(program, "resolution"),
+        .pointer = c.glGetUniformLocation(program, "pointer"),
         .moves = undefined,
     };
     s.moves = s.time >= 0 or s.frame >= 0 or c.glGetUniformLocation(program, "previous") >= 0;
@@ -145,13 +148,19 @@ pub fn newTexture(s: Shader, width: u32, height: u32) !Texture {
     return t;
 }
 
-pub fn draw(s: Shader, to: Texture, previous: ?Texture, width: u32, height: u32, frame: u31, seconds: f64) void {
+pub const Inputs = struct { width: u32, height: u32, frame: u31, seconds: f64, pointer: ?[2]f32 = null };
+
+pub fn draw(s: Shader, to: Texture, previous: ?Texture, in: Inputs) void {
+    const width: f32 = @floatFromInt(in.width);
+    const height: f32 = @floatFromInt(in.height);
     c.glBindFramebuffer(c.GL_FRAMEBUFFER, to.framebuffer);
     c.glBindTexture(c.GL_TEXTURE_2D, if (previous) |last| last.texture else 0);
-    c.glViewport(0, 0, @intCast(width), @intCast(height));
-    c.glUniform1f(s.time, @floatCast(seconds));
-    c.glUniform1i(s.frame, frame);
-    c.glUniform2f(s.resolution, @floatFromInt(width), @floatFromInt(height));
+    c.glViewport(0, 0, @intCast(in.width), @intCast(in.height));
+    c.glUniform1f(s.time, @floatCast(in.seconds));
+    c.glUniform1i(s.frame, in.frame);
+    c.glUniform2f(s.resolution, width, height);
+    // OpenGL counts from the bottom.
+    if (in.pointer) |at| c.glUniform2f(s.pointer, at[0], height - at[1]) else c.glUniform2f(s.pointer, -1, -1);
     c.glDrawArrays(c.GL_TRIANGLES, 0, 3);
     // Waits until the picture is done, as not every driver makes the compositor wait for that. With
     // a fence the program sleeps meanwhile. glFinish, for drivers without, may keep a CPU core busy.

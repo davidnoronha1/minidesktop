@@ -50,6 +50,28 @@ pub fn scatter(a: *Automaton, random: std.Random, x: usize, y: usize, width: usi
     }
 }
 
+/// Kill what is in a circle, and throw some life around it, to grow in once the circle is gone.
+pub fn clear(a: *Automaton, random: std.Random, x: f32, y: f32, radius: f32) void {
+    const trail = 100;
+    // Thick and full enough not to die out at once.
+    const rim = radius + 3;
+    for (index(y - rim, a.rows)..index(y + rim + 1, a.rows)) |cy| {
+        const cells = a.row(cy);
+        for (index(x - rim, a.columns)..index(x + rim + 1, a.columns)) |cx| {
+            const dx = @as(f32, @floatFromInt(cx)) + 0.5 - x;
+            const dy = @as(f32, @floatFromInt(cy)) + 0.5 - y;
+            const distance = @sqrt(dx * dx + dy * dy);
+            if (distance < radius) {
+                cells[cx] = @min(cells[cx], trail);
+            } else if (distance < rim and random.uintLessThan(u8, 3) == 0) cells[cx] = alive;
+        }
+    }
+}
+
+fn index(at: f32, count: usize) usize {
+    return @trunc(std.math.clamp(at, 0, @as(f32, @floatFromInt(count))));
+}
+
 /// One generation. Dead cells lose `fade` until they reach 0.
 pub fn step(a: *Automaton, comptime rule: Rule, fade: u8) void {
     a.wrapEdges();

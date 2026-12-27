@@ -58,6 +58,11 @@ pub fn draw(d: *Life, options: Options, canvas: Canvas) !Canvas.Next {
         cells.scatter(random, random.uintLessThan(usize, columns), random.uintLessThan(usize, rows), patch, patch);
     }
 
+    if (canvas.pointer) |at| {
+        const size: f32 = @floatFromInt(cell);
+        cells.clear(d.random.random(), at[0] / size, at[1] / size, @as(f32, @floatFromInt(options.hole)) / size);
+    }
+
     for (0..rows) |y| {
         const first = canvas.row(y * cell);
         switch (cell) {

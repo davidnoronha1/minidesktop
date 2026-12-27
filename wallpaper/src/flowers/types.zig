@@ -6,12 +6,12 @@ pub const Point = @Vector(2, f32);
 /// The plant's skeleton, before anything is drawn. All of it lives in the arena given to `grow`.
 pub const Layout = struct {
     /// Stems, already smoothed.
-    vines: []const []const Point,
-    flowers: []const Flower,
-    buds: []const Bud,
-    leaves: []const Leaf,
+    vines: []const []const Point = &.{},
+    flowers: []const Flower = &.{},
+    buds: []const Bud = &.{},
+    leaves: []const Leaf = &.{},
     /// Centres of cells nothing grew into, for a loose petal.
-    gaps: []const Point,
+    gaps: []const Point = &.{},
 
     /// `stem` is where the vine enters `cell`, a convex polygon, and `center` its middle.
     pub const Flower = struct { stem: Point, center: Point, cell: []const Point };

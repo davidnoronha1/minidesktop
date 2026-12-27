@@ -5,6 +5,7 @@ precision highp float;
 uniform float time;
 uniform int frame;
 uniform vec2 resolution;
+uniform vec2 pointer;
 uniform sampler2D previous;
 out vec4 color;
 
@@ -12,6 +13,7 @@ const int px = 4; // pixels per cell
 const float fade = 6.0 / 255.0; // how much of its trail a dead cell loses per generation
 const int patch_every = 15; // generations until random cells land somewhere
 const int patch_size = 12;
+const float hole = 120.0; // radius around the mouse, in pixels
 
 const vec3 background = vec3(0x11, 0x11, 0x1b) / 255.0;
 const vec3 trail = vec3(0x45, 0x37, 0x5e) / 255.0;
@@ -71,5 +73,13 @@ void main() {
         // How bright its trail is, read back from its colour: 1 when it has just died, 0 when gone.
         float left = alive ? 1.0 : (was.b - background.b) / (trail.b - background.b);
         color = vec4(mix(background, trail, max(left - fade, 0.0)), 1);
+    }
+
+    // Nothing lives around the mouse. A few random cells at the rim keep growing in from there.
+    float away = distance((vec2(cell) + 0.5) * float(px), pointer);
+    if (pointer.x >= 0.0 && away < hole) {
+        if (color.g > 0.5) color.rgb = mix(background, trail, 0.4);
+    } else if (pointer.x >= 0.0 && away < hole + 3.0 * float(px) && random(vec2(cell)) < 0.33) {
+        color.rgb = live;
     }
 }

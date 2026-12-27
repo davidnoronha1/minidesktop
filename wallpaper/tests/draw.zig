@@ -1,5 +1,6 @@
 const std = @import("std");
 const Automaton = @import("../src/Automaton.zig");
+const Canvas = @import("../src/Canvas.zig");
 const Drawing = @import("../src/draw.zig").Drawing;
 const Options = @import("../src/draw.zig").Options;
 
@@ -51,6 +52,55 @@ test "flowers fill any size, and a seed always grows the same" {
     }
 }
 
+test "flowers make room for the mouse, and grow back" {
+    const width = 320;
+    const height = 180;
+    var drawing: Drawing = .{ .options = .{ .preset = .flowers, .seed = 7, .hole = 40 } };
+    defer drawing.deinit();
+    var buffers: [2][width * height]u32 = undefined;
+    var full: [width * height]u32 = undefined;
+    var untouched: [width * height]u32 = undefined;
+    var canvas: Canvas = .{ .pixels = &buffers[0], .width = width, .height = height, .stride = width, .seconds = 0 };
+    try std.testing.expect(try drawing.draw(canvas) == .still);
+    untouched = buffers[0];
+
+    var changed: [4]u32 = undefined;
+    canvas.changed = &changed;
+    const last = for (1..600) |i| {
+        const before = &buffers[(i - 1) % 2];
+        canvas.pixels = &buffers[i % 2];
+        canvas.age = if (i == 1) 0 else 2;
+        canvas.seconds = @as(f64, @floatFromInt(i)) / 60;
+        // Stands still at the end, while the last flowers make room.
+        const step: f32 = @floatFromInt(@min(i, 40));
+        canvas.pointer = if (i < 60) .{ step * 5, 20 + step * 2 } else null;
+        changed = .{ 0, 0, width, height };
+        const next = try drawing.draw(canvas);
+
+        // Painting only what changed leaves the same picture as painting all of it. An odd number, for both buffers.
+        if (i % 9 == 0) {
+            var whole = canvas;
+            whole.pixels = &full;
+            whole.age = 0;
+            try drawing.flowers.garden.?.draw(whole);
+            try std.testing.expectEqualSlices(u32, &full, canvas.pixels);
+        }
+        for (canvas.pixels, before, 0..) |now, was, at| {
+            const x = at % width;
+            const y = at / width;
+            if (now != was) try std.testing.expect(x >= changed[0] and y >= changed[1] and x < changed[2] and y < changed[3]);
+        }
+        if (i == 59) {
+            const x: usize = @trunc(canvas.pointer.?[0]);
+            const y: usize = @trunc(canvas.pointer.?[1]);
+            for (y - 20..y + 20) |line| for (canvas.row(line)[x - 20 .. x + 20]) |pixel| try std.testing.expectEqual(0x11111b, pixel);
+        }
+        if (next == .still) break i;
+    } else return error.NeverStill;
+    try std.testing.expect(last > 60);
+    try std.testing.expectEqualSlices(u32, &untouched, &buffers[last % 2]);
+}
+
 test "every generation matches a plain one-cell-at-a-time version" {
     var prng: std.Random.DefaultPrng = .init(1);
     // Narrower than a vector, one off either side of its multiples, and wide.
@@ -59,6 +109,8 @@ test "every generation matches a plain one-cell-at-a-time version" {
         var a: Automaton = try .init(alloc, columns, rows);
         defer a.deinit(alloc);
         a.scatter(prng.random(), 0, 0, columns, rows);
+        // Also where the circle is partly or all outside.
+        for ([_]f32{ -50, 0, 7.5, 200 }) |at| a.clear(prng.random(), at, at, 5);
         const expected = try alloc.alloc(bool, columns * rows);
         defer alloc.free(expected);
         for (0..20) |_| {

@@ -11,6 +11,7 @@ make run PX=2 FPS=60    # pixels per cell, generations per second (0: every fram
 make run PRESET=flowers # a new garden every time; SEED=7 for the same one
 make run PRESET=flowers FLOWER=tulip
 make run SHADER_FILE=shaders/life.frag
+make run HOLE=60        # a smaller hole around the mouse; HOLE=0 for none
 make install    # to ~/.local/bin/md-wallpaper
 make test       # the automaton against a plain version, and drawing at odd sizes
 make watch      # compile errors as you save
@@ -19,6 +20,13 @@ make watch      # compile errors as you save
 Needs a compositor with `wlr-layer-shell` and `viewporter`, such as niri or sway. To start it with
 niri, replace `swaybg` in `config.kdl` with
 `spawn-at-startup "md-wallpaper"`, plus `"--px" "2" "--fps" "60"` to change the defaults.
+
+## The mouse
+
+Over the wallpaper itself, the mouse makes a hole of `--hole` pixels in radius. When it moves on, vines
+creep back in from where they were cut and flowers open on them, or Life spreads in from the rim.
+Flowers repaints only what changes, about 3 ms per picture at 1080p, and is still again soon after.
+`--hole 0` turns it off, and then flowers keeps nothing in memory.
 
 ## Flowers
 
@@ -37,13 +45,15 @@ precision highp float;
 uniform float time;             // seconds since the start
 uniform int frame;              // pictures drawn before this one
 uniform vec2 resolution;        // of the screen, in pixels
+uniform vec2 pointer;           // the mouse, in pixels, or negative while it is elsewhere
 uniform sampler2D previous;     // the last picture, black in frame 0
 out vec4 color;
 
 void main() { color = vec4(gl_FragCoord.xy / resolution, 0.5 + 0.5 * sin(time), 1); }
 ```
 
-Declare only the uniforms you use: without `time`, `frame` and `previous` it is drawn once.
+Declare only the uniforms you use: without `time`, `frame` and `previous` it is
+drawn once, or when the mouse moves if it uses `pointer`.
 [shaders/life.frag](shaders/life.frag) is Life, which reads its cells back from `previous`.
 
 This runs a second program, `md-wallpaper-shader`, because it needs the graphics driver, which takes

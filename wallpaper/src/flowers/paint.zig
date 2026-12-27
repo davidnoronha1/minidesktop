@@ -8,8 +8,59 @@ const Point = @import("types.zig").Point;
 const lanes = 8;
 const Lanes = @Vector(lanes, f32);
 
+/// Which parts of the canvas to paint.
+pub const Tiles = struct {
+    columns: usize,
+    marks: []bool,
+
+    const size = 32;
+
+    pub fn init(arena: std.mem.Allocator, width: usize, height: usize) !Tiles {
+        const columns = width / size + 1;
+        const marks = try arena.alloc(bool, columns * (height / size + 1));
+        @memset(marks, false);
+        return .{ .columns = columns, .marks = marks };
+    }
+
+    /// Those that a rectangle in pixels touches.
+    fn range(t: Tiles, low: Point, high: Point) [4]usize {
+        const rows = t.marks.len / t.columns;
+        return .{
+            clamp(low[0] / size, t.columns),      clamp(low[1] / size, rows),
+            clamp(high[0] / size + 1, t.columns), clamp(high[1] / size + 1, rows),
+        };
+    }
+
+    pub fn mark(t: Tiles, low: Point, high: Point) void {
+        const left, const top, const right, const bottom = t.range(low, high);
+        for (top..bottom) |y| @memset(t.marks[y * t.columns ..][left..@max(left, right)], true);
+    }
+
+    fn touches(t: Tiles, low: Point, high: Point) bool {
+        const left, const top, const right, const bottom = t.range(low, high);
+        for (top..bottom) |y| {
+            if (std.mem.findScalar(bool, t.marks[y * t.columns ..][left..@max(left, right)], true) != null) return true;
+        }
+        return false;
+    }
+
+    /// Around all of them, as left, top, right and bottom in pixels.
+    pub fn bounds(t: Tiles, width: u32, height: u32) [4]u32 {
+        var box: [4]u32 = .{ width, height, 0, 0 };
+        for (t.marks, 0..) |marked, i| {
+            if (!marked) continue;
+            const x: u32 = @intCast(i % t.columns * size);
+            const y: u32 = @intCast(i / t.columns * size);
+            box = .{ @min(box[0], x), @min(box[1], y), @max(box[2], @min(x + size, width)), @max(box[3], @min(y + size, height)) };
+        }
+        return if (box[2] == 0 or box[3] == 0) @splat(0) else box;
+    }
+};
+
 pub const Painter = struct {
     canvas: Canvas,
+    /// Only these are painted, or everything.
+    tiles: ?Tiles = null,
     /// Pixels per unit.
     scale: f32,
     arena: std.mem.Allocator,
@@ -17,7 +68,16 @@ pub const Painter = struct {
     cover: std.ArrayList(f32) = .empty,
 
     pub fn background(p: *Painter, color: u32) void {
-        for (0..p.canvas.height) |y| @memset(p.canvas.row(y), color);
+        const tiles = p.tiles orelse {
+            for (0..p.canvas.height) |y| @memset(p.canvas.row(y), color);
+            return;
+        };
+        for (0..p.canvas.height) |y| {
+            const row = p.canvas.row(y);
+            for (tiles.marks[y / Tiles.size * tiles.columns ..][0..tiles.columns], 0..) |marked, i| {
+                if (marked) @memset(row[@min(i * Tiles.size, row.len)..@min((i + 1) * Tiles.size, row.len)], color);
+            }
+        }
     }
 
     /// Where the outline crosses itself, what is inside twice is outside.
@@ -110,6 +170,7 @@ pub const Painter = struct {
         high = @ceil(high * splat(p.scale) + splat(margin));
         const size: Point = .{ float(p.canvas.width), float(p.canvas.height) };
         if (@reduce(.Or, high <= splat(0)) or @reduce(.Or, low >= size)) return null;
+        if (p.tiles) |tiles| if (!tiles.touches(low, high)) return null;
         // Rows off the canvas are left out. Columns can't be: what they cover counts from the left.
         const top = @max(0, low[1]);
         const box: Box = .{
@@ -145,7 +206,19 @@ const Box = struct {
             const covers = box.row(p, y);
             const pixels = p.canvas.row(top + y)[left..];
             const count = @min(pixels.len, box.width - skipped);
-            for (pixels[0..count], covers[skipped..][0..count]) |*pixel, cover| pixel.* = mix(pixel.*, color, cover);
+            const seen = covers[skipped..][0..count];
+            if (p.tiles) |tiles| {
+                const marks = tiles.marks[(top + y) / Tiles.size * tiles.columns ..][0..tiles.columns];
+                var x: usize = 0;
+                while (x < count) {
+                    const tile = (left + x) / Tiles.size;
+                    const end = @min(count, (tile + 1) * Tiles.size - left);
+                    if (marks[tile]) for (pixels[x..end], seen[x..end]) |*pixel, cover| {
+                        pixel.* = mix(pixel.*, color, cover);
+                    };
+                    x = end;
+                }
+            } else for (pixels[0..count], seen) |*pixel, cover| pixel.* = mix(pixel.*, color, cover);
             @memset(covers, 0);
         }
     }

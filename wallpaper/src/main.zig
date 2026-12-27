@@ -33,6 +33,8 @@ const Buffer = struct {
     stride: u32,
     /// The compositor may still read it.
     busy: bool = false,
+    /// Which of its screen's pictures it has, counting from 1.
+    picture: u64 = 0,
 
     /// Around writing to the pixels: waits for the GPU to finish reading, and shows it the result.
     fn sync(buffer: Buffer, edge: enum(u64) { start = 0, end = 1 << 2 }) void {
@@ -61,15 +63,31 @@ const Screen = struct {
     buffers: [2]?Buffer = .{ null, null },
     drawing: Drawing,
     needs_draw: bool = false,
-    /// For a shader: how many pictures were drawn at this size, and which buffer has the last.
-    pictures: u31 = 0,
+    /// How many pictures were drawn at this size, and which buffer has the last.
+    pictures: u64 = 0,
     last: u1 = 0,
+    /// Where the mouse is over it, in the scaled units, and where it was in the last picture.
+    pointer: ?[2]f32 = null,
+    drawn_pointer: ?[2]f32 = null,
     /// When to draw again, if the drawing moves.
     due: ?f64 = null,
     /// The wl_callback for the last picture having been shown. Nothing new is drawn before that,
     /// so a screen that is off costs nothing.
     frame: u32 = 0,
+
+    fn movePointer(screen: *Screen, to: ?[2]f32) void {
+        screen.pointer = to;
+        // One that stands still gets to look at it.
+        if (screen.due == null) screen.due = now();
+    }
 };
+
+fn readPoint(args: *wire.Reader) ![2]f32 {
+    // In 256ths.
+    const x: f32 = @floatFromInt(try args.readI32());
+    const y: f32 = @floatFromInt(try args.readI32());
+    return .{ x / 256, y / 256 };
+}
 
 const Globals = struct {
     wl_compositor: u32 = 0,
@@ -128,6 +146,11 @@ const App = struct {
     formats: linux.fd_t = -1,
     formats_size: u32 = 0,
     device: u64 = 0,
+    seat: u32 = 0,
+    pointer: u32 = 0,
+    /// Optional: gives the mouse its usual look over the wallpaper.
+    cursor_shapes: u32 = 0,
+    cursor_shape: u32 = 0,
     screens: std.ArrayList(Screen) = .empty,
     started: f64,
     options: Options,
@@ -197,6 +220,18 @@ const App = struct {
             for (app.screens.items) |*screen| try app.addSurface(screen);
         } else if (gpu and object == app.feedback) {
             try app.feedbackEvent(opcode, &args);
+        } else if (object == app.seat) {
+            const ev_capabilities = 0;
+            const has_pointer = 1;
+            if (opcode != ev_capabilities or try args.readU32() & has_pointer == 0 or app.pointer != 0) return;
+            app.pointer = app.newId();
+            try app.send(app.seat, wire.wl_seat.req_get_pointer, &.{app.pointer});
+            if (app.cursor_shapes == 0) return;
+            app.cursor_shape = app.newId();
+            const req_get_pointer = 1;
+            try app.send(app.cursor_shapes, req_get_pointer, &.{ app.cursor_shape, app.pointer });
+        } else if (object == app.pointer) {
+            try app.pointerEvent(opcode, &args);
         } else for (app.screens.items, 0..) |*screen, i| {
             if (object == screen.output) return outputEvent(screen, opcode, &args);
             if (object == screen.layer_surface) switch (opcode) {
@@ -236,7 +271,46 @@ const App = struct {
         }
     }
 
+    fn pointerEvent(app: *App, opcode: u16, args: *wire.Reader) !void {
+        const ev_motion = 2;
+        // Not every shader looks at it.
+        const used = !gpu or (if (app.shader) |shader| shader.pointer >= 0 else false);
+        switch (opcode) {
+            wire.wl_pointer.ev_enter => {
+                const serial = try args.readU32();
+                const surface = try args.readU32();
+                const at = try readPoint(args);
+                for (app.screens.items) |*screen| {
+                    if (used and screen.surface == surface) screen.movePointer(at);
+                }
+                const req_set_shape = 1;
+                const default = 1;
+                if (app.cursor_shape != 0) try app.send(app.cursor_shape, req_set_shape, &.{ serial, default });
+            },
+            ev_motion => {
+                _ = try args.readU32();
+                const at = try readPoint(args);
+                // It is over the one it entered last.
+                for (app.screens.items) |*screen| {
+                    if (screen.pointer != null) screen.movePointer(at);
+                }
+            },
+            wire.wl_pointer.ev_leave => for (app.screens.items) |*screen| {
+                if (screen.pointer != null) screen.movePointer(null);
+            },
+            else => {},
+        }
+    }
+
     fn addGlobal(app: *App, name: u32, interface: []const u8, version: u32) !void {
+        if (app.options.hole > 0 and app.seat == 0 and std.mem.eql(u8, interface, "wl_seat")) {
+            app.seat = try app.bind(name, interface, 1);
+            return;
+        }
+        if (std.mem.eql(u8, interface, "wp_cursor_shape_manager_v1")) {
+            app.cursor_shapes = try app.bind(name, interface, 1);
+            return;
+        }
         if (std.mem.eql(u8, interface, "wl_output")) {
             if (version < 3) return error.OldCompositor;
             try app.screens.append(alloc, .{ .global = name, .output = try app.bind(name, interface, 3), .drawing = .{ .options = app.options } });
@@ -307,7 +381,7 @@ const App = struct {
         }
     }
 
-    /// A surface over the whole screen, behind everything, that takes no input.
+    /// A surface over the whole screen, behind everything, that takes no input but the mouse for a hole.
     fn addSurface(app: *App, screen: *Screen) !void {
         const layer = wire.zwlr_layer_surface_v1;
         screen.surface = app.newId();
@@ -327,10 +401,12 @@ const App = struct {
         // Reach under panels that reserve space.
         try app.send(screen.layer_surface, layer.req_set_exclusive_zone, &.{@bitCast(@as(i32, -1))});
 
-        const region = app.newId();
-        try app.send(app.globals.wl_compositor, wire.wl_compositor.req_create_region, &.{region});
-        try app.send(screen.surface, wire.wl_surface.req_set_input_region, &.{region});
-        try app.send(region, wire.wl_region.req_destroy, &.{});
+        if (app.options.hole == 0) {
+            const region = app.newId();
+            try app.send(app.globals.wl_compositor, wire.wl_compositor.req_create_region, &.{region});
+            try app.send(screen.surface, wire.wl_surface.req_set_input_region, &.{region});
+            try app.send(region, wire.wl_region.req_destroy, &.{});
+        }
         // Without a buffer: asks for the size.
         try app.send(screen.surface, wire.wl_surface.req_commit, &.{});
     }
@@ -373,20 +449,48 @@ const App = struct {
         if (buffer.id == 0) return;
 
         const start = now();
+        const last = screen.buffers[screen.last];
+        if (last == null or last.?.width != width or last.?.height != height) {
+            screen.pictures = 0;
+            for (&screen.buffers) |*other| if (other.*) |*b| {
+                b.picture = 0;
+            };
+        }
+        const pointer: ?[2]f32 = if (screen.pointer) |at| .{
+            at[0] * @as(f32, @floatFromInt(width)) / @as(f32, @floatFromInt(screen.size[0])),
+            at[1] * @as(f32, @floatFromInt(height)) / @as(f32, @floatFromInt(screen.size[1])),
+        } else null;
+        var changed: [4]u32 = .{ 0, 0, width, height };
         const next: Canvas.Next = if (gpu) next: {
-            const last = screen.buffers[screen.last];
-            const same = screen.pictures > 0 and last != null and last.?.width == width and last.?.height == height;
-            if (!same) screen.pictures = 0;
-            app.shader.?.draw(buffer.texture, if (same) last.?.texture else null, width, height, screen.pictures, start - app.started);
-            screen.pictures +|= 1;
-            screen.last = index;
+            const shader = app.shader.?;
+            shader.draw(buffer.texture, if (screen.pictures > 0) last.?.texture else null, .{
+                .width = width,
+                .height = height,
+                .frame = @truncate(screen.pictures),
+                .seconds = start - app.started,
+                .pointer = pointer,
+            });
             const fps: f64 = @floatFromInt(app.options.fps);
-            break :next if (!app.shader.?.moves) .still else .{ .after = if (fps == 0) 0 else 1 / fps };
+            const moved = shader.pointer >= 0 and !std.meta.eql(screen.pointer, screen.drawn_pointer);
+            break :next if (!shader.moves and !moved) .still else .{ .after = if (fps == 0) 0 else 1 / fps };
         } else next: {
             buffer.sync(.start);
             defer buffer.sync(.end);
-            break :next try screen.drawing.draw(.{ .pixels = buffer.pixels, .width = width, .height = height, .stride = buffer.stride, .seconds = start - app.started });
+            break :next try screen.drawing.draw(.{
+                .pixels = buffer.pixels,
+                .width = width,
+                .height = height,
+                .stride = buffer.stride,
+                .seconds = start - app.started,
+                .pointer = pointer,
+                .age = if (buffer.picture == 0) 0 else screen.pictures + 1 - buffer.picture,
+                .changed = &changed,
+            });
         };
+        screen.drawn_pointer = screen.pointer;
+        screen.pictures += 1;
+        screen.last = index;
+        buffer.picture = screen.pictures;
         if (app.stats) |*stats| stats.add(now() - start);
         screen.needs_draw = false;
         screen.due = switch (next) {
@@ -405,12 +509,15 @@ const App = struct {
             try app.send(screen.surface, req_set_buffer_transform, &.{flipped_180});
         }
         try app.send(screen.surface, surface.req_attach, &.{ buffer.id, 0, 0 });
-        try app.send(screen.surface, surface.req_damage_buffer, &.{ 0, 0, width, height });
+        try app.send(screen.surface, surface.req_damage_buffer, &.{ changed[0], changed[1], changed[2] - changed[0], changed[3] - changed[1] });
         if (screen.due != null) {
             screen.frame = app.newId();
             try app.send(screen.surface, surface.req_frame, &.{screen.frame});
         }
         try app.send(screen.surface, surface.req_commit, &.{});
+        // A still picture needs only its own memory.
+        const other = &screen.buffers[1 - index];
+        if (screen.due == null) if (other.*) |b| if (!b.busy) try app.freeBuffer(other);
     }
 
     fn newBuffer(app: *App, width: u32, height: u32, direct: bool) !Buffer {
