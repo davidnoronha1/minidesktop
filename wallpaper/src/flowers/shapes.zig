@@ -11,14 +11,14 @@ const pi = std.math.pi;
 pub fn make(arena: std.mem.Allocator, random: std.Random, layout: Layout, kind: types.Kind) !types.Shapes {
     var g: Garden = .{ .arena = arena, .random = random };
     for (layout.buds) |bud| switch (kind) {
-        .peony, .sunflower, .lotus, .cornflower => try g.cappedBud(bud),
-        .daisy, .bellflower, .cosmos, .lily => try g.openBud(bud),
-        .rose, .tulip, .poppy, .hydrangea => try g.wrappedBud(bud),
+        .peony, .sunflower, .lotus, .cornflower, .dahlia, .thistle, .dandelion, .pansy => try g.cappedBud(bud),
+        .daisy, .bellflower, .cosmos, .lily, .plumeria, .lavender, .snowdrop, .fuchsia => try g.openBud(bud),
+        .rose, .tulip, .poppy, .hydrangea, .hibiscus, .anemone, .daffodil, .iris => try g.wrappedBud(bud),
     };
     for (layout.leaves) |leaf| switch (kind) {
-        .peony, .tulip, .lily, .lotus => try g.smoothLeaf(leaf),
-        .daisy, .sunflower, .poppy, .cornflower => try g.jaggedLeaf(leaf),
-        .rose, .bellflower, .cosmos, .hydrangea => try g.lobedLeaf(leaf),
+        .peony, .tulip, .lily, .lotus, .plumeria, .daffodil, .iris, .lavender, .snowdrop => try g.smoothLeaf(leaf),
+        .daisy, .sunflower, .poppy, .cornflower, .hibiscus, .thistle, .dandelion, .dahlia => try g.jaggedLeaf(leaf),
+        .rose, .bellflower, .cosmos, .hydrangea, .pansy, .anemone, .fuchsia => try g.lobedLeaf(leaf),
     };
     for (layout.flowers) |flower| {
         const radius = reach(flower);
@@ -39,6 +39,18 @@ pub fn make(arena: std.mem.Allocator, random: std.Random, layout: Layout, kind: 
             .lotus => try g.lotus(f),
             .cornflower => try g.cornflower(f),
             .hydrangea => try g.hydrangea(f),
+            .hibiscus => try g.hibiscus(f),
+            .dahlia => try g.dahlia(f),
+            .pansy => try g.pansy(f),
+            .anemone => try g.anemone(f),
+            .plumeria => try g.plumeria(f),
+            .daffodil => try g.daffodil(f),
+            .iris => try g.iris(f),
+            .lavender => try g.lavender(f),
+            .thistle => try g.thistle(f),
+            .dandelion => try g.dandelion(f),
+            .fuchsia => try g.fuchsia(f),
+            .snowdrop => try g.snowdrop(f),
         }
     }
     for (layout.gaps) |gap| {
@@ -49,6 +61,7 @@ pub fn make(arena: std.mem.Allocator, random: std.Random, layout: Layout, kind: 
         .leaves = g.leaves.items,
         .veins = g.veins.items,
         .flowers = g.flowers.items,
+        .centers = g.centers.items,
         .buds = g.buds.items,
     };
 }
@@ -65,6 +78,7 @@ const Garden = struct {
     leaves: Lines = .empty,
     veins: Lines = .empty,
     flowers: Lines = .empty,
+    centers: Lines = .empty,
     buds: Lines = .empty,
 
     /// Leaves out what can't be painted.
@@ -96,7 +110,7 @@ const Garden = struct {
     }
 
     /// Curves end to end: a start, then two control points and an end for each.
-    fn outline(g: *Garden, frame: Frame, path: []const Point) !void {
+    fn outline(g: *Garden, lines: *Lines, frame: Frame, path: []const Point) !void {
         var line: Line = .empty;
         var i: usize = 0;
         while (i + 3 < path.len) : (i += 3) {
@@ -104,24 +118,24 @@ const Garden = struct {
             for (&c) |*p| p.* = frame.at(p.*);
             try g.curve(&line, c);
         }
-        try g.add(&g.flowers, line.items);
+        try g.add(lines, line.items);
     }
 
     /// Stamens from `from`, their round heads scattered around `center`.
-    fn stamens(g: *Garden, from: Point, center: Point, size: f32, count: usize) !void {
+    fn stamens(g: *Garden, lines: *Lines, from: Point, center: Point, size: f32, count: usize) !void {
         for (0..count) |_| {
             const at = center + polar(g.random.float(f32) * 2 * pi, g.random.float(f32) * size);
-            try g.stamen(from, at, @min(3, size * 0.4));
+            try g.stamen(lines, from, at, @min(3, size * 0.4));
         }
     }
 
-    fn stamen(g: *Garden, from: Point, at: Point, head: f32) !void {
+    fn stamen(g: *Garden, lines: *Lines, from: Point, at: Point, head: f32) !void {
         const line = try g.arena.alloc(Point, 12);
         const facing = angle(at - from);
         for (line[1..11], 0..) |*p, i| p.* = at + polar((float(i) / 9 - 0.5) * pi * 1.6 + facing, head);
         line[0] = from;
         line[11] = from;
-        try g.add(&g.flowers, line);
+        try g.add(lines, line);
     }
 
     /// A fan of petals facing away from the stem.
@@ -148,7 +162,7 @@ const Garden = struct {
 
         const count = @min(all.len, 8);
         for (order[0..count], 0..) |index, i| {
-            if (i == count / 2) try g.stamens(from, f.center, size * 0.4, 8);
+            if (i == count / 2) try g.stamens(&g.flowers, from, f.center, size * 0.4, 8);
             const across = if (all.len > 1) float(index) / float(all.len - 1) else 0.5;
             const shorter: f32 = if (i > count / 2) 0.3 else 0.1;
             const to = mix(from, all[index], 1 - shorter - float(i) / float(count) * 0.1);
@@ -166,7 +180,7 @@ const Garden = struct {
             const to = from + d * splat(length(end - from) * 0.5 + average * 0.3);
             try g.petal(from, to, turned(d) * splat(average * 0.13));
         }
-        try g.stamens(from, f.center, size * 0.3, 12);
+        try g.stamens(&g.centers, from, f.center, size * 0.3, 12);
     }
 
     /// Each petal is shorter than the one under it.
@@ -180,7 +194,7 @@ const Garden = struct {
             const long = (length(end - from) * 0.5 + average * 0.4) * shrink;
             try g.petal(from, from + d * splat(long), turned(d) * splat(long * 0.4));
         }
-        try g.stamens(from, f.center, size * 0.3, 12);
+        try g.stamens(&g.centers, from, f.center, size * 0.3, 12);
     }
 
     /// Points on the cell's edge all around `from`, shuffled, and how far away they are on average.
@@ -203,7 +217,7 @@ const Garden = struct {
     /// A cup of two petals behind, two at the sides and one in front.
     fn tulip(g: *Garden, f: Layout.Flower) !void {
         const frame = sideways(f, 0.56);
-        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(half, &.{
+        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(&g.flowers, half, &.{
             .{ 0, 0 },
             .{ 0.9, 0.2 },
             .{ 0.8, 0.7 },
@@ -212,7 +226,7 @@ const Garden = struct {
             .{ -0.2, 0.3 },
             .{ 0, 0 },
         });
-        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(half, &.{
+        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(&g.flowers, half, &.{
             .{ 0, 0 },
             .{ 0.9, -0.04 },
             .{ 1.15, 0.5 },
@@ -221,7 +235,7 @@ const Garden = struct {
             .{ 0.1, 0.6 },
             .{ 0, 0 },
         });
-        try g.outline(frame, &.{
+        try g.outline(&g.flowers, frame, &.{
             .{ 0, 0 },
             .{ 0.8, 0.05 },
             .{ 0.7, 0.6 },
@@ -236,7 +250,7 @@ const Garden = struct {
     fn bellflower(g: *Garden, f: Layout.Flower) !void {
         const frame = sideways(f, 0.55);
         // The far side of the rim.
-        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(half, &.{
+        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(&g.flowers, half, &.{
             .{ 0, 0.6 },
             .{ 0.5, 0.6 },
             .{ 0.8, 0.8 },
@@ -247,9 +261,9 @@ const Garden = struct {
         });
         const head = length(frame.y) * 0.045;
         for ([_]Point{ .{ -0.24, 1 }, .{ 0.24, 1 }, .{ 0, 1.08 } }) |at| {
-            try g.stamen(frame.at(.{ 0, 0.5 }), frame.at(at), head);
+            try g.stamen(&g.flowers, frame.at(.{ 0, 0.5 }), frame.at(at), head);
         }
-        try g.outline(frame, &.{
+        try g.outline(&g.flowers, frame, &.{
             .{ 0, 0 },
             .{ 0.5, 0 },
             .{ 0.55, 0.2 },
@@ -277,7 +291,7 @@ const Garden = struct {
             .{ 0, 0 },
         });
         // The ribs between its lobes.
-        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(half, &.{
+        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(&g.flowers, half, &.{
             .{ 0.4, 0.8 },
             .{ 0.24, 0.6 },
             .{ 0.24, 0.35 },
@@ -301,7 +315,7 @@ const Garden = struct {
                 .x = turned(d) * splat(average * 0.13),
                 .y = d * splat(tall),
             };
-            try g.outline(petal_frame, &.{
+            try g.outline(&g.flowers, petal_frame, &.{
                 .{ 0, 0 },
                 .{ 1.3, 0.3 },
                 .{ 1.1, 0.75 },
@@ -312,12 +326,12 @@ const Garden = struct {
             });
         };
         const frame: Frame = .{ .origin = f.center, .x = .{ 1, 0 }, .y = .{ 0, 1 } };
-        try g.ellipse(&g.flowers, frame, .{ 0, 0 }, splat(disc), 32);
+        try g.ellipse(&g.centers, frame, .{ 0, 0 }, splat(disc), 32);
         // Seeds lie on a spiral, each a golden angle from the last.
         const seeds = 19;
         for (0..seeds) |i| {
             const at = polar(float(i) * 2.39996, disc * 0.86 * @sqrt((float(i) + 0.5) / seeds));
-            try g.ellipse(&g.flowers, frame, at, splat(disc * 0.1), 8);
+            try g.ellipse(&g.centers, frame, at, splat(disc * 0.1), 8);
         }
     }
 
@@ -341,7 +355,7 @@ const Garden = struct {
             .{ -0.5, 0.05 },
             .{ 0, 0 },
         });
-        try g.stamens(f.center, f.center, average * 0.36, 14);
+        try g.stamens(&g.centers, f.center, f.center, average * 0.36, 14);
         try g.dot(f.center, average * 0.13);
     }
 
@@ -388,7 +402,7 @@ const Garden = struct {
         }
         for (0..6) |i| {
             const d = polar(start + (float(i) + 0.5) / 6 * 2 * pi, average * 0.42);
-            try g.stamen(f.center, f.center + d, average * 0.055);
+            try g.stamen(&g.centers, f.center, f.center + d, average * 0.055);
         }
     }
 
@@ -403,7 +417,7 @@ const Garden = struct {
                     .x = (half.x * splat(@cos(lean)) - half.y * splat(@sin(lean) * 0.6)) * splat(0.34),
                     .y = (half.x * splat(@sin(lean)) + half.y * splat(@cos(lean))) * splat(long),
                 };
-                try g.outline(petal_frame, &.{
+                try g.outline(&g.flowers, petal_frame, &.{
                     .{ 0, 0 },
                     .{ 0.9, 0.2 },
                     .{ 1.2, 0.65 },
@@ -443,7 +457,7 @@ const Garden = struct {
                 .{ 0, 0 },
             });
         }
-        try g.stamens(f.center, f.center, average * 0.25, 9);
+        try g.stamens(&g.centers, f.center, f.center, average * 0.25, 9);
     }
 
     /// A ball of small flowers with four petals each.
@@ -466,6 +480,291 @@ const Garden = struct {
         }
     }
 
+    /// Five ruffled petals, and one long pistil.
+    fn hibiscus(g: *Garden, f: Layout.Flower) !void {
+        const average = try g.petals(f, 5, 0.55, 1, &.{
+            .{ 0, 0 },
+            .{ 0.5, 0.1 },
+            .{ 1.15, 0.5 },
+            .{ 1, 0.8 },
+            .{ 0.9, 1 },
+            .{ 0.7, 0.85 },
+            .{ 0.5, 0.97 },
+            .{ 0.3, 1.08 },
+            .{ 0.15, 0.9 },
+            .{ -0.1, 1 },
+            .{ -0.4, 1.1 },
+            .{ -0.5, 0.85 },
+            .{ -0.8, 0.95 },
+            .{ -1.15, 0.8 },
+            .{ -0.9, 0.3 },
+            .{ 0, 0 },
+        });
+        const d = polar(g.random.float(f32) * 2 * pi, average * 0.62);
+        try g.stamen(&g.centers, f.center, f.center + d, average * 0.07);
+        for ([_]f32{ 0.6, 0.78, 0.95 }) |along| for ([_]f32{ -0.13, 0.13 }) |side| {
+            try g.dot(f.center + d * splat(along) + turned(d) * splat(side), average * 0.045);
+        };
+        try g.dot(f.center, average * 0.12);
+    }
+
+    /// Pointed petals in four rings, each over a larger one.
+    fn dahlia(g: *Garden, f: Layout.Flower) !void {
+        var average: f32 = 0;
+        for ([_]usize{ 13, 11, 8, 5 }, [_]f32{ 1, 0.76, 0.52, 0.3 }) |count, long| {
+            average = try g.petals(f, count, 0.23, long, &.{
+                .{ 0, 0 },
+                .{ 0.8, 0.3 },
+                .{ 1.3, 0.75 },
+                .{ 0, 1 },
+                .{ -1.3, 0.75 },
+                .{ -0.8, 0.3 },
+                .{ 0, 0 },
+            });
+        }
+        try g.dot(f.center, average * 0.09);
+    }
+
+    /// Two petals behind, two at the sides and a broad one below, with a face.
+    fn pansy(g: *Garden, f: Layout.Flower) !void {
+        const up = direction(f.stem, f.center);
+        const size = averageRoom(f) * 0.95;
+        const frame: Frame = .{ .origin = f.center, .x = turned(up) * splat(size), .y = up * splat(size) };
+        for ([_]f32{ -1, 1 }) |side| try g.ellipse(&g.flowers, frame, .{ side * 0.36, 0.46 }, .{ 0.46, 0.46 }, 24);
+        for ([_]f32{ -1, 1 }) |side| try g.ellipse(&g.flowers, frame, .{ side * 0.5, -0.12 }, .{ 0.44, 0.4 }, 24);
+        try g.ellipse(&g.flowers, frame, .{ 0, -0.46 }, .{ 0.56, 0.46 }, 24);
+        for ([_]f32{ -1, 1 }) |side| try g.ellipse(&g.centers, frame, .{ side * 0.3, -0.06 }, .{ 0.2, 0.12 }, 16);
+        try g.ellipse(&g.centers, frame, .{ 0, -0.36 }, .{ 0.2, 0.22 }, 16);
+        try g.ellipse(&g.flowers, frame, .{ 0, -0.05 }, splat(0.1), 12);
+    }
+
+    /// Round petals, and a big dark heart in a ring of stamens.
+    fn anemone(g: *Garden, f: Layout.Flower) !void {
+        const average = try g.petals(f, 8, 0.4, 1, &.{
+            .{ 0, 0 },
+            .{ 0.5, 0.2 },
+            .{ 1.2, 0.5 },
+            .{ 0.95, 0.85 },
+            .{ 0.7, 1.05 },
+            .{ -0.7, 1.05 },
+            .{ -0.95, 0.85 },
+            .{ -1.2, 0.5 },
+            .{ -0.5, 0.2 },
+            .{ 0, 0 },
+        });
+        for (0..14) |i| try g.dot(f.center + polar(float(i) / 14 * 2 * pi, average * 0.33), average * 0.04);
+        try g.dot(f.center, average * 0.2);
+    }
+
+    /// Five petals that all lean the same way, as a pinwheel.
+    fn plumeria(g: *Garden, f: Layout.Flower) !void {
+        const start = g.random.float(f32) * 2 * pi;
+        const average = try g.petalsFrom(f, start, 5, 0.42, 1, &.{
+            .{ 0, 0 },
+            .{ 0.6, 0.1 },
+            .{ 1.6, 0.5 },
+            .{ 1.1, 0.85 },
+            .{ 0.8, 1.05 },
+            .{ 0, 1.05 },
+            .{ -0.3, 0.8 },
+            .{ -0.7, 0.5 },
+            .{ -0.3, 0.2 },
+            .{ 0, 0 },
+        });
+        for (0..5) |i| {
+            const d = polar(start + float(i) / 5 * 2 * pi, 1);
+            const frame: Frame = .{ .origin = f.center, .x = d * splat(average), .y = turned(d) * splat(average) };
+            try g.ellipse(&g.centers, frame, .{ 0.17, 0 }, .{ 0.17, 0.08 }, 14);
+        }
+    }
+
+    /// Six pointed petals behind a trumpet with a frilled rim.
+    fn daffodil(g: *Garden, f: Layout.Flower) !void {
+        const average = try g.petals(f, 6, 0.4, 1, &.{
+            .{ 0, 0 },
+            .{ 0.8, 0.2 },
+            .{ 1.3, 0.7 },
+            .{ 0, 1.02 },
+            .{ -1.3, 0.7 },
+            .{ -0.8, 0.2 },
+            .{ 0, 0 },
+        });
+        const rim = try g.arena.alloc(Point, 48);
+        for (rim, 0..) |*p, i| {
+            const a = float(i) / 48 * 2 * pi;
+            p.* = f.center + polar(a, average * (0.38 + 0.035 * @sin(a * 9)));
+        }
+        try g.add(&g.centers, rim);
+        try g.dot(f.center, average * 0.23);
+        for (0..3) |i| try g.dot(f.center + polar(float(i) / 3 * 2 * pi, average * 0.08), average * 0.045);
+    }
+
+    /// Petals that stand up, and others that hang down in front and at the sides.
+    fn iris(g: *Garden, f: Layout.Flower) !void {
+        const frame = sideways(f, 0.8);
+        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(&g.flowers, half, &.{
+            .{ 0, 0.35 },
+            .{ 0.3, 0.4 },
+            .{ 0.85, 0.7 },
+            .{ 0.5, 0.95 },
+            .{ 0.2, 1 },
+            .{ -0.1, 0.8 },
+            .{ 0, 0.35 },
+        });
+        try g.outline(&g.flowers, frame, &.{
+            .{ 0, 0.35 },
+            .{ 0.45, 0.5 },
+            .{ 0.4, 0.9 },
+            .{ 0, 1.02 },
+            .{ -0.4, 0.9 },
+            .{ -0.45, 0.5 },
+            .{ 0, 0.35 },
+        });
+        for ([_]Frame{ frame, frame.mirrored() }) |half| {
+            try g.outline(&g.flowers, half, &.{
+                .{ 0, 0.42 },
+                .{ 0.4, 0.65 },
+                .{ 1, 0.65 },
+                .{ 1.05, 0.25 },
+                .{ 1.05, -0.02 },
+                .{ 0.6, 0 },
+                .{ 0, 0.42 },
+            });
+            try g.ellipse(&g.centers, half, .{ 0.5, 0.42 }, .{ 0.16, 0.05 }, 12);
+        }
+        try g.outline(&g.flowers, frame, &.{
+            .{ 0, 0.48 },
+            .{ 0.35, 0.45 },
+            .{ 0.55, 0 },
+            .{ 0, -0.04 },
+            .{ -0.55, 0 },
+            .{ -0.35, 0.45 },
+            .{ 0, 0.48 },
+        });
+        try g.ellipse(&g.centers, frame, .{ 0, 0.31 }, .{ 0.07, 0.11 }, 12);
+    }
+
+    /// Three spikes of small blossoms.
+    fn lavender(g: *Garden, f: Layout.Flower) !void {
+        const frame = sideways(f, 0.8);
+        for ([_]f32{ -0.75, 0.75, 0 }) |lean| {
+            const spike: Frame = .{
+                .origin = frame.origin,
+                .x = (frame.x * splat(@cos(lean)) - frame.y * splat(@sin(lean) * 0.6)) * splat(0.26),
+                .y = (frame.x * splat(@sin(lean)) + frame.y * splat(@cos(lean))) * splat(if (lean == 0) 1 else 0.92),
+            };
+            try g.ellipse(&g.flowers, spike, .{ 0, 0.92 }, .{ 0.36, 0.11 }, 12);
+            const rows = 4;
+            for (0..rows) |k| {
+                // From the top down.
+                const y = 0.78 - float(k) * 0.17;
+                const wide = 0.32 + 0.06 * float(@min(k, 3));
+                for ([_]f32{ -1, 1 }) |side| try g.ellipse(&g.flowers, spike, .{ side * wide, y }, .{ wide * 1.1, 0.11 }, 12);
+                if (k % 2 == 1) try g.ellipse(&g.centers, spike, .{ 0, y }, .{ 0.2, 0.06 }, 8);
+            }
+        }
+    }
+
+    /// A tuft of bristles out of a scaly cup.
+    fn thistle(g: *Garden, f: Layout.Flower) !void {
+        const frame = sideways(f, 0.7);
+        const from: Point = .{ 0, 0.3 };
+        for ([_]*Lines{ &g.flowers, &g.centers }, [_]usize{ 9, 4 }, [_]f32{ 0.72, 0.4 }) |lines, count, long| for (0..count) |i| {
+            const lean = (float(i) / float(count - 1) - 0.5) * 2.1;
+            const out: Point = .{ @sin(lean), @cos(lean) };
+            const bristle: Frame = .{
+                .origin = frame.at(from),
+                .x = (frame.x * splat(out[1]) - frame.y * splat(out[0])) * splat(0.15),
+                .y = (frame.x * splat(out[0] * 1.25) + frame.y * splat(out[1])) * splat(long),
+            };
+            try g.outline(lines, bristle, &.{ .{ -0.7, 0 }, .{ -1.2, 0.5 }, .{ -0.8, 0.8 }, .{ 0, 1 }, .{ 0.8, 0.8 }, .{ 1.2, 0.5 }, .{ 0.7, 0 } });
+        };
+        try g.ellipse(&g.buds, frame, .{ 0, 0.2 }, .{ 0.42, 0.25 }, 24);
+        for ([_]Point{ .{ -0.2, 0.28 }, .{ 0.2, 0.28 }, .{ 0, 0.2 }, .{ -0.18, 0.1 }, .{ 0.18, 0.1 } }) |at| {
+            try g.ellipse(&g.buds, frame, at, .{ 0.09, 0.07 }, 8);
+        }
+    }
+
+    /// Gone to seed: a ball of little parachutes.
+    fn dandelion(g: *Garden, f: Layout.Flower) !void {
+        const average = averageRoom(f);
+        for ([_]usize{ 13, 8 }, [_]f32{ 0.84, 0.48 }) |count, long| {
+            const start = g.random.float(f32) * 2 * pi;
+            for (0..count) |i| {
+                const d = polar(start + float(i) / float(count) * 2 * pi, 1);
+                const far = (room(f, d) + average) / 2 * long;
+                try g.stamen(&g.flowers, f.center, f.center + d * splat(far), average * 0.13);
+            }
+        }
+        try g.dot(f.center, average * 0.13);
+    }
+
+    /// Hangs from a thin tube: sepals bent back over a skirt, and long stamens.
+    fn fuchsia(g: *Garden, f: Layout.Flower) !void {
+        const frame = sideways(f, 0.7);
+        const head = length(frame.y) * 0.035;
+        for ([_]Point{ .{ -0.2, 0.98 }, .{ 0.2, 0.98 }, .{ 0, 1.05 } }) |at| {
+            try g.stamen(&g.flowers, frame.at(.{ 0, 0.5 }), frame.at(at), head);
+        }
+        try g.outline(&g.centers, frame, &.{
+            .{ 0, 0.32 },
+            .{ 0.55, 0.35 },
+            .{ 0.65, 0.6 },
+            .{ 0.55, 0.78 },
+            .{ 0.4, 0.86 },
+            .{ 0.3, 0.72 },
+            .{ 0.18, 0.78 },
+            .{ 0.08, 0.86 },
+            .{ -0.08, 0.86 },
+            .{ -0.18, 0.78 },
+            .{ -0.3, 0.72 },
+            .{ -0.4, 0.86 },
+            .{ -0.55, 0.78 },
+            .{ -0.65, 0.6 },
+            .{ -0.55, 0.35 },
+            .{ 0, 0.32 },
+        });
+        // Over the skirt, so with it.
+        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(&g.flowers, half, &.{
+            .{ 0, 0.22 },
+            .{ 0.4, 0.2 },
+            .{ 0.8, 0.3 },
+            .{ 1.05, 0.05 },
+            .{ 1.05, 0.5 },
+            .{ 0.6, 0.62 },
+            .{ 0, 0.46 },
+            .{ 0, 0.4 },
+            .{ 0, 0.3 },
+            .{ 0, 0.22 },
+        });
+        try g.ellipse(&g.flowers, frame, .{ 0, 0.16 }, .{ 0.14, 0.2 }, 16);
+    }
+
+    /// Three long petals hanging from a small green cup, with a mark on the middle one.
+    fn snowdrop(g: *Garden, f: Layout.Flower) !void {
+        const frame = sideways(f, 0.6);
+        for ([_]Frame{ frame, frame.mirrored() }) |half| try g.outline(&g.flowers, half, &.{
+            .{ 0, 0.1 },
+            .{ 0.6, 0.15 },
+            .{ 1.15, 0.7 },
+            .{ 0.85, 0.95 },
+            .{ 0.5, 1 },
+            .{ 0.1, 0.6 },
+            .{ 0, 0.1 },
+        });
+        try g.outline(&g.flowers, frame, &.{
+            .{ 0, 0.1 },
+            .{ 0.6, 0.4 },
+            .{ 0.6, 0.95 },
+            .{ 0, 1 },
+            .{ -0.6, 0.95 },
+            .{ -0.6, 0.4 },
+            .{ 0, 0.1 },
+        });
+        for ([_]f32{ -1, 1 }) |side| try g.ellipse(&g.centers, frame, .{ side * 0.12, 0.82 }, .{ 0.1, 0.07 }, 12);
+        try g.ellipse(&g.buds, frame, .{ 0, 0.1 }, .{ 0.2, 0.11 }, 16);
+    }
+
     /// Petals of one shape all around the flower's center, starting anywhere.
     fn petals(g: *Garden, f: Layout.Flower, count: usize, wide: f32, long: f32, path: []const Point) !f32 {
         return g.petalsFrom(f, g.random.float(f32) * 2 * pi, count, wide, long, path);
@@ -481,7 +780,7 @@ const Garden = struct {
             while (i < count) : (i += 2) {
                 const d = polar(start + float(i) / float(count) * 2 * pi, 1);
                 const tall = (room(f, d) + average) / 2 * 0.95 * long;
-                try g.outline(.{
+                try g.outline(&g.flowers, .{
                     .origin = f.center,
                     .x = turned(d) * splat(average * wide * long),
                     .y = d * splat(tall),
@@ -492,7 +791,7 @@ const Garden = struct {
     }
 
     fn dot(g: *Garden, center: Point, radius: f32) !void {
-        try g.ellipse(&g.flowers, .{ .origin = center, .x = .{ 1, 0 }, .y = .{ 0, 1 } }, .{ 0, 0 }, splat(radius), 16);
+        try g.ellipse(&g.centers, .{ .origin = center, .x = .{ 1, 0 }, .y = .{ 0, 1 } }, .{ 0, 0 }, splat(radius), 16);
     }
 
     /// Two overlapping ovals.
@@ -742,7 +1041,7 @@ fn float(n: usize) f32 {
 const nothing: Layout = .{ .vines = &.{}, .flowers = &.{}, .buds = &.{}, .leaves = &.{}, .gaps = &.{} };
 
 fn expectFinite(shapes: types.Shapes) !void {
-    for ([_][]const []const Point{ shapes.leaves, shapes.veins, shapes.flowers, shapes.buds }) |lines| {
+    for ([_][]const []const Point{ shapes.leaves, shapes.veins, shapes.flowers, shapes.centers, shapes.buds }) |lines| {
         for (lines) |line| {
             try std.testing.expect(line.len >= 2);
             for (line) |p| try std.testing.expect(std.math.isFinite(p[0]) and std.math.isFinite(p[1]));
@@ -770,9 +1069,10 @@ test "flowers of every kind stay near their cell" {
             var layout = nothing;
             layout.flowers = &.{flower};
             const shapes = try make(arena_state.allocator(), prng.random(), layout, kind);
-            try std.testing.expect(shapes.flowers.len > 0);
+            // The thin one has no room for some petals.
+            try std.testing.expect(shapes.flowers.len + shapes.centers.len > 0);
             try expectFinite(shapes);
-            for (shapes.flowers) |line| for (line) |p| {
+            for ([_][]const []const Point{ shapes.flowers, shapes.centers, shapes.buds }) |lines| for (lines) |line| for (line) |p| {
                 try std.testing.expect(length(p - center) <= 1.5 * reach(flower));
             };
         };

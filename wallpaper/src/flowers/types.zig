@@ -25,7 +25,9 @@ pub const Shapes = struct {
     leaves: []const []const Point,
     veins: []const []const Point,
     flowers: []const []const Point,
+    /// Over the flowers.
+    centers: []const []const Point,
     buds: []const []const Point,
 };
 
-pub const Kind = enum { peony, daisy, rose, tulip, bellflower, sunflower, poppy, cosmos, lily, lotus, cornflower, hydrangea };
+pub const Kind = enum { peony, daisy, rose, tulip, bellflower, sunflower, poppy, cosmos, lily, lotus, cornflower, hydrangea, hibiscus, dahlia, pansy, anemone, plumeria, daffodil, iris, lavender, thistle, dandelion, fuchsia, snowdrop };

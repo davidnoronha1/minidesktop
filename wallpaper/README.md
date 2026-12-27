@@ -31,11 +31,12 @@ Flowers repaints only what changes, about 4 ms per picture at 1080p, and is stil
 
 ## Flowers
 
-`--preset flowers` fills the screen with vines, leaves and `--flower` peony, daisy, rose, tulip,
-bellflower, sunflower, poppy, cosmos, lily, lotus, cornflower or hydrangea, or all of them `mixed`. The
-colors are pastels, at the top of [Flowers.zig](src/Flowers.zig). It is a still picture: about 0.07 s to draw at 1080p,
-then nothing. The vines and the first three flowers are from Lingdong Huang's sketch
-[ornalt](https://github.com/LingDong-/dither-sketches/blob/main/ornalt.dh).
+`--preset flowers` fills the screen with vines, leaves and 24 kinds of flowers. `--flower` grows only
+one: peony, daisy, rose, tulip, bellflower, sunflower, poppy, cosmos, lily, lotus, cornflower, hydrangea,
+hibiscus, dahlia, pansy, anemone, plumeria, daffodil, iris, lavender, thistle, dandelion, fuchsia or
+snowdrop. The colors are pastels, at the top of [Flowers.zig](src/Flowers.zig). It is a still picture:
+about 0.07 s to draw at 1080p, then nothing. The vines and the first three flowers are from Lingdong
+Huang's sketch [ornalt](https://github.com/LingDong-/dither-sketches/blob/main/ornalt.dh).
 
 ## Shaders
 

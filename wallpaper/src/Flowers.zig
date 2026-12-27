@@ -31,20 +31,32 @@ const vine_color = 0xe4d8c0;
 const vine_width = 3;
 const outline_width = 6;
 
-const Colors = struct { flower: u32, leaf: u32 };
+const Colors = struct { flower: u32, center: u32, leaf: u32 };
 const colors: std.enums.EnumArray(Kind, Colors) = .init(.{
-    .peony = .{ .flower = 0xffb8a8, .leaf = 0xb8e0c8 },
-    .daisy = .{ .flower = 0xfde4a8, .leaf = 0xc0d8b0 },
-    .rose = .{ .flower = 0xffcadc, .leaf = 0xb5ead7 },
-    .tulip = .{ .flower = 0xf8b4c8, .leaf = 0xc8e6ba },
-    .bellflower = .{ .flower = 0xcfbaf8, .leaf = 0xb5dccb },
-    .sunflower = .{ .flower = 0xfbdf94, .leaf = 0xc8deac },
-    .poppy = .{ .flower = 0xffafb0, .leaf = 0xbcd8ac },
-    .cosmos = .{ .flower = 0xefc4f0, .leaf = 0xb8e4d2 },
-    .lily = .{ .flower = 0xfff0dc, .leaf = 0xb8deb2 },
-    .lotus = .{ .flower = 0xf9cfe4, .leaf = 0xacdeca },
-    .cornflower = .{ .flower = 0xabc6fb, .leaf = 0xb6d4c6 },
-    .hydrangea = .{ .flower = 0xb6dcf8, .leaf = 0xb2dcba },
+    .peony = .{ .flower = 0xffb8a8, .center = 0xffe2c4, .leaf = 0xb8e0c8 },
+    .daisy = .{ .flower = 0xfde4a8, .center = 0xffc99a, .leaf = 0xc0d8b0 },
+    .rose = .{ .flower = 0xffcadc, .center = 0xfff0c9, .leaf = 0xb5ead7 },
+    .tulip = .{ .flower = 0xf8b4c8, .center = 0xfde4a8, .leaf = 0xc8e6ba },
+    .bellflower = .{ .flower = 0xcfbaf8, .center = 0xfde4a8, .leaf = 0xb5dccb },
+    .sunflower = .{ .flower = 0xfbdf94, .center = 0xd9b69a, .leaf = 0xc8deac },
+    .poppy = .{ .flower = 0xffafb0, .center = 0xcbb8e8, .leaf = 0xbcd8ac },
+    .cosmos = .{ .flower = 0xefc4f0, .center = 0xfde4a8, .leaf = 0xb8e4d2 },
+    .lily = .{ .flower = 0xfff0dc, .center = 0xffc6a8, .leaf = 0xb8deb2 },
+    .lotus = .{ .flower = 0xf9cfe4, .center = 0xfde4a8, .leaf = 0xacdeca },
+    .cornflower = .{ .flower = 0xabc6fb, .center = 0xdccbfa, .leaf = 0xb6d4c6 },
+    .hydrangea = .{ .flower = 0xb6dcf8, .center = 0xf4f6ff, .leaf = 0xb2dcba },
+    .hibiscus = .{ .flower = 0xffa9b8, .center = 0xfde4a8, .leaf = 0xb4dcb4 },
+    .dahlia = .{ .flower = 0xffc09f, .center = 0xfff0c9, .leaf = 0xb8d8b0 },
+    .pansy = .{ .flower = 0xc3b1f3, .center = 0x6f62a8, .leaf = 0xb9e0c0 },
+    .anemone = .{ .flower = 0xc9d6ff, .center = 0x7d78b0, .leaf = 0xb4d8c4 },
+    .plumeria = .{ .flower = 0xfff4d6, .center = 0xffd08f, .leaf = 0xa8dcc0 },
+    .daffodil = .{ .flower = 0xfff0a8, .center = 0xffc48c, .leaf = 0xb9dcaa },
+    .iris = .{ .flower = 0xb3b4f6, .center = 0xfde4a8, .leaf = 0xaccfc0 },
+    .lavender = .{ .flower = 0xc9b6f2, .center = 0xf1e8ff, .leaf = 0xb8d4be },
+    .thistle = .{ .flower = 0xe0b0ec, .center = 0xf6dcff, .leaf = 0xb2d2b8 },
+    .dandelion = .{ .flower = 0xf1f2f8, .center = 0xd9c3a5, .leaf = 0xc0dca8 },
+    .fuchsia = .{ .flower = 0xffa8cb, .center = 0xc7b0f5, .leaf = 0xb0dcbc },
+    .snowdrop = .{ .flower = 0xf4f6ff, .center = 0xc0e8b8, .leaf = 0xa6d8b4 },
 });
 
 /// How long plants take to grow back and to make room, in seconds.
@@ -95,7 +107,7 @@ const Plant = struct {
 
     fn shape(plant: *Plant, random: std.Random) !void {
         plant.shapes = try shapes.make(plant.arena.allocator(), random, plant.part, plant.kind);
-        const low, const high = bounds(&.{ plant.shapes.leaves, plant.shapes.flowers, plant.shapes.buds });
+        const low, const high = bounds(&.{ plant.shapes.leaves, plant.shapes.flowers, plant.shapes.centers, plant.shapes.buds });
         // At least its root: a cell may be too small for any shape.
         plant.low = @min(plant.root, low) - splat(1);
         plant.high = @max(plant.root, high) + splat(1);
@@ -276,12 +288,16 @@ const Garden = struct {
         const paints = colors.get(plant.kind);
         // Starts and ends slowly.
         const size = plant.grown * plant.grown * (3 - 2 * plant.grown);
-        for ([_][]const []const Point{ plant.shapes.leaves, plant.shapes.veins, plant.shapes.flowers, plant.shapes.buds }, 0..) |lines, kind| {
+        for ([_][]const []const Point{ plant.shapes.leaves, plant.shapes.veins, plant.shapes.flowers, plant.shapes.centers, plant.shapes.buds }, 0..) |lines, kind| {
             for (lines) |line| {
                 g.outline.clearRetainingCapacity();
                 for (line) |point| try g.outline.append(g.painter.arena, plant.root + (point - plant.root) * splat(size));
                 const veins = kind == 1;
-                if (!veins) try g.painter.fill(g.outline.items, if (kind == 2) paints.flower else paints.leaf);
+                if (!veins) try g.painter.fill(g.outline.items, switch (kind) {
+                    2 => paints.flower,
+                    3 => paints.center,
+                    else => paints.leaf,
+                });
                 try g.painter.stroke(g.outline.items, !veins, 1.5 * size, outline_color);
             }
         }
@@ -289,7 +305,7 @@ const Garden = struct {
 };
 
 /// `mixed`, or one kind for the whole screen.
-pub const Choice = enum { mixed, peony, daisy, rose, tulip, bellflower, sunflower, poppy, cosmos, lily, lotus, cornflower, hydrangea };
+pub const Choice = enum { mixed, peony, daisy, rose, tulip, bellflower, sunflower, poppy, cosmos, lily, lotus, cornflower, hydrangea, hibiscus, dahlia, pansy, anemone, plumeria, daffodil, iris, lavender, thistle, dandelion, fuchsia, snowdrop };
 
 pub fn draw(f: *Flowers, options: Options, canvas: Canvas) !Canvas.Next {
     if (f.garden) |g| {
