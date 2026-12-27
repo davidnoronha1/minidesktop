@@ -1,13 +1,15 @@
 # md-wallpaper
 
-Conway's Game of Life as the desktop wallpaper, and a small base for drawing your own: every
-screen is an array of pixels that [draw.zig](src/draw.zig) fills. Pure Zig, one static binary with
+Conway's Game of Life or a garden of flowers as the desktop wallpaper, and a small base for drawing
+your own: every screen is an array of pixels that [draw.zig](src/draw.zig) fills. Pure Zig, one static binary with
 no libraries, about 17 MB of memory for a moving 1080p wallpaper.
 
 ```sh
 make run        # over the current wallpaper, in the background; STATS=1 prints what it costs
 make stop       # back to the wallpaper you had
 make run PX=2 FPS=60    # pixels per cell, generations per second (0: every frame)
+make run PRESET=flowers # a new garden every time; SEED=7 for the same one
+make run PRESET=flowers FLOWER=tulip
 make install    # to ~/.local/bin/md-wallpaper
 make test       # the automaton against a plain version, and drawing at odd sizes
 make watch      # compile errors as you save
@@ -17,12 +19,22 @@ Needs a compositor with `wlr-layer-shell` and `viewporter`, such as niri or sway
 niri, replace `swaybg` in `config.kdl` with
 `spawn-at-startup "md-wallpaper"`, plus `"--px" "2" "--fps" "60"` to change the defaults.
 
+## Flowers
+
+`--preset flowers` fills the screen with vines, leaves and `--flower` peony, daisy, rose, tulip,
+bellflower or sunflower, or all of them `mixed`. It is a still picture: about 0.2 s to draw at 1080p,
+then nothing. The vines and the first three flowers are from Lingdong Huang's sketch
+[ornalt](https://github.com/LingDong-/dither-sketches/blob/main/ornalt.dh).
+
 ## Changing it
 
-- [src/draw.zig](src/draw.zig): default size and speed, rule and colours at the top, and the drawing.
-  A field added to `Options` becomes a command line flag.
-  `draw` gets a `Canvas` and returns when to draw again: `.{ .after = seconds }`, or `.still`, which
+- [src/draw.zig](src/draw.zig): the presets and the options. A field added to `Options` becomes a
+  command line flag. A preset's `draw` gets a `Canvas` and returns when to draw again: `.{ .after = seconds }`, or `.still`, which
   costs nothing afterwards, not even the pixels' memory.
+- [src/Life.zig](src/Life.zig): the rule and colours at the top, and the drawing.
+- [src/Flowers.zig](src/Flowers.zig): the colours, and how much fits on a screen.
+  [layout.zig](src/flowers/layout.zig) grows the vines, [shapes.zig](src/flowers/shapes.zig) has a
+  function per flower, and [paint.zig](src/flowers/paint.zig) fills and strokes outlines.
 - [src/Automaton.zig](src/Automaton.zig): the cells and their rule, a SIMD vector at a time.
 - [src/main.zig](src/main.zig): screens, buffers and timing. It shares its Wayland code with
   `md-layer-proxy`, as aerogel's `wayland` module.

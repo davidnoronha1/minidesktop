@@ -461,7 +461,7 @@ fn seconds(clock: linux.clockid_t) f64 {
     return @as(f64, @floatFromInt(time.sec)) + @as(f64, @floatFromInt(time.nsec)) / std.time.ns_per_s;
 }
 
-/// `--stats`, and `--name N` for each of draw.zig's options.
+/// `--stats`, and `--name value` for each of draw.zig's options.
 fn parseArgs(args: []const [*:0]const u8, options: *Options, stats: *?Stats) !void {
     var i: usize = 0;
     next: while (i < args.len) : (i += 1) {
@@ -475,7 +475,12 @@ fn parseArgs(args: []const [*:0]const u8, options: *Options, stats: *?Stats) !vo
                 i += 1;
                 if (i == args.len) return error.Usage;
                 const field = &@field(options, name);
-                field.* = try std.fmt.parseInt(@TypeOf(field.*), std.mem.span(args[i]), 10);
+                const T = @TypeOf(field.*);
+                const value = std.mem.span(args[i]);
+                field.* = switch (@typeInfo(T)) {
+                    .@"enum" => std.meta.stringToEnum(T, value) orelse return error.Usage,
+                    else => try std.fmt.parseInt(T, value, 10),
+                };
                 continue :next;
             }
         }
@@ -489,7 +494,12 @@ pub fn main(init: std.process.Init.Minimal) u8 {
     parseArgs(init.args.vector[1..], &options, &stats) catch {
         std.debug.print("Usage: md-wallpaper [--stats]", .{});
         inline for (@typeInfo(Options).@"struct".field_names) |name| {
-            std.debug.print(" [--{s} N]", .{name});
+            const T = @FieldType(Options, name);
+            std.debug.print(" [--{s} ", .{name});
+            if (@typeInfo(T) == .@"enum") {
+                for (std.enums.values(T), 0..) |value, n| std.debug.print("{s}{t}", .{ if (n == 0) "" else "|", value });
+            } else std.debug.print("N", .{});
+            std.debug.print("]", .{});
         }
         std.debug.print("\n", .{});
         return 2;

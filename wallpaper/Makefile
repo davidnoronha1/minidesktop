@@ -29,10 +29,11 @@ test: build | _md-banner
 
 # Over the current wallpaper, in the background until `make stop`. Replaces one already running.
 # PX is pixels per cell, FPS generations per second (0: every frame of the screen).
+# PRESET=flowers grows a garden instead, of one kind with FLOWER=rose, the same each time with SEED=7.
 # STATS=1 prints here what it costs, every second.
 run: build stop | _md-banner
 	$(call md_step,Run,./$(BIN) (background))
-	$(Q)./$(BIN) $(if $(STATS),--stats) $(if $(PX),--px $(PX)) $(if $(FPS),--fps $(FPS)) &
+	$(Q)./$(BIN) $(if $(STATS),--stats) $(if $(PX),--px $(PX)) $(if $(FPS),--fps $(FPS)) $(if $(PRESET),--preset $(PRESET)) $(if $(FLOWER),--flower $(FLOWER)) $(if $(SEED),--seed $(SEED)) &
 	$(call md_done,md-wallpaper started)
 
 stop: | _md-banner
