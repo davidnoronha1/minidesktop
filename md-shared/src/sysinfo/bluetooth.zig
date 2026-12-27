@@ -200,6 +200,8 @@ pub const Watcher = struct {
 
     /// Path of the adapter in use, as last read; empty if there is none.
     adapter: [:0]const u8 = "",
+    power_serial: u32 = 0,
+    power_unblock_tried: bool = false,
     scan_until: ?i64 = null,
     running: ?Running = null,
     failure: ?[]const u8 = null,
@@ -292,6 +294,8 @@ pub const Watcher = struct {
         c.dbus_connection_unref(conn);
         self.conn = null;
         self.reading = 0;
+        self.power_serial = 0;
+        self.power_unblock_tried = false;
         self.refresh_at = null;
         self.dirty_since = null;
         self.scan_until = null;
@@ -315,6 +319,28 @@ pub const Watcher = struct {
                 if (serial == self.reading) {
                     self.reading = 0;
                     self.publish(if (ok) msg else null);
+                } else if (self.power_serial != 0 and serial == self.power_serial) {
+                    self.power_serial = 0;
+                    if (ok) {
+                        self.failure = null;
+                        self.power_unblock_tried = false;
+                    } else if (!self.power_unblock_tried and isBlockedError(msg)) {
+                        self.power_unblock_tried = true;
+                        if (self.unblockRfkill()) {
+                            self.power_serial = self.call(self.adapter, c.DBUS_INTERFACE_PROPERTIES, "Set", .{
+                                adapter_interface, "Powered", .{ .variant = true },
+                            });
+                        } else {
+                            self.failure = "Bluetooth is blocked by rfkill.";
+                            self.refresh();
+                        }
+                    } else {
+                        self.failure = if (isBlockedError(msg))
+                            "Bluetooth is blocked by rfkill."
+                        else
+                            "Could not turn Bluetooth on or off.";
+                        self.refresh();
+                    }
                 } else if (self.running) |*running| {
                     if (serial != running.serial) return;
                     if (!ok) return self.finish(false);
@@ -335,9 +361,13 @@ pub const Watcher = struct {
     pub fn act(self: *Watcher, request: Request) void {
         const now = os.milliseconds(self.io);
         switch (request) {
-            .power => |on| _ = self.call(self.adapter, c.DBUS_INTERFACE_PROPERTIES, "Set", .{
-                adapter_interface, "Powered", .{ .variant = on },
-            }),
+            .power => |on| {
+                self.failure = null;
+                self.power_unblock_tried = false;
+                self.power_serial = self.call(self.adapter, c.DBUS_INTERFACE_PROPERTIES, "Set", .{
+                    adapter_interface, "Powered", .{ .variant = on },
+                });
+            },
             .scan => {
                 _ = self.call(self.adapter, adapter_interface, "StartDiscovery", .{});
                 self.scan_until = now + scan_ms;
@@ -417,6 +447,22 @@ pub const Watcher = struct {
 
     fn reject(_: *Watcher, conn: dbus.Connection, msg: dbus.Message) void {
         dbus.send(conn, c.dbus_message_new_error(msg, "org.bluez.Error.Rejected", "Not supported") orelse return);
+    }
+
+    fn isBlockedError(msg: dbus.Message) bool {
+        const name = c.dbus_message_get_error_name(msg) orelse return false;
+        return std.mem.eql(u8, std.mem.span(name), "org.bluez.Error.Blocked");
+    }
+
+    fn unblockRfkill(self: *Watcher) bool {
+        const res = std.process.run(self.allocator, self.io, .{
+            .argv = &.{ "rfkill", "unblock", "bluetooth" },
+            .stdout_limit = .limited(256),
+            .stderr_limit = .limited(256),
+        }) catch return false;
+        defer self.allocator.free(res.stdout);
+        defer self.allocator.free(res.stderr);
+        return res.term == .exited and res.term.exited == 0;
     }
 
     fn refresh(self: *Watcher) void {
