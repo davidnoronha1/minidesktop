@@ -13,6 +13,6 @@ import { tabs } from "./tabs";
 import { web } from "./web";
 import { windows } from "./windows";
 
-const coreModes: AnyMode[] = [bangs, math, files, clipboard, windows, tabs, apps, actions, ai, web];
+const coreModes: AnyMode[] = [bangs, math, files, clipboard, windows, tabs, apps, actions, web, ai];
 export const mentions = createMentionsMode(coreModes);
 export const modes: AnyMode[] = [mentions, ...coreModes];

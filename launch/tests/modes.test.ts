@@ -18,12 +18,12 @@ const asked = (input: string) => route(input, modes).map((r) => r.mode.id);
 
 test("who gets what", () => {
   expect(asked("")).toEqual(["windows", "tabs", "apps"]);
-  expect(asked("fire")).toEqual(["files", "windows", "tabs", "apps", "actions", "ai", "web"]);
-  expect(asked("2+2")).toEqual(["math", "windows", "tabs", "apps", "actions", "ai", "web"]);
+  expect(asked("fire")).toEqual(["files", "windows", "tabs", "apps", "actions", "web", "ai"]);
+  expect(asked("2+2")).toEqual(["math", "windows", "tabs", "apps", "actions", "web", "ai"]);
   expect(asked("=pi")).toEqual(["math"]);
   expect(asked("!gh zig")).toEqual(["bangs"]);
   expect(asked("zig !gh")).toEqual(["bangs"]);
-  expect(asked("hello world!")).toEqual(["windows", "tabs", "apps", "actions", "ai", "web"]);
+  expect(asked("hello world!")).toEqual(["windows", "tabs", "apps", "actions", "web", "ai"]);
   expect(asked("@")).toEqual(["mentions"]);
   expect(asked("@f")).toEqual(["mentions"]);
   expect(asked("@c")).toEqual(["clipboard"]);
@@ -35,8 +35,8 @@ test("who gets what", () => {
   expect(asked("@ai")).toEqual(["mentions"]);
   expect(asked("@ai what is a monad")).toEqual(["ai"]);
   expect(asked("@f report")).toEqual(["files"]);
-  expect(asked("PLAN.md")).toEqual(["files", "windows", "tabs", "apps", "actions", "ai", "web"]);
-  expect(asked("~/Downloads")).toEqual(["files", "windows", "tabs", "apps", "actions", "ai", "web"]);
+  expect(asked("PLAN.md")).toEqual(["files", "windows", "tabs", "apps", "actions", "web", "ai"]);
+  expect(asked("~/Downloads")).toEqual(["files", "windows", "tabs", "apps", "actions", "web", "ai"]);
 });
 
 test("@ mentions list available prefixes and match valid tokens", () => {
@@ -158,14 +158,14 @@ test("bangs open the site's search", async () => {
   expect(front.opened).toEqual(["https://www.youtube.com"]);
 
   const other = bang("!imdb alien");
-  expect(other.ids).toEqual(["duckduckgo"]);
+  expect(other.ids).toEqual(["brave"]);
   await other.run();
-  expect(other.opened).toEqual(["https://duckduckgo.com/?q=!imdb%20alien"]);
+  expect(other.opened).toEqual(["https://search.brave.com/search?q=!imdb%20alien"]);
 });
 
 test("a bang being typed lists the ones it can become", () => {
   expect(bang("!g").ids).toEqual(["g", "gh", "gm", "gi"]);
-  expect(bang("!wiki").ids).toEqual(["w", "duckduckgo"]);
+  expect(bang("!wiki").ids).toEqual(["w", "brave"]);
   expect(bang("!g").run(1)).toEqual({ input: "!gh " });
   expect(bang("!").ids.length).toBeGreaterThan(5);
 });
@@ -175,7 +175,7 @@ test("web search", async () => {
   const host = async (_: string, args: { url: string }) => { opened.push(args.url); };
   const [item] = (await web.results("a & b", { host: host as any, signal: new AbortController().signal, data: undefined }));
   await item.actions[0].run();
-  expect(opened).toEqual(["https://duckduckgo.com/?q=a%20%26%20b"]);
+  expect(opened).toEqual(["https://search.brave.com/search?q=a%20%26%20b"]);
 });
 
 const app = (name: string, generic = "", keywords = "", uses = 0): AppInfo => ({ id: `${name}.desktop`, actionOf: "", name, generic, keywords, uses });

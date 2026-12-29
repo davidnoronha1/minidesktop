@@ -9,13 +9,13 @@ open, it closes.
 | `fire` | applications by name, kind or keyword; the most used first |
 | `new win` | applications' own actions, such as a browser's "New Window" |
 | `2+2`, `5 km to miles`, `=pi` | the result. Enter copies it, Ctrl+Enter continues with it |
-| `!gh zig` or `zig !gh` | a search on that site; `!` lists the known ones, any other goes to DuckDuckGo |
+| `!gh zig` or `zig !gh` | a search on that site; `!` lists the known ones, any other goes to Brave Search |
 | `@c` | clipboard history with text and image previews. Enter copies the selected entry |
 | `@f query` | file search |
 | `@t query` | open Chromium tabs. Enter focuses, Ctrl+Enter closes. Needs the extension below |
 | `@w query` | open windows (niri). Enter focuses, Ctrl+Enter closes. Also shown above apps by default |
 | `@ai query` | an inline AI answer |
-| anything else | a DuckDuckGo search |
+| anything else | Enter searches the web with Brave Search; Alt+Enter asks in md-chat instead |
 
 Start directly in a mode with `md-launch @c`, `md-launch @f`, `md-launch @w`, or `md-launch @ai`.
 

@@ -14,7 +14,7 @@ export const web = defineMode({
     {
       id: "search",
       title: `Search the web for “${query}”`,
-      subtitle: "DuckDuckGo",
+      subtitle: "Brave Search",
       score: score.fallback,
       actions: [{ label: "Search", run: () => host("open.url", { url: searchUrl(query) }) }],
     },

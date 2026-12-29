@@ -213,15 +213,13 @@ def searches():
     p = Launch()
     p.type("alien !imdb")
     p.key("Enter", 13)
-    p.exits("another bang", "xdg-open https://duckduckgo.com/?q=!imdb%20alien")
+    p.exits("another bang", "xdg-open https://search.brave.com/search?q=!imdb%20alien")
 
     p = Launch()
     p.type("nothing like that")
-    # The AI preview is first when no app matches. Select the web result explicitly.
-    p.key("ArrowDown", 40)
-    p.expect("web result selected", f"({SELECTED}).includes('DuckDuckGo')", True)
+    p.expect("web search comes before the AI", f"({SELECTED}).includes('Brave Search')", True)
     p.key("Enter", 13)
-    p.exits("a plain search", "xdg-open https://duckduckgo.com/?q=nothing%20like%20that")
+    p.exits("a plain search", "xdg-open https://search.brave.com/search?q=nothing%20like%20that")
 
 
 def closing():
