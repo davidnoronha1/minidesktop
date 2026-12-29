@@ -166,6 +166,19 @@ def record():
     asked = start(launcher, "--screenshot-window", extra_env={"NIRI_SOCKET": "x", "PATH": f"{fakes}:{os.environ['PATH']}"})
     daemon.check("on niri, niri takes the screenshot", asked.stdout == "msg action screenshot-window --show-pointer false\n", asked)
 
+    (fakes / "slurp").write_text("#!/bin/sh\necho '1,2 301x201'\n")
+    (fakes / "wf-recorder").write_text('#!/bin/sh\necho "$2" > "$6"\n')
+    (fakes / "notify-send").write_text(f'#!/bin/sh\necho "$3" >> "{daemon.tmp}/notes"\n')
+    for program in ("slurp", "wf-recorder", "notify-send"):
+        (fakes / program).chmod(0o755)
+    path = {"PATH": f"{fakes}:{os.environ['PATH']}"}
+    start(launcher, "--record-area", extra_env=path)
+    start(launcher, "--stop-recording", extra_env=path)
+    recorded = [file.read_text() for file in Path(daemon.env["HOME"], "Videos").glob("Recording *.mkv")]
+    notes = (daemon.tmp / "notes").read_text().splitlines()
+    daemon.check("records an area picked on the screen, without a window", recorded == ["1,2 301x201\n"] and
+                 notes == ["Recording saved", "Nothing is being recorded"], (recorded, notes))
+
     start(launcher, "--screenshot", extra_env={"NIRI_SOCKET": ""})
     window = page(launcher.name)
     window.wait("document.activeElement?.id === 'choose'", "the focused button to choose a source")

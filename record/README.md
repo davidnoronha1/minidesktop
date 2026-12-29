@@ -26,7 +26,15 @@ part to keep, then **Save screenshot…** or **Copy**.
 niri takes them. It saves to its `screenshot-path`, copies to the clipboard and shows a notification.
 On another desktop all three open this window, which takes one as soon as a source is chosen.
 
-## Dependencies
+## Recording from md-launch
+
+**Record an area of the screen** (`md-record --record-area`) opens no window: drag over a part, or click for
+the whole screen. **Stop recording**, or the same action again, saves it to the videos folder and shows a
+notification. It needs [slurp](https://github.com/emersion/slurp) and
+[wf-recorder](https://github.com/ammen99/wf-recorder) (Void: `xbps-install slurp wf-recorder`), and a
+compositor with `wlr-screencopy`, such as niri. Without them it opens the window below.
+
+## The window's dependencies
 
 No native code, ffmpeg or recording library. Chromium does the work:
 
