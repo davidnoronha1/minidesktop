@@ -71,6 +71,7 @@ test "regenerated Chromium viewer shortcuts cannot bypass Aerogel" {
     const include = @import("../src/host.zig").includeApplication;
     try testing.expect(!include(apps.parseEntry(id, header ++ "Font Viewer" ++ direct, "").?));
     try testing.expect(!include(apps.parseEntry(id, header ++ "md-image-viewer" ++ direct, "").?));
+    try testing.expect(!include(apps.parseEntry(id, header ++ "Screen Recorder" ++ direct, "").?));
     try testing.expect(include(apps.parseEntry(id, header ++ "Other" ++ direct, "").?));
     try testing.expect(include(apps.parseEntry(id, header ++ "Font Viewer\nExec=chromium --app-id=abc", "").?));
     try testing.expect(include(apps.parseEntry("md-font.desktop", header ++ "Font Viewer\nExec=md-font %F", "").?));

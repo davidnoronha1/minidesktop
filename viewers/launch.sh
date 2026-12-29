@@ -1,9 +1,10 @@
 #!/bin/sh
 set -eu
 
-# Chromium registers a second menu entry when Aerogel installs a PWA.
-# Direct --app-id launches bypass the daemon. Keep pinned IDs working too.
-repair_shortcuts() {
+# Chromium writes a menu entry of its own when Aerogel installs a PWA, before `aerogel launch`
+# returns. It would be a duplicate that bypasses the daemon. Older versions of this script hid it
+# and pointed it at the tool; those go too. Chromium doesn't write it again.
+remove_shortcuts() {
     case "$name" in
         md-font) title="Font Viewer" ;;
         md-image-viewer) title=md-image-viewer ;;
@@ -13,8 +14,8 @@ repair_shortcuts() {
     for entry in "$1"/applications/chrome-*-Default.desktop; do
         [ -f "$entry" ] || continue
         grep -Fxq "Name=$title" "$entry" || continue
-        grep '^Exec=' "$entry" | grep -Fq -- "--user-data-dir=$1/aerogel/daemon-browser " || continue
-        sed -i -e '/^NoDisplay=/d' -e "s|^Exec=.*|Exec=$name %F\\nNoDisplay=true|" "$entry"
+        grep '^Exec=' "$entry" | grep -Fq -e "--user-data-dir=$1/aerogel/daemon-browser " -e "Exec=$name %F" || continue
+        rm -f -- "$entry"
     done
 }
 
@@ -23,8 +24,8 @@ name=${0##*/}
 if [ "$name" = launch.sh ]; then
     name=$1
     shift
-    if [ "${1:-}" = --repair-shortcuts ]; then
-        repair_shortcuts "$2"
+    if [ "${1:-}" = --remove-shortcuts ]; then
+        remove_shortcuts "$2"
         exit 0
     fi
 fi
@@ -57,14 +58,14 @@ case "$name ${1:-}" in "md-record --screenshot"*)
         exec niri msg action "${1#--}" --show-pointer false
     fi
     "$aerogel" launch --app-dir "$app_dir" -- --screenshot >/dev/null
-    repair_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"
+    remove_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"
     exit 0
 esac
 
 # The recording action in md-record.desktop, which the page reads.
 if [ "$name ${1:-}" = "md-record --record-area" ]; then
     "$aerogel" launch --app-dir "$app_dir" -- --record-area >/dev/null
-    repair_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"
+    remove_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"
     exit 0
 fi
 
@@ -89,5 +90,5 @@ else
         set -- "$@" "--file=$path"
     done
     "$aerogel" launch --app-dir "$app_dir" "$@" >/dev/null
-    repair_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"
+    remove_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"
 fi
