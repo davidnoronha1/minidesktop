@@ -4,6 +4,13 @@ One input for launching applications, math and web searches, for [minidesktop](.
 opens, does what you choose and exits, so it uses no memory while closed. Started again while it is
 open, it closes.
 
+![Asking md-launch for an integral and converting 2 lb to kg](docs/ask.gif)
+
+<p align="center">
+  <img src="docs/apps.png" alt="md-launch listing applications" width="38%" />
+  <img src="docs/files.png" alt="md-launch finding a file and previewing it" width="60%" />
+</p>
+
 | Type | Get |
 |---|---|
 | `fire` | applications by name, kind or keyword; the most used first |
@@ -24,7 +31,7 @@ Start directly in a mode with `md-launch @c`, `md-launch @f`, `md-launch @w`, or
 `aerogel-prod daemon --hub` before md-launch starts it, then load [chromium-tabs/](chromium-tabs/)
 in Chromium as an unpacked extension (`chrome://extensions`, Developer mode, **Load unpacked**).
 The extension keeps the hub's `tabs` channel up to date on `127.0.0.1:47311`. See
-[the hub docs](../aerogel/docs/hub.md).
+[the hub section of the aerogel guide](../aerogel/docs/dev.md#10-the-channel-hub).
 
 Clipboard history uses `cliphist` and `wl-clipboard`. If your Wayland session does not
 already record clipboard history, add these watchers to your compositor startup:
