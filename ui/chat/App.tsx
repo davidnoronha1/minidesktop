@@ -1,11 +1,14 @@
-import { TitleBar } from "@aerogel/ui";
+import { cx, TitleBar } from "@aerogel/ui";
 import "highlight.js/styles/github-dark.css";
 import "katex/dist/katex.min.css";
 import { ArrowUp, Sparkles } from "lucide-preact";
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { busy, messages, providerName, sendPrompt, startChat } from "../../chat/src/app";
+import { Backdrop, behind } from "../Backdrop";
+import GhostFibers from "../bits/GhostFibers";
 import { DesktopTheme } from "../DesktopTheme";
+import { WaitingText } from "../WaitingText";
 import { Message } from "./Message";
 import styles from "./chat.module.css";
 
@@ -98,7 +101,10 @@ function ChatApp() {
   return (
     <DesktopTheme layout="column">
       <TitleBar start={<Sparkles size={15} />} title="md-chat" />
-      <main class={styles.root}>
+      <main class={cx(styles.root, behind)}>
+        {!history.length && !busy.value && (
+          <Backdrop opacity={0.6}><GhostFibers glowColor="#6d7fd6" /></Backdrop>
+        )}
         <div class={styles.list} ref={list}>
           <div class={styles.column} ref={column}>
             {!history.length && !busy.value && (
@@ -116,7 +122,7 @@ function ChatApp() {
               <Message key={msg.id} msg={msg} streaming={streaming && msg === latest} />
             ))}
             {busy.value && !streaming && (
-              <div role="status" class={styles.thinking}>Thinking…</div>
+              <div role="status" class={styles.thinking}><WaitingText>Thinking…</WaitingText></div>
             )}
           </div>
         </div>

@@ -7,6 +7,7 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import { Search, Sparkles } from "lucide-preact";
 import { copyText } from "../../md-shared/ui/clipboard";
 import { DesktopTheme } from "../DesktopTheme";
+import { WaitingText } from "../WaitingText";
 import { connectHost } from "../../launch/src/host";
 import { modes } from "../../launch/src/modes";
 import { getAiModel, setAiModel } from "../../launch/src/modes/ai";
@@ -512,7 +513,7 @@ const Launcher = () => {
                       : (
                         <div class={styles.aiStatusBlock}>
                           <div class={styles.aiStatusLine}>
-                            <span>{aiStatusMessage.value || "Thinking…"}</span>
+                            <WaitingText>{aiStatusMessage.value || "Thinking…"}</WaitingText>
                             {aiElapsed.value > 0 && <span class={styles.aiElapsed}>{aiElapsed.value}s</span>}
                           </div>
                           {aiStatusDetail.value && (

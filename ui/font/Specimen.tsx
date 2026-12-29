@@ -14,6 +14,7 @@ import {
   type FontMeta,
 } from "../../font/src/fonts";
 import { SPECIMEN_SETS } from "../../font/src/unicode";
+import VariableProximity from "../bits/VariableProximity";
 import { neutralButton } from "../controlStyles";
 import { CharactersView } from "./CharactersView";
 import { WeightsView } from "./WeightsView";
@@ -165,6 +166,20 @@ At six in the morning, the city was still quiet. Light fell across the rooftops,
 
 “Which way to the station?” she asked. The sign read 2.5 km, just beyond the old bridge.`;
 
+/** The family's name in its own font, with the letters near the pointer at the other end of its weights. */
+function VariableName({ name, family, axis }: { name: string; family: string; axis: Axis }) {
+  const far = axis.max > axis.default ? axis.max : axis.min;
+  return (
+    <VariableProximity
+      label={name}
+      radius={90}
+      fromFontVariationSettings={`'wght' ${axis.default}`}
+      toFontVariationSettings={`'wght' ${far}`}
+      style={{ fontFamily: family }}
+    />
+  );
+}
+
 type DetailTab = "type" | "weights" | "abc" | "chars";
 
 export function FamilyView({
@@ -219,12 +234,17 @@ export function FamilyView({
   const activeWeightFamily = synthWeight || wghtAxis ? family : realFamily;
   const activeStyle = selectedItalic || synthItalic ? "italic" : "normal";
   const charCount = meta?.characters.total;
+  // Symbol fonts cannot write their own name, and letters of joined scripts cannot be split up.
+  const writesName = /^[ -~]+$/.test(group.name)
+    && [...group.name].every((letter) => outlineFont?.hasGlyphForCodePoint(letter.codePointAt(0)!));
 
   return (
     <div ref={element} className={styles.detail}>
       <aside className={styles.options}>
         <Flex direction="column" gap="1">
-          <Heading as="h2" size="6">{group.name}</Heading>
+          <Heading as="h2" size="6">
+            {wghtAxis && writesName ? <VariableName name={group.name} family={family} axis={wghtAxis} /> : group.name}
+          </Heading>
           {meta && (
             <Text size="1" color="gray">
               {meta.format} · {meta.weightClass} {weightLabel(meta.weightClass)}

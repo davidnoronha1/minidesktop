@@ -1,4 +1,4 @@
-import { TitleBar } from "@aerogel/ui";
+import { cx, TitleBar } from "@aerogel/ui";
 import { Button, Flex, Select, Text } from "@radix-ui/themes";
 import { Camera, Circle, Copy, Crop, MonitorUp, Save, Square, X } from "lucide-preact";
 import type { ComponentChildren } from "preact";
@@ -7,6 +7,8 @@ import {
   bitrates, capture, copyStill, delays, formats, frameRates, outputSize, record, saveRecording, saveStill, takeStill, temporaryFile, validSettings,
   type Recording, type Region, type Settings,
 } from "../../record/src/record";
+import { Backdrop, behind } from "../Backdrop";
+import LightRays from "../bits/LightRays";
 import { DesktopTheme } from "../DesktopTheme";
 import { Notice } from "../Notice";
 import { ControlBar } from "../ViewerControls";
@@ -300,13 +302,14 @@ export function App() {
         {(stream || still) && <Text id="size" size="1" color="gray">{output.width} × {output.height}</Text>}
       </ControlBar>
       {notice && <Notice role="status" color={notice.error ? "red" : undefined} m="3">{notice.text}</Notice>}
-      <main className={styles.stage}>
+      <main className={cx(styles.stage, behind)}>
         {stream || still ? (
           <Picture locked={!!recording} region={region} onRegion={setRegion} size={shown}>
             {still ? <Still image={still} /> : <Live stream={stream!} paused={!!recording} onSize={setSize} />}
           </Picture>
         ) : (
           <Flex direction="column" align="center" gap="2">
+            <Backdrop opacity={0.8}><LightRays raysColor="#a4b5ff" /></Backdrop>
             <Text size="3">{recordArea ? "Record a part of" : straightToStill ? "Take a screenshot of" : "Record or screenshot"} the desktop or a window.</Text>
             <Text size="2" color="gray">After choosing one, drag over it to capture only a part.</Text>
           </Flex>

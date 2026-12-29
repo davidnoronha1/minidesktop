@@ -1,0 +1,4 @@
+/* What a backdrop is put in: it fills this, over the background and under the content. */
+.behind { position: relative; isolation: isolate; }
+
+.backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }

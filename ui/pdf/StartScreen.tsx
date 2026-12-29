@@ -1,5 +1,6 @@
 import { neutralButton } from "../controlStyles";
 import { StartCard } from "@aerogel/ui";
+import { StartBackdrop } from "../StartBackdrop";
 import { Button, Flex, Text } from "@radix-ui/themes";
 import { ArrowLeft } from "lucide-preact";
 import { DropHelp, FileList, FolderPicker, OpenFileActions } from "../FileControls";
@@ -36,6 +37,7 @@ export function StartScreen() {
   const { error, recent, folder } = start.value;
   return (
     <Flex id="mdpdf-open-screen" className={styles.screen} align="center" justify="center">
+      <StartBackdrop />
       <StartCard
         title="md-pdf"
         subtitle="PDF viewer & annotator. Saves straight back to the file."
