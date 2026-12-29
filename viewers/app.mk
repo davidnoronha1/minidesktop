@@ -12,6 +12,8 @@ AEROGEL_SRC := $(CURDIR)/../aerogel
 DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
 PROXY := $(AEROGEL_SRC)/zig-out/bin/md-layer-proxy
 LAUNCHER := $(VIEWERS)/launch.sh
+# The app's own entry in the launcher, and any for one of its actions.
+ENTRIES := $(wildcard *.desktop)
 
 PRODUCTION ?= 0
 AEROGEL_OPTIMIZE := $(if $(filter 1,$(PRODUCTION)),ReleaseSafe,Debug)
@@ -33,7 +35,7 @@ install: build aerogel-build | _md-banner
 	$(Q)install -Dm755 "$(PROXY)" "$(BINDIR)/md-layer-proxy"
 	$(Q)install -d "$(APP_DIR)"
 	$(Q)cp -R dist/. "$(APP_DIR)/"
-	$(Q)install -Dm644 "$(NAME).desktop" "$(SHARE)/applications/$(NAME).desktop"
+	$(Q)install -Dm644 -t "$(SHARE)/applications" $(ENTRIES)
 	$(Q)install -Dm644 dist/icon.svg "$(SHARE)/icons/hicolor/scalable/apps/$(NAME).svg"
 	$(Q)"$(LAUNCHER)" "$(NAME)" --repair-shortcuts "$(SHARE)"
 	$(INSTALL_NOTE)
@@ -42,7 +44,7 @@ install: build aerogel-build | _md-banner
 uninstall: | _md-banner
 	$(call md_step,Uninstall,$(call md_tilde,$(BINDIR)/$(NAME)) & $(call md_tilde,$(APP_DIR)))
 	-$(Q)unlink "$(BINDIR)/$(NAME)"
-	-$(Q)unlink "$(SHARE)/applications/$(NAME).desktop"
+	$(Q)rm -f $(foreach entry,$(ENTRIES),"$(SHARE)/applications/$(entry)")
 	-$(Q)unlink "$(SHARE)/icons/hicolor/scalable/apps/$(NAME).svg"
 	$(Q)rm -rf -- "$(APP_DIR)"
 	$(call md_done,$(NAME) uninstalled)

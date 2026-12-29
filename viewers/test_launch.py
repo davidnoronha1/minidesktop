@@ -138,12 +138,8 @@ def font():
 
 def record():
     launcher = stage("md-record")
-    start(launcher)
-    window = page(launcher.name)
-    window.wait("document.getElementById('choose')", "recorder start screen")
-    check_app_window(window)
     # Stands in for the desktop's picker and the save dialog: a red screen with a green quarter.
-    window.js("""(() => {
+    fake = """(() => {
         const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
         const context = canvas.getContext('2d');
         setInterval(() => {
@@ -158,7 +154,36 @@ def record():
             return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
         };
         return true;
-    })()""")
+    })()"""
+
+    entry = (daemon.tmp / "install/share/applications/md-screenshot.desktop").read_text()
+    daemon.check("the launcher gets a screenshot entry", "Name=Take a screenshot\n" in entry and
+                 "Exec=md-record --screenshot\n" in entry, entry)
+    start(launcher, "--screenshot")
+    window = page(launcher.name)
+    window.wait("document.activeElement?.id === 'choose'", "the focused button to choose a source")
+    check_app_window(window)
+    window.js(fake)
+    window.js("document.getElementById('choose').click(); true")
+    window.wait("document.querySelector('canvas') && document.getElementById('copy')?.disabled === false", "the screenshot")
+    daemon.check("--screenshot takes one once a source is chosen", True)
+    window.cdp.call("Browser.grantPermissions", {"permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]})
+    window.cdp.call("Page.bringToFront")
+    window.cdp.call("Runtime.evaluate", {"expression": "document.getElementById('copy').click()", "userGesture": True})
+    window.wait("document.querySelector('[role=status]')?.textContent === 'Copied'", "the copy")
+    reply = window.cdp.call("Runtime.evaluate", {"awaitPromise": True, "returnByValue": True, "expression": """(async () => {
+        const [item] = await navigator.clipboard.read();
+        const image = await createImageBitmap(await item.getType('image/png'));
+        return [image.width, image.height];
+    })()"""})
+    daemon.check("copies the screenshot as an image", reply["result"].get("value") == [640, 360], reply)
+    close(window)
+
+    start(launcher)
+    window = page(launcher.name)
+    window.wait("document.getElementById('choose')", "recorder start screen")
+    check_app_window(window)
+    window.js(fake)
 
     def click(button):
         window.wait(f"document.getElementById('{button}')?.disabled === false", button)

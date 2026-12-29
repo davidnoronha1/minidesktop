@@ -1,10 +1,10 @@
 import { TitleBar } from "@aerogel/ui";
 import { Button, Flex, Select, Text } from "@radix-ui/themes";
-import { Camera, Circle, Crop, MonitorUp, Save, Square, X } from "lucide-preact";
+import { Camera, Circle, Copy, Crop, MonitorUp, Save, Square, X } from "lucide-preact";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  bitrates, capture, chooseFile, delays, formats, frameRates, outputSize, record, saveStill, takeStill, validSettings,
+  bitrates, capture, chooseFile, copyStill, delays, formats, frameRates, outputSize, record, saveStill, takeStill, validSettings,
   type Recording, type Region, type Settings,
 } from "../../record/src/record";
 import { DesktopTheme } from "../DesktopTheme";
@@ -20,6 +20,9 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds
 const percent = (part: number) => `${part * 100}%`;
 
 const SETTINGS_KEY = "settings";
+
+/** Opened by "Take a screenshot": choosing a source takes one straight away. */
+const screenshotOnly: boolean = (window as any).aerogel?.launchArgs?.argv?.includes("--screenshot") ?? false;
 
 function savedSettings() {
   try {
@@ -195,6 +198,7 @@ export function App() {
     next.getVideoTracks()[0].addEventListener("ended", () => setStream((now) => (now === next ? null : now)));
     setRegion(null);
     setStream(next);
+    if (screenshotOnly) await shoot(next);
   });
 
   const start = () => attempt(async () => {
@@ -208,17 +212,23 @@ export function App() {
       .finally(() => setRecording(null));
   });
 
-  const screenshot = () => attempt(async () => {
+  async function shoot(source: MediaStream) {
     const { delay } = settings;
     if (delay) setNotice({ text: `Taking the screenshot in ${delay} seconds. Bring up what it should show, then come back here.` });
-    setStill(await takeStill(stream!, delay));
+    setStill(await takeStill(source, delay));
     setNotice(null);
-  });
+  }
 
   function discard() {
     still?.close();
     setStill(null);
+    setNotice(null);
   }
+
+  const copy = () => attempt(async () => {
+    await copyStill(still!, region);
+    setNotice({ text: "Copied" });
+  });
 
   const save = () => attempt(async () => {
     const file = await saveStill(still!, region);
@@ -245,6 +255,7 @@ export function App() {
         ) : still ? (
           <>
             <Button id="save" size="2" disabled={busy} onClick={save}><Save /> Save screenshot…</Button>
+            <Button id="copy" size="2" disabled={busy} onClick={copy}><Copy /> Copy</Button>
             <Button id="discard" size="2" {...neutralButton} disabled={busy} onClick={discard}><X /> Discard</Button>
             {clear}
           </>
@@ -253,10 +264,10 @@ export function App() {
             {stream && (
               <>
                 <Button id="record" size="2" color="red" disabled={busy} onClick={start}><Circle /> Record…</Button>
-                <Button id="screenshot" size="2" disabled={busy} onClick={screenshot}><Camera /> Screenshot</Button>
+                <Button id="screenshot" size="2" disabled={busy} onClick={() => attempt(() => shoot(stream))}><Camera /> Screenshot</Button>
               </>
             )}
-            <Button id="choose" size="2" {...(stream ? neutralButton : {})} disabled={busy} onClick={choose}>
+            <Button id="choose" size="2" autoFocus {...(stream ? neutralButton : {})} disabled={busy} onClick={choose}>
               <MonitorUp /> {stream ? "Change source…" : "Choose screen or window…"}
             </Button>
             {clear}
@@ -273,7 +284,7 @@ export function App() {
           </Picture>
         ) : (
           <Flex direction="column" align="center" gap="2">
-            <Text size="3">Record or screenshot the desktop or a window.</Text>
+            <Text size="3">{screenshotOnly ? "Take a screenshot of" : "Record or screenshot"} the desktop or a window.</Text>
             <Text size="2" color="gray">After choosing one, drag over it to capture only a part.</Text>
           </Flex>
         )}

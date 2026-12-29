@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Take a screenshot
+Comment=Capture the desktop, a window or a selection as a picture
+Keywords=screenshot;screen;capture;print;picture;snip;
+Exec=md-record --screenshot
+Icon=md-record
+Terminal=false
+Categories=Graphics;
+StartupNotify=true

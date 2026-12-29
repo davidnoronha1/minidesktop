@@ -2,7 +2,8 @@
 
 Records the desktop, a window or a selection to a video file, by default H.264 in `.mkv`, for [minidesktop](../VISION.md).
 It also takes screenshots, as PNG.
-Type `record` in [md-launch](../launch/README.md).
+Type `record` in [md-launch](../launch/README.md), or `screenshot` for **Take a screenshot**, which takes one
+as soon as a source is chosen (`md-record --screenshot`).
 
 1. **Choose screen or window…** opens the desktop's own picker.
 2. Drag over the preview to capture only that part. Click it to go back to all of it.
@@ -12,7 +13,7 @@ Type `record` in [md-launch](../launch/README.md).
 
 For a screenshot, choose the source, then **Screenshot**. It is taken after the delay, 3 seconds unless
 changed, which leaves time to switch to another workspace. The picture then stays still: drag over the
-part to keep and **Save screenshot…**.
+part to keep, then **Save screenshot…** or **Copy**.
 
 ## Dependencies
 

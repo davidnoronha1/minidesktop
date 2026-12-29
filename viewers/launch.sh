@@ -42,6 +42,13 @@ if [ -z "${AEROGEL:-}" ] && [ ! -x "$aerogel" ]; then
     aerogel=aerogel
 fi
 
+# From the "Take a screenshot" launcher entry.
+if [ "$name" = md-record ] && [ "${1:-}" = --screenshot ]; then
+    "$aerogel" launch --app-dir "$app_dir" -- --screenshot >/dev/null
+    repair_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"
+    exit 0
+fi
+
 # Validate the batch before opening the first window. Aerogel resolves and
 # checks each path again when issuing its window-scoped grant.
 for path do

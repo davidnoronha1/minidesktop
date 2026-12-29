@@ -154,19 +154,29 @@ export async function takeStill(stream: MediaStream, delay: number): Promise<Ima
   }
 }
 
-/** Asks where to save, then writes `region` of `still` as a PNG. Needs a user gesture. Null if cancelled. */
-export async function saveStill(still: ImageBitmap, region: Region | null): Promise<FileSystemFileHandle | null> {
-  const file = await askWhere("Screenshot", "pictures", "PNG image", "image/png", "png");
-  if (!file) return null;
+/** `region` of `still` as a PNG. */
+function png(still: ImageBitmap, region: Region | null): Promise<Blob> {
   const { width, height } = region ? outputSize(region, still.width, still.height) : still;
   const canvas = new OffscreenCanvas(width, height);
   // Whole pixels, so that text isn't blurred.
   canvas.getContext("2d", { alpha: false })!.drawImage(still,
     -Math.round((region?.x ?? 0) * still.width), -Math.round((region?.y ?? 0) * still.height));
-  const png = await canvas.convertToBlob({ type: "image/png" });
+  return canvas.convertToBlob({ type: "image/png" });
+}
+
+/** Puts `region` of `still` on the clipboard. Needs a user gesture. */
+export function copyStill(still: ImageBitmap, region: Region | null): Promise<void> {
+  return navigator.clipboard.write([new ClipboardItem({ "image/png": png(still, region) })]);
+}
+
+/** Asks where to save, then writes `region` of `still`. Needs a user gesture. Null if cancelled. */
+export async function saveStill(still: ImageBitmap, region: Region | null): Promise<FileSystemFileHandle | null> {
+  const file = await askWhere("Screenshot", "pictures", "PNG image", "image/png", "png");
+  if (!file) return null;
+  const image = await png(still, region);
   const writable = await file.createWritable();
   try {
-    await writable.write(png);
+    await writable.write(image);
     await writable.close();
   } catch (err) {
     await writable.abort().catch(() => {});
