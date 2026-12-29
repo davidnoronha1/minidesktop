@@ -4,6 +4,10 @@ A waybar replacement for minidesktop: a Zig 0.17.1 host using `aerogel` and
 `md-layer-proxy` to display a full-width, 35px-tall top layer-shell panel
 rendered with Preact, signals and Radix Themes.
 
+![md-bar on niri](docs/bar.png)
+
+![Hovering the bar's readouts opens the CPU, memory, VRAM, Bluetooth, sound, brightness and battery panels](docs/panels.gif)
+
 ## Changing it
 
 `src/main.zig` only opens the window. Everything the page shows or does is one of the
@@ -28,6 +32,8 @@ To start it with niri: `spawn-at-startup "md-bar" "--ui" "/path/to/minidesktop/b
 Triple-click the time to open Dino Run. Click anywhere on the bar or press Space or ↑ to
 start, jump over cacti or retry. Escape or right-click returns to the bar. Triple-click the date
 for Rainbow Cat.
+
+![The power menu, Rainbow Cat and Dino Run in the bar](docs/power-and-games.gif)
 
 ## Power menu
 
