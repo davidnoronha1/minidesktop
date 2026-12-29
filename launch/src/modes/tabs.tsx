@@ -4,14 +4,10 @@
 import fuzzysort from "fuzzysort";
 import { modeIcons } from "../../../ui/launch/ModeIcons";
 import type { TabInfo, TabList } from "../host";
-import { defineMode, type Item, score } from "../mode";
+import { defineMode, type Item, score, status } from "../mode";
 
 const DEFAULT_LIMIT = 6;
 const PREFIXED_LIMIT = 100;
-
-function status(title: string): Item[] {
-  return [{ id: "status", title, score: score.fallback, actions: [] }];
-}
 
 function originOf(url: string): string {
   if (!url) return "";

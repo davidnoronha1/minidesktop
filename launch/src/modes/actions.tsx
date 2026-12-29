@@ -1,8 +1,8 @@
 // What applications offer besides opening, from the `Actions` in their `.desktop` files: "New window".
 
-import { AppIcon, modeIcons } from "../../../ui/launch/ModeIcons";
-import { defineMode, type Item, score } from "../mode";
-import { searcher } from "./apps";
+import { modeIcons } from "../../../ui/launch/ModeIcons";
+import { defineMode } from "../mode";
+import { appItem, searcher } from "./apps";
 
 export const actions = defineMode({
   id: "actions",
@@ -14,12 +14,5 @@ export const actions = defineMode({
   claim: (input) => (input.trim() ? { query: input.trim() } : null),
   load: async (host) => searcher((await host("apps.list")).filter((app) => app.actionOf)),
   results: (query, { host, data: search }) =>
-    search(query).map(({ app, quality }): Item => ({
-      id: app.id,
-      title: app.name,
-      subtitle: app.actionOf,
-      icon: <AppIcon id={app.id} host={host} />,
-      score: score.match(quality),
-      actions: [{ label: "Run", run: () => host("apps.launch", { id: app.id }) }],
-    })),
+    search(query).map((found) => appItem(found, found.app.actionOf, "Run", host)),
 });

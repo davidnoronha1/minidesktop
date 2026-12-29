@@ -3,14 +3,10 @@
 import fuzzysort from "fuzzysort";
 import { modeIcons, WindowIcon } from "../../../ui/launch/ModeIcons";
 import type { WindowInfo, WindowList } from "../host";
-import { defineMode, type Item, score } from "../mode";
+import { defineMode, type Item, score, status } from "../mode";
 
 const DEFAULT_LIMIT = 8;
 const PREFIXED_LIMIT = 50;
-
-function status(title: string): Item[] {
-  return [{ id: "status", title, score: score.fallback, actions: [] }];
-}
 
 export function formatWindowSubtitle(win: WindowInfo): string {
   const ws = win.workspace

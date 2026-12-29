@@ -48,6 +48,9 @@ export const score = {
 /** The score from which a row counts as a real match: what a mode finds, not what it offers for anything. */
 export const matched = score.match(0.5);
 
+/** One row that only says something, such as why there is nothing to show. */
+export const status = (title: string): Item[] => [{ id: "status", title, score: score.fallback, actions: [] }];
+
 /** A mode's interest in the text in the box. */
 export interface Claim {
   /** What `results` gets. */
