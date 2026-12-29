@@ -1,25 +1,30 @@
 import { TitleBar } from "@aerogel/ui";
 import { Button, Flex, Select, Text } from "@radix-ui/themes";
 import { Camera, Circle, Copy, Crop, MonitorUp, Save, Square, X } from "lucide-preact";
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   bitrates, capture, chooseFile, copyStill, delays, formats, frameRates, outputSize, record, saveStill, takeStill, validSettings,
-  type Recording, type Settings,
+  type Recording, type Region, type Settings,
 } from "../../record/src/record";
-import type { Region } from "../../record/src/region";
 import { DesktopTheme } from "../DesktopTheme";
 import { Notice } from "../Notice";
-import { Picture } from "../Picture";
 import { ControlBar } from "../ViewerControls";
 import { neutralButton } from "../controlStyles";
 import styles from "./App.module.css";
 
+/** Smaller drags are clicks, which clear the selection. */
+const MIN_DRAG = 0.02;
+
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+const percent = (part: number) => `${part * 100}%`;
 
 const SETTINGS_KEY = "settings";
 
-/** Opened by "Take a screenshot": choosing a source takes one straight away. */
-const screenshotOnly: boolean = (window as any).aerogel?.launchArgs?.argv?.includes("--screenshot") ?? false;
+/** What md-launch opened this for: choosing a source goes straight to a still, to select a part of. */
+const argv: string[] = (window as any).aerogel?.launchArgs?.argv ?? [];
+const recordArea = argv.includes("--record-area");
+const straightToStill = recordArea || argv.includes("--screenshot");
 
 function savedSettings() {
   try {
@@ -105,6 +110,55 @@ function Still({ image }: { image: ImageBitmap }) {
   return <canvas ref={canvas} width={image.width} height={image.height} />;
 }
 
+/** Shows `children`, to drag over for a selection. */
+function Picture({ locked, region, onRegion, size, children }: {
+  locked: boolean;
+  region: Region | null;
+  onRegion: (region: Region | null) => void;
+  size: { width: number; height: number };
+  children: ComponentChildren;
+}) {
+  const from = useRef<{ x: number; y: number } | null>(null);
+
+  function point(event: PointerEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const clamp = (n: number) => Math.min(1, Math.max(0, n));
+    return { x: clamp((event.clientX - box.left) / box.width), y: clamp((event.clientY - box.top) / box.height) };
+  }
+
+  function drag(event: PointerEvent) {
+    if (!from.current) return;
+    const { x, y } = point(event);
+    const width = Math.abs(x - from.current.x), height = Math.abs(y - from.current.y);
+    onRegion(width < MIN_DRAG || height < MIN_DRAG ? null
+      : { x: Math.min(x, from.current.x), y: Math.min(y, from.current.y), width, height });
+  }
+
+  return (
+    <div
+      className={styles.picture}
+      style={{ "--ratio": size.width / size.height }}
+      data-locked={locked || undefined}
+      onPointerDown={(event) => {
+        if (locked || event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        from.current = point(event);
+        onRegion(null);
+      }}
+      onPointerMove={drag}
+      onPointerUp={() => { from.current = null; }}
+      onPointerCancel={() => { from.current = null; }}
+    >
+      {children}
+      {region && (
+        <div className={styles.region} style={{
+          left: percent(region.x), top: percent(region.y), width: percent(region.width), height: percent(region.height),
+        }} />
+      )}
+    </div>
+  );
+}
+
 export function App() {
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [size, setSize] = useState({ width: 16, height: 9 });
@@ -146,13 +200,14 @@ export function App() {
     next.getVideoTracks()[0].addEventListener("ended", () => setStream((now) => (now === next ? null : now)));
     setRegion(null);
     setStream(next);
-    if (screenshotOnly) await shoot(next);
+    if (straightToStill) await shoot(next);
   });
 
   const start = () => attempt(async () => {
     const file = await chooseFile(settings);
     if (!file) return;
     const started = await record(stream!, file, region, settings);
+    discard();
     setRecording(started);
     started.done
       .then(() => setNotice({ text: `Saved ${file.name}` }))
@@ -162,7 +217,7 @@ export function App() {
 
   async function shoot(source: MediaStream) {
     const { delay } = settings;
-    if (delay) setNotice({ text: `Taking the screenshot in ${delay} seconds. Bring up what it should show, then come back here.` });
+    if (delay) setNotice({ text: `Taking a still in ${delay} seconds. Bring up what it should show, then come back here.` });
     setStill(await takeStill(source, delay));
     setNotice(null);
   }
@@ -202,6 +257,11 @@ export function App() {
           </>
         ) : still ? (
           <>
+            {stream && (
+              <Button id="record" size="2" color="red" disabled={busy} onClick={start}>
+                <Circle /> {region ? "Record this part…" : "Record…"}
+              </Button>
+            )}
             <Button id="save" size="2" disabled={busy} onClick={save}><Save /> Save screenshot…</Button>
             <Button id="copy" size="2" disabled={busy} onClick={copy}><Copy /> Copy</Button>
             <Button id="discard" size="2" {...neutralButton} disabled={busy} onClick={discard}><X /> Discard</Button>
@@ -232,7 +292,7 @@ export function App() {
           </Picture>
         ) : (
           <Flex direction="column" align="center" gap="2">
-            <Text size="3">{screenshotOnly ? "Take a screenshot of" : "Record or screenshot"} the desktop or a window.</Text>
+            <Text size="3">{recordArea ? "Record a part of" : straightToStill ? "Take a screenshot of" : "Record or screenshot"} the desktop or a window.</Text>
             <Text size="2" color="gray">After choosing one, drag over it to capture only a part.</Text>
           </Flex>
         )}

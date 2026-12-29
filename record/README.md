@@ -13,7 +13,7 @@ without opening this window.
 
 For a screenshot, choose the source, then **Screenshot**. It is taken after the delay, 3 seconds unless
 changed, which leaves time to switch to another workspace. The picture then stays still: drag over the
-part to keep, then **Save screenshot…** or **Copy**.
+part to keep, then **Save screenshot…** or **Copy**, or **Record this part…** to record it instead.
 
 ## Screenshots from md-launch
 
@@ -26,17 +26,12 @@ part to keep, then **Save screenshot…** or **Copy**.
 niri takes them. It saves to its `screenshot-path`, copies to the clipboard and shows a notification.
 On another desktop all three open this window, which takes one as soon as a source is chosen.
 
-## Recording from md-launch
+## Recording an area from md-launch
 
-**Record an area of the screen** (`md-record --record-area`) opens no window. It takes a still of the screen
-to drag over; Enter starts recording that part, or everything if nothing is selected. **Stop recording**, or
-the same action again, saves it to the videos folder and shows a notification.
+**Record an area of the screen** (`md-record --record-area`) goes straight to that still: choose the screen,
+drag over a part, **Record this part…**. The browser does all of it, so its own picker comes first.
 
-It needs niri, [md-dialog](../dialog/README.md) for the still, [grim](https://gitlab.freedesktop.org/emersion/grim)
-and [wf-recorder](https://github.com/ammen99/wf-recorder) (Void: `xbps-install grim wf-recorder`). Without
-them it opens the window below.
-
-## The window's dependencies
+## Dependencies
 
 No native code, ffmpeg or recording library. Chromium does the work:
 

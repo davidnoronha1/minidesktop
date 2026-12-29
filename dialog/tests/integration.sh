@@ -46,7 +46,6 @@ expect_exit_and_grep "missing mode exits 255" 255 "missing dialog mode" "$BIN" -
 expect_exit_and_grep "conflicting modes exit 255" 255 "conflicting dialog modes" "$BIN" --info --error
 expect_exit_and_grep "mismatched mode option exits 255" 255 "--hide-text" "$BIN" --info --hide-text
 expect_exit_and_grep "forms without fields exits 255" 255 "--forms requires" "$BIN" --forms
-expect_exit_and_grep "area selection without a picture exits 255" 255 "requires --filename" "$BIN" --area-selection
 expect_exit_and_grep "extra combo-values exits 255" 255 "--combo-values" "$BIN" --forms --add-entry "A" --combo-values "x|y"
 expect_exit_and_grep "help exits 0" 0 "" "$BIN" --help
 

@@ -2,8 +2,6 @@ import { batch, signal } from "@aerogel/ui/signals";
 
 export const spec = signal<any>(null);
 export const progress = signal<{ percent: number; text: string | null; done: boolean; steps: any[] }>(null);
-/** Address of the picture for `--area-selection`. */
-export const image = signal("");
 /** Lines of terminal output. */
 export const output = signal<string[]>([]);
 
@@ -39,8 +37,7 @@ export async function connect() {
   await aerogel.ready;
   const reply = await aerogel.call("dialog.spec", {});
   document.title = reply.spec.title;
-  if (reply.image) image.value = aerogel.fileUrl(reply.image);
-  else window.resizeTo(reply.spec.width, reply.spec.height);
+  window.resizeTo(reply.spec.width, reply.spec.height);
   batch(() => {
     progress.value = reply.progress;
     addOutput({ from: 0, lines: reply.output });

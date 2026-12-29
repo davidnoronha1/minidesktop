@@ -24,7 +24,6 @@ Modes (exactly one required):
 - `--info | --warning | --error [--text T]` — message dialog with `_OK`.
 - `--progress [--text T] [--percentage N] [--pulsate] [--auto-close] [--no-cancel]` — reads stdin lines (numeric percent clamped 0–100, `# text` updates the label; at EOF the bar fills and OK is enabled, or with `--auto-close` the dialog closes). Cancel exits `1` immediately. Beyond zenity, [steps](#progress-with-steps) can be listed.
 - `--file-selection [--directory] [--save] [--multiple] [--separator S] [--filename PATH] [--confirm-overwrite]` — a file browser in the page, backed by aerogel's [`builtinFs`](../aerogel/docs/builtin_fs.md) functions. Default separator is `|`.
-- `--area-selection --filename PICTURE [--text T]` — not in zenity: fills the screen with the picture, usually a screenshot, to drag over a part. Prints `x,y WIDTHxHEIGHT`, for the whole screen if nothing is selected.
 - `--forms [--text T] --add-entry LABEL --add-password LABEL --add-combo LABEL --combo-values 'a|b|c' [--separator S]` — repeatable fields rendered in order; `--combo-values` pairs sequentially with `--add-combo`. Outputs values in field order joined with `--separator` (default `|`). Any `--add-password` field marks the output sensitive so it is zeroed after writing.
 
 Unknown options, conflicting mode flags, and mode-mismatched options print an error naming the option to stderr and exit `255`.

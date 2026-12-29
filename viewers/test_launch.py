@@ -166,32 +166,6 @@ def record():
     asked = start(launcher, "--screenshot-window", extra_env={"NIRI_SOCKET": "x", "PATH": f"{fakes}:{os.environ['PATH']}"})
     daemon.check("on niri, niri takes the screenshot", asked.stdout == "msg action screenshot-window --show-pointer false\n", asked)
 
-    (fakes / "niri").write_text("""#!/bin/sh
-case $2 in
-    focused-output) printf 'Output "A (B) C" (eDP-2)\\n  Logical position: -100, 20\\n  Scale: 1\\n' ;;
-    layers) printf '  Top layer:\\n      Namespace: "md-widget"\\n  Overlay layer: (empty)\\n' ;;
-esac
-""")
-    (fakes / "grim").write_text('#!/bin/sh\necho "$4" > "$5"\n')
-    (fakes / "md-dialog").write_text('#!/bin/sh\n[ "$(cat "$3")" = eDP-2 ] && echo "130,40 301x201"\n')
-    (fakes / "wf-recorder").write_text("""#!/bin/sh
-while [ $# -gt 1 ]; do
-    case $1 in -g) area=$2 ;; -f) file=$2 ;; esac
-    shift
-done
-echo "$area" > "$file"
-""")
-    (fakes / "notify-send").write_text(f'#!/bin/sh\necho "$3" >> "{daemon.tmp}/notes"\n')
-    for program in ("grim", "md-dialog", "wf-recorder", "notify-send"):
-        (fakes / program).chmod(0o755)
-    path = {"NIRI_SOCKET": "x", "PATH": f"{fakes}:{os.environ['PATH']}"}
-    start(launcher, "--record-area", extra_env=path)
-    start(launcher, "--stop-recording", extra_env=path)
-    recorded = [file.read_text() for file in Path(daemon.env["HOME"], "Videos").glob("Recording *.mkv")]
-    notes = (daemon.tmp / "notes").read_text().splitlines()
-    daemon.check("records an area picked on the screen, without a window", recorded == ["30,60 301x201\n"] and
-                 notes == ["Recording saved", "Nothing is being recorded"], (recorded, notes))
-
     start(launcher, "--screenshot", extra_env={"NIRI_SOCKET": ""})
     window = page(launcher.name)
     window.wait("document.activeElement?.id === 'choose'", "the focused button to choose a source")
@@ -210,6 +184,28 @@ echo "$area" > "$file"
         return [image.width, image.height];
     })()"""})
     daemon.check("copies the screenshot as an image", reply["result"].get("value") == [640, 360], reply)
+    close(window)
+
+    start(launcher, "--record-area")
+    window = page(launcher.name)
+    window.wait("document.body.innerText.includes('Record a part of')", "the area recorder")
+    window.js(fake)
+    window.js("document.getElementById('choose').click(); true")
+    window.wait("document.querySelector('canvas') && document.getElementById('record')?.disabled === false", "the still to select on")
+    box = window.js("(({ x, y, width, height }) => [x, y, width, height])(document.querySelector('canvas').getBoundingClientRect())")
+    for kind, at in (("mousePressed", 0.5), ("mouseMoved", 0.8), ("mouseMoved", 1), ("mouseReleased", 1)):
+        window.cdp.call("Input.dispatchMouseEvent", {"type": kind, "button": "left", "buttons": 1, "clickCount": 1,
+                                                     "x": box[0] + box[2] * at, "y": box[1] + box[3] * at})
+    window.wait("document.getElementById('record')?.textContent.includes('this part')", "the selection")
+    size = [int(part) for part in window.js("document.getElementById('size').textContent").split(" × ")]
+    window.js("document.getElementById('record').click(); true")
+    window.wait("document.querySelector('[role=timer]')?.textContent === '0:02'", "two seconds of recording")
+    window.js("document.getElementById('stop').click(); true")
+    window.wait("document.querySelector('[role=status]')?.textContent.startsWith('Saved')", "the saved recording")
+    reply = window.cdp.call("Runtime.evaluate", {"expression": "recorded()", "awaitPromise": True, "returnByValue": True})
+    # The PixelWidth element.
+    daemon.check("--record-area records the part selected on a still",
+                 abs(size[0] - 320) <= 4 and b"\xb0\x82" + size[0].to_bytes(2, "big") in base64.b64decode(reply["result"]["value"]), size)
     close(window)
 
     start(launcher)

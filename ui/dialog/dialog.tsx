@@ -7,7 +7,6 @@ import { Button } from "@radix-ui/themes";
 import { render } from "preact";
 import { cancel, connect, spec } from "../../dialog/src/app";
 import { Frame, Label } from "./Frame";
-import { AreaSelection } from "./modes/AreaSelection";
 import { Entry } from "./modes/Entry";
 import { FileSelection } from "./modes/FileSelection";
 import { Forms } from "./modes/Forms";
@@ -25,7 +24,6 @@ const modes: Record<string, any> = {
   progress: Progress,
   forms: Forms,
   file_selection: FileSelection,
-  area_selection: AreaSelection,
 };
 
 const error = signal("");
@@ -45,7 +43,7 @@ function Content() {
 function App() {
   return (
     <DesktopTheme layout="column">
-      {spec.value?.mode !== "area_selection" && <TitleBar title={spec.value?.title || "md-dialog"} onClose={cancel} />}
+      <TitleBar title={spec.value?.title || "md-dialog"} onClose={cancel} />
       <Content />
     </DesktopTheme>
   );
