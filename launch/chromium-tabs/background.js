@@ -12,7 +12,7 @@ let ws = null;
 let pushTimer = null;
 let retryTimer = null;
 let retryMs = 1000;
-const faviconCache = new Map(); // origin -> data URL (or "" if unavailable)
+const faviconCache = new Map(); // origin -> data URL
 
 function originOf(url) {
   if (!url) return "";
@@ -32,9 +32,7 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
-async function getFavicon(pageUrl, origin) {
-  if (!origin) return "";
-  if (faviconCache.has(origin)) return faviconCache.get(origin);
+async function fetchFavicon(pageUrl) {
   try {
     const favUrl = chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(pageUrl)}&size=32`);
     const res = await fetch(favUrl);
@@ -43,12 +41,22 @@ async function getFavicon(pageUrl, origin) {
     if (!mime.startsWith("image/")) return "";
     const buf = new Uint8Array(await res.arrayBuffer());
     if (buf.length === 0 || buf.length > MAX_FAVICON_BYTES) return "";
-    const dataUrl = `data:${mime};base64,${bytesToBase64(buf)}`;
-    faviconCache.set(origin, dataUrl);
-    return dataUrl;
+    return `data:${mime};base64,${bytesToBase64(buf)}`;
   } catch {
     return "";
   }
+}
+
+// Chromium answers with a globe for a page whose icon it doesn't have, or doesn't have yet.
+const placeholder = fetchFavicon("http://no-icon.invalid/");
+
+async function getFavicon(pageUrl, origin) {
+  if (!origin) return "";
+  if (faviconCache.has(origin)) return faviconCache.get(origin);
+  const icon = await fetchFavicon(pageUrl);
+  if (!icon || icon === await placeholder) return "";
+  faviconCache.set(origin, icon);
+  return icon;
 }
 
 async function collectPayload() {
@@ -164,6 +172,8 @@ chrome.tabs.onUpdated.addListener((_tabId, info) => {
   if (info.title !== undefined || info.url !== undefined || info.favIconUrl !== undefined || info.status === "complete" || info.pinned !== undefined) {
     schedulePush();
   }
+  // Chromium can say so before its favicon store, which getFavicon reads, has the icon.
+  if (info.favIconUrl) setTimeout(schedulePush, 2000);
 });
 chrome.tabs.onRemoved.addListener(schedulePush);
 chrome.tabs.onActivated.addListener(schedulePush);
