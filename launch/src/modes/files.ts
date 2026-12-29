@@ -159,6 +159,7 @@ export function rankFiles(matches: FileMatch[], query: string, dirsOnly = false)
 
 export const files = defineMode({
   id: "files",
+  rank: 4,
   name: "Files",
   icon: modeIcons.files,
   prefix: "@f ",

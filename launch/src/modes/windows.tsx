@@ -49,6 +49,7 @@ export function windowSearcher(list: WindowInfo[]) {
 
 export const windows = defineMode({
   id: "windows",
+  rank: 2,
   name: "Open windows",
   icon: modeIcons.windows,
   prefix: "@w ",

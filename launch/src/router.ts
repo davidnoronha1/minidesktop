@@ -1,7 +1,7 @@
 // Sends the text in the box to the modes that want it, and puts their items in one list.
 
 import { type Host, limit } from "./host";
-import { type AnyMode, type Claim, type Item, matched } from "./mode";
+import { type AnyMode, type Claim, type Item, matched, score } from "./mode";
 
 export interface Row extends Item {
   /** Unique among all modes. */
@@ -42,6 +42,17 @@ interface Loaded {
   host: Host<any>;
   /** `data`, or a promise of it until it is there. */
   data: any;
+}
+
+/** Answers, then real matches by their mode's rank, then the rest. */
+function place({ score: at, mode }: Row): number {
+  if (at >= score.answer) return 0;
+  return at >= matched ? (mode.rank ?? 3) : Infinity;
+}
+
+function compare(a: Row, b: Row): number {
+  const [first, second] = [place(a), place(b)];
+  return first === second ? b.score - a.score : first - second;
 }
 
 export function createRouter(modes: readonly AnyMode[], host: Host, show: (rows: Row[]) => void) {
@@ -89,7 +100,7 @@ export function createRouter(modes: readonly AnyMode[], host: Host, show: (rows:
           for (const item of items.get(mode) ?? []) rows.push({ ...item, mode, key: `${mode.id}:${item.id}` });
         }
         // Stable: equal scores stay in the order the modes gave them.
-        return rows.sort((a, b) => b.score - a.score);
+        return rows.sort(compare);
       };
       const failed = (mode: AnyMode, error: unknown) => {
         if (!signal.aborted) console.error(`mode ${mode.id}:`, error);

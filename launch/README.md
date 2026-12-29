@@ -58,7 +58,8 @@ export const colour = defineMode({
 - **Who is asked.** `claim` looks at the text at every key press and returns what to search for, or
   null. With `exclusive: true` no other mode is asked. `prefix: "="` is the short way to say "text
   starting with this is only for me". If nobody claims the text exclusively, every interested mode answers.
-- **In what order.** By `score`: `score.answer`, then `score.match(0 to 1)`, then `score.fallback`.
+- **In what order.** By `score`: `score.answer`, then `score.match(0 to 1)`, then `score.fallback`. Real matches go by
+  their mode's `rank` first: actions, open windows, applications and tabs, then files.
 - **When.** An array is drawn at once. A promise joins the list when it resolves, and is dropped if the
   text has changed; pass `signal` to `fetch` to stop the request too. `load` runs once, for data or a
   large library (`import()`).

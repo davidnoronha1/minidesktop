@@ -6,6 +6,7 @@ import { searcher } from "./apps";
 
 export const actions = defineMode({
   id: "actions",
+  rank: 1,
   name: "Actions",
   icon: modeIcons.actions,
   needs: ["apps.list", "apps.icons", "apps.launch"],

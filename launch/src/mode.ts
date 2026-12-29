@@ -35,7 +35,7 @@ export interface Item {
   actions: [] | [Action, Action?];
 }
 
-/** Puts the items of all modes in one order: answers, then matches, then fallbacks. */
+/** Puts the items of all modes in one order: answers, then matches by their mode's `rank`, then fallbacks. */
 export const score = {
   /** The very thing that was asked for, such as a sum's result. */
   answer: 3,
@@ -74,6 +74,8 @@ export interface Mode<Needs extends HostFunction = never, Data = void> {
   prefix?: string;
   /** Activate a mode even when its prefix is entered without a trailing space. */
   activateOnPrefix?: boolean;
+  /** Real matches of modes with a lower rank come first, however well others match. 3 if left out. */
+  rank?: number;
   /** Shown only when no other mode found a real match, unless its prefix was typed. */
   fallback?: boolean;
   /** For text without the prefix: null if it is nothing for this mode. Runs at every key press, so
