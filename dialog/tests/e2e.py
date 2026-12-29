@@ -130,6 +130,27 @@ def message_dialogs():
     d.result("SIGTERM", 1)
 
 
+def area_selection():
+    picture = tmp / "screen.svg"
+    picture.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="green"/></svg>')
+    ready = "document.querySelector('img')?.naturalWidth === 800"
+    d = Dialog("--area-selection", "--filename", picture.name).page(ready)
+    size = d.js("innerWidth + 'x' + innerHeight")
+    d.key("Enter", 13)
+    d.result("area selection without a selection is the whole screen", 0, f"0,0 {size}\n")
+
+    d = Dialog("--area-selection", "--filename", picture).page(ready)
+    for kind, x, y in (("mousePressed", 300, 250), ("mouseMoved", 200, 150), ("mouseMoved", 100, 50), ("mouseReleased", 100, 50)):
+        d.cdp.call("Input.dispatchMouseEvent", {"type": kind, "button": "left", "buttons": 1, "clickCount": 1, "x": x, "y": y})
+    d.wait("[...document.querySelectorAll('button')].some((b) => b.textContent === 'Use this part')", "the selection")
+    d.key("Enter", 13)
+    d.result("area selection", 0, "100,50 200x200\n")
+
+    d = Dialog("--area-selection", "--filename", picture).page(ready)
+    d.key("Escape", 27)
+    d.result("area selection Escape", 1)
+
+
 def input_dialogs():
     d = Dialog("--entry", "--text", "Archive name", "--entry-text", "backup").page()
     d.shot("entry")
@@ -346,4 +367,4 @@ def no_daemon():
     check("and says why", "aerogel daemon binary not found" in d.stderr, d.stderr[-300:])
 
 
-run(message_dialogs, input_dialogs, progress_dialogs, file_dialogs, access_control, no_daemon)
+run(message_dialogs, input_dialogs, area_selection, progress_dialogs, file_dialogs, access_control, no_daemon)

@@ -1,5 +1,7 @@
 // Screen recording and screenshots with browser APIs only: getDisplayMedia captures, MediaRecorder encodes and writes the file.
 
+import type { Region } from "./region";
+
 const CONTAINERS = [
   { id: "mkv", name: "MKV", mime: "video/x-matroska" },
   { id: "mp4", name: "MP4", mime: "video/mp4" },
@@ -47,14 +49,6 @@ export function validSettings(wanted: Partial<Settings>): Settings {
     mbps: bitrates.includes(wanted.mbps!) ? wanted.mbps! : 8,
     delay: delays.includes(wanted.delay!) ? wanted.delay! : 3,
   };
-}
-
-/** A part of the picture, in fractions of its width and height. */
-export interface Region {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
 }
 
 // Chromium only, and not in TypeScript's DOM types.

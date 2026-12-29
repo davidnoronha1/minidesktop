@@ -166,17 +166,30 @@ def record():
     asked = start(launcher, "--screenshot-window", extra_env={"NIRI_SOCKET": "x", "PATH": f"{fakes}:{os.environ['PATH']}"})
     daemon.check("on niri, niri takes the screenshot", asked.stdout == "msg action screenshot-window --show-pointer false\n", asked)
 
-    (fakes / "slurp").write_text("#!/bin/sh\necho '1,2 301x201'\n")
-    (fakes / "wf-recorder").write_text('#!/bin/sh\necho "$2" > "$6"\n')
+    (fakes / "niri").write_text("""#!/bin/sh
+case $2 in
+    focused-output) printf 'Output "A (B) C" (eDP-2)\\n  Logical position: -100, 20\\n  Scale: 1\\n' ;;
+    layers) printf '  Top layer:\\n      Namespace: "md-widget"\\n  Overlay layer: (empty)\\n' ;;
+esac
+""")
+    (fakes / "grim").write_text('#!/bin/sh\necho "$4" > "$5"\n')
+    (fakes / "md-dialog").write_text('#!/bin/sh\n[ "$(cat "$3")" = eDP-2 ] && echo "130,40 301x201"\n')
+    (fakes / "wf-recorder").write_text("""#!/bin/sh
+while [ $# -gt 1 ]; do
+    case $1 in -g) area=$2 ;; -f) file=$2 ;; esac
+    shift
+done
+echo "$area" > "$file"
+""")
     (fakes / "notify-send").write_text(f'#!/bin/sh\necho "$3" >> "{daemon.tmp}/notes"\n')
-    for program in ("slurp", "wf-recorder", "notify-send"):
+    for program in ("grim", "md-dialog", "wf-recorder", "notify-send"):
         (fakes / program).chmod(0o755)
-    path = {"PATH": f"{fakes}:{os.environ['PATH']}"}
+    path = {"NIRI_SOCKET": "x", "PATH": f"{fakes}:{os.environ['PATH']}"}
     start(launcher, "--record-area", extra_env=path)
     start(launcher, "--stop-recording", extra_env=path)
     recorded = [file.read_text() for file in Path(daemon.env["HOME"], "Videos").glob("Recording *.mkv")]
     notes = (daemon.tmp / "notes").read_text().splitlines()
-    daemon.check("records an area picked on the screen, without a window", recorded == ["1,2 301x201\n"] and
+    daemon.check("records an area picked on the screen, without a window", recorded == ["30,60 301x201\n"] and
                  notes == ["Recording saved", "Nothing is being recorded"], (recorded, notes))
 
     start(launcher, "--screenshot", extra_env={"NIRI_SOCKET": ""})

@@ -1,0 +1,19 @@
+/* As large as fits its container (`container-type: size`), in the picture's own shape, so that a selection maps straight onto it. */
+.picture {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.picture[data-locked] { cursor: default; }
+.picture :is(video, canvas, img) { display: block; width: 100%; height: 100%; }
+
+.region {
+  position: absolute;
+  outline: 2px solid var(--md-accent);
+  box-shadow: 0 0 0 9999px rgb(0 0 0 / 55%);
+  pointer-events: none;
+}

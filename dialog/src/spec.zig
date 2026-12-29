@@ -17,6 +17,7 @@ pub const Mode = enum {
     err,
     progress,
     file_selection,
+    area_selection,
     forms,
 
     pub fn flagName(self: Mode) []const u8 {
@@ -29,6 +30,7 @@ pub const Mode = enum {
             .err => "--error",
             .progress => "--progress",
             .file_selection => "--file-selection",
+            .area_selection => "--area-selection",
             .forms => "--forms",
         };
     }
@@ -43,6 +45,7 @@ pub const Mode = enum {
             .err => "Error",
             .progress => "Progress",
             .file_selection => "Select a file",
+            .area_selection => "Select an area",
             .forms => "Add a new entry",
         };
     }
@@ -97,7 +100,7 @@ pub const DialogSpec = struct {
     auto_close: bool = false,
     no_cancel: bool = false,
 
-    // --file-selection
+    // --file-selection, and `filename` also for the picture of --area-selection
     directory: bool = false,
     save: bool = false,
     multiple: bool = false,
@@ -279,7 +282,7 @@ pub fn parseArgs(arena: Allocator, args: []const []const u8) !ParseResult {
         }
     }
 
-    const m = mode orelse return .{ .err = "missing dialog mode (e.g. --info, --entry, --question, --password, --progress, --file-selection, --forms)" };
+    const m = mode orelse return .{ .err = "missing dialog mode (e.g. --info, --entry, --question, --password, --progress, --file-selection, --area-selection, --forms)" };
     out.mode = m;
 
     // Validate mode-specific options
@@ -298,7 +301,7 @@ pub fn parseArgs(arena: Allocator, args: []const []const u8) !ParseResult {
         .{ .used = out.directory, .name = "--directory", .mode = .file_selection },
         .{ .used = out.save, .name = "--save", .mode = .file_selection },
         .{ .used = out.multiple, .name = "--multiple", .mode = .file_selection },
-        .{ .used = out.filename != null, .name = "--filename", .mode = .file_selection },
+        .{ .used = out.filename != null and m != .area_selection, .name = "--filename", .mode = .file_selection },
         .{ .used = out.confirm_overwrite, .name = "--confirm-overwrite", .mode = .file_selection },
     };
     for (mode_options) |o| {
@@ -312,6 +315,7 @@ pub fn parseArgs(arena: Allocator, args: []const []const u8) !ParseResult {
         return fail(arena, "option {s} is only supported with --forms", .{opt});
     }
 
+    if (m == .area_selection and out.filename == null) return .{ .err = "--area-selection requires --filename" };
     if (m == .forms) {
         if (fields.items.len == 0) {
             return .{ .err = "--forms requires at least one of --add-entry, --add-password, or --add-combo" };
@@ -400,6 +404,7 @@ pub const usage_text =
     \\  --error                          Display an error dialog
     \\  --progress                       Display a progress dialog reading stdin
     \\  --file-selection                 Display a file chooser dialog
+    \\  --area-selection                 Select a part of a full-screen picture (--filename)
     \\  --forms                          Display a forms dialog
     \\
     \\Common options:

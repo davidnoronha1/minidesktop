@@ -28,11 +28,13 @@ On another desktop all three open this window, which takes one as soon as a sour
 
 ## Recording from md-launch
 
-**Record an area of the screen** (`md-record --record-area`) opens no window: drag over a part, or click for
-the whole screen. **Stop recording**, or the same action again, saves it to the videos folder and shows a
-notification. It needs [slurp](https://github.com/emersion/slurp) and
-[wf-recorder](https://github.com/ammen99/wf-recorder) (Void: `xbps-install slurp wf-recorder`), and a
-compositor with `wlr-screencopy`, such as niri. Without them it opens the window below.
+**Record an area of the screen** (`md-record --record-area`) opens no window. It takes a still of the screen
+to drag over; Enter starts recording that part, or everything if nothing is selected. **Stop recording**, or
+the same action again, saves it to the videos folder and shows a notification.
+
+It needs niri, [md-dialog](../dialog/README.md) for the still, [grim](https://gitlab.freedesktop.org/emersion/grim)
+and [wf-recorder](https://github.com/ammen99/wf-recorder) (Void: `xbps-install grim wf-recorder`). Without
+them it opens the window below.
 
 ## The window's dependencies
 

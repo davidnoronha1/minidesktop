@@ -37,6 +37,8 @@ pub const Host = struct {
     io: std.Io,
     spec: spec.DialogSpec,
     app: ?*aerogel.App = null,
+    /// Grants the page the picture for `--area-selection`.
+    image: ?[]const u8 = null,
     /// Required to fetch the page containing the authenticated bridge shim.
     token: [32]u8,
 
@@ -228,7 +230,7 @@ pub const Host = struct {
     pub fn formatOutput(self: *const Host, values: []const []const u8) !?[]u8 {
         const all = switch (self.spec.mode) {
             .info, .warning, .err, .question, .progress => return null,
-            .password, .entry => false,
+            .password, .entry, .area_selection => false,
             .file_selection => self.spec.multiple and !self.spec.save,
             .forms => true,
         };
@@ -241,11 +243,12 @@ pub const Host = struct {
 
     const Snapshot = struct {
         spec: spec.DialogSpec,
+        image: ?[]const u8,
         progress: Progress,
         output: []const []const u8,
     };
     pub fn snapshot(self: *Host) Snapshot {
-        return .{ .spec = self.spec, .progress = self.progress, .output = self.output.items };
+        return .{ .spec = self.spec, .image = self.image, .progress = self.progress, .output = self.output.items };
     }
 
     pub fn answer(self: *Host, values: ?[]const []const u8) !void {
@@ -307,6 +310,12 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
     host.app = app;
     if (build_options.production and init.environ_map.get("AEROGEL_DEV_URL") == null and app.package == null) return error.MissingFrontendBundle;
 
+    const full_screen = shown.mode == .area_selection;
+    if (full_screen) {
+        const token = try app.files.?.grant(shown.filename.?, .{ .read = true });
+        host.image = try arena.dupe(u8, &token);
+    }
+
     const loop = app.tasks().?;
     if (shown.mode == .progress) host.input = std.posix.STDIN_FILENO;
     if (shown.timeout) |seconds| {
@@ -317,7 +326,15 @@ pub fn run(init: std.process.Init, dialog_spec: spec.DialogSpec) !noreturn {
     // An answer exits from the loop. This returns if the window closes, or on SIGINT or SIGTERM.
     _ = try app.runDesktopWindow(init, .{
         .token = &host.token,
-        .fixed_size = .{ .width = @intCast(size.width), .height = @intCast(size.height) },
+        .fixed_size = if (full_screen) null else .{ .width = @intCast(size.width), .height = @intCast(size.height) },
+        .widget = if (full_screen) .{
+            .layer = .overlay,
+            .anchor = &.{ .top, .bottom, .left, .right },
+            .width = 0,
+            .height = 0,
+            .exclusive = -1,
+            .keyboard = .exclusive,
+        } else null,
         .allow_fallback = true,
     });
     std.process.exit(@backingInt(spec.ExitCode.cancel));

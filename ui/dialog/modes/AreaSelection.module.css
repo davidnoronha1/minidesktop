@@ -1,0 +1,13 @@
+.screen {
+  container-type: size;
+  position: fixed;
+  inset: 0;
+}
+
+.hint {
+  position: absolute;
+  bottom: var(--space-6);
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--color-panel-solid);
+}
