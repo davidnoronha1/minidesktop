@@ -124,7 +124,7 @@ pub const TabsCap = struct {
     }
 };
 
-fn isChromiumAppId(app_id: []const u8) bool {
+pub fn isChromiumAppId(app_id: []const u8) bool {
     return std.mem.eql(u8, app_id, "chromium") or
         std.mem.eql(u8, app_id, "google-chrome") or
         std.mem.eql(u8, app_id, "brave-browser") or

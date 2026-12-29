@@ -6,7 +6,49 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
 pub const AppsCap = @import("md-shared").apps.AppsCap;
-pub const OpenCap = @import("md-shared").apps.OpenCap;
+const ipc = @import("niri").ipc;
+const windows = @import("windows.zig");
+const isChromiumAppId = @import("tabs.zig").isChromiumAppId;
+
+/// Opens web addresses in the browser that is already open, and brings its window into view.
+pub const OpenCap = struct {
+    shared: Shared = .{},
+    io: std.Io = undefined,
+    socket_path: ?[]const u8 = null,
+
+    const Shared = @import("md-shared").apps.OpenCap;
+    pub const Command = Shared.Command;
+
+    pub fn start(self: *OpenCap, host: aerogel.CapabilityHost) !void {
+        self.io = host.io;
+        self.socket_path = host.environ_map.get("NIRI_SOCKET");
+        try self.shared.start(host);
+    }
+    pub fn stop(self: *OpenCap) void {
+        self.shared.stop();
+    }
+
+    pub fn run(self: *OpenCap, arena: Allocator, command: Command) !void {
+        // First, because Chromium puts the new tab in its last active window. It can't raise that
+        // window itself: niri's activation token has often expired by the time a search is typed.
+        if (self.socket_path) |path| focusBrowser(arena, self.io, path) catch |err| {
+            std.debug.print("md-launch: can't focus the browser: {t}\n", .{err});
+        };
+        try self.shared.run(arena, command);
+    }
+};
+
+fn focusBrowser(arena: Allocator, io: std.Io, socket_path: []const u8) !void {
+    const reply = try ipc.sendRequest(arena, io, socket_path, "\"Windows\"", windows.MAX_REPLY_BYTES);
+    const id = browserWindow(try windows.buildWindowList(arena, reply, "")) orelse return;
+    try ipc.sendAction(io, socket_path, .{ .FocusWindow = .{ .id = id } });
+}
+
+/// The browser window used last; `list` has the most recently focused first.
+pub fn browserWindow(list: []const windows.WindowInfo) ?u64 {
+    for (list) |window| if (isChromiumAppId(window.appId)) return window.id;
+    return null;
+}
 
 pub const ChatCap = struct {
     host: aerogel.CapabilityHost = undefined,

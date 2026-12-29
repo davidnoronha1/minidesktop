@@ -84,10 +84,13 @@ Expose the types needed by modes in [src/host.ts](src/host.ts).
 Pages call capabilities through the authenticated Aerogel bridge.
 
 - [src/main.zig](src/main.zig): one instance at a time, and the window
-- [src/host.zig](src/host.zig) handles chat handoff and launcher-specific shortcut filtering.
+- [src/host.zig](src/host.zig) handles web addresses, chat handoff and launcher-specific shortcut filtering.
 - [apps.zig](../md-shared/src/apps.zig): `.desktop` files and their actions, starting programs, and use counts
   (`~/.local/share/aerogel/md-launch/usage.json`)
 - [src/router.ts](src/router.ts): sends the text to the modes and merges their answers
+
+Web addresses open with `xdg-open`, as a tab in the browser that is already running. On niri the most
+recently used Chromium window is focused first, so the tab opens there and in view.
 
 Applications with `Terminal=true` run in `$TERMINAL`, or else foot.
 

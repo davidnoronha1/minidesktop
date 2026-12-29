@@ -383,6 +383,12 @@ def windows_search():
             p.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2})
         p.exits("close window")
         check("sent CloseWindow action", actions[-1] == {"Action": {"CloseWindow": {"id": 101}}}, actions)
+
+        p = Launch()
+        p.type("nothing like that")
+        p.key("Enter", 13)
+        p.exits("a search with a browser open", "xdg-open https://search.brave.com/search?q=nothing%20like%20that")
+        check("focused the open browser window", actions[-1] == {"Action": {"FocusWindow": {"id": 101}}}, actions)
     finally:
         env.pop("NIRI_SOCKET", None)
         stop.set()

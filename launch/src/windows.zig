@@ -7,7 +7,7 @@ const icons_mod = aerogel.utils.icons;
 const ipc = @import("niri").ipc;
 const Apps = @import("md-shared").apps.Apps;
 
-const MAX_REPLY_BYTES = 4 * 1024 * 1024;
+pub const MAX_REPLY_BYTES = 4 * 1024 * 1024;
 
 pub const FocusTimestamp = struct {
     secs: u64,
