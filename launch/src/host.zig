@@ -6,12 +6,11 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
 pub const AppsCap = @import("md-shared").apps.AppsCap;
-const ipc = @import("niri").ipc;
 const windows = @import("windows.zig");
-const isChromiumAppId = @import("tabs.zig").isChromiumAppId;
 
 /// Opens web addresses in the browser that is already open, and brings its window into view.
 pub const OpenCap = struct {
+    apps: *@import("md-shared").apps.Apps,
     shared: Shared = .{},
     io: std.Io = undefined,
     socket_path: ?[]const u8 = null,
@@ -29,24 +28,35 @@ pub const OpenCap = struct {
     }
 
     pub fn run(self: *OpenCap, arena: Allocator, command: Command) !void {
-        // First, because Chromium puts the new tab in its last active window. It can't raise that
-        // window itself: niri's activation token has often expired by the time a search is typed.
-        if (self.socket_path) |path| focusBrowser(arena, self.io, path) catch |err| {
+        // First, because browsers put the new tab in their last active window. They can't raise that
+        // window themselves: niri's activation token has often expired by the time a search is typed.
+        if (self.socket_path) |path| self.focusBrowser(arena, path) catch |err| {
             std.debug.print("md-launch: can't focus the browser: {t}\n", .{err});
         };
         try self.shared.run(arena, command);
     }
+
+    fn focusBrowser(self: *OpenCap, arena: Allocator, socket_path: []const u8) !void {
+        const result = try std.process.run(arena, self.io, .{
+            .argv = &.{ "xdg-settings", "get", "default-web-browser" },
+            .stdout_limit = .limited(4096),
+            .stderr_limit = .limited(4096),
+        });
+        const id = std.mem.trim(u8, result.stdout, " \r\n");
+        const wm_class = if (self.apps.get(id)) |app| app.wm_class else "";
+        const window = browserWindow(try windows.list(arena, self.io, socket_path), id, wm_class) orelse return;
+        try windows.focus(self.io, socket_path, window);
+    }
 };
 
-fn focusBrowser(arena: Allocator, io: std.Io, socket_path: []const u8) !void {
-    const reply = try ipc.sendRequest(arena, io, socket_path, "\"Windows\"", windows.MAX_REPLY_BYTES);
-    const id = browserWindow(try windows.buildWindowList(arena, reply, "")) orelse return;
-    try ipc.sendAction(io, socket_path, .{ .FocusWindow = .{ .id = id } });
-}
-
-/// The browser window used last; `list` has the most recently focused first.
-pub fn browserWindow(list: []const windows.WindowInfo) ?u64 {
-    for (list) |window| if (isChromiumAppId(window.appId)) return window.id;
+/// The window used last of the application with this desktop file ID; `list` has the most recently
+/// focused first. A window's app ID is by convention the file's name, or else its `StartupWMClass`.
+pub fn browserWindow(list: []const windows.WindowInfo, desktop_id: []const u8, wm_class: []const u8) ?u64 {
+    const name = std.mem.cutSuffix(u8, desktop_id, ".desktop") orelse return null;
+    for (list) |window| {
+        if (window.appId.len == 0) continue;
+        if (std.ascii.eqlIgnoreCase(window.appId, name) or std.ascii.eqlIgnoreCase(window.appId, wm_class)) return window.id;
+    }
     return null;
 }
 

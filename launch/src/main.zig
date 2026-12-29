@@ -48,7 +48,7 @@ pub fn main(init: std.process.Init) !u8 {
     const roots = [_]aerogel.builtin_fs.Root{.{ .path = "~", .access = .read }};
     var files: @import("md-shared").Files = .{ .roots = &roots };
     var apps_cap: host.AppsCap = .{ .apps = &apps };
-    var open_cap: host.OpenCap = .{};
+    var open_cap: host.OpenCap = .{ .apps = &apps };
     var clipboard: ClipboardCap = .{ .initial_query = initial_query };
     var windows_cap: WindowsCap = .{ .apps = &apps };
     var tabs_cap: TabsCap = .{};

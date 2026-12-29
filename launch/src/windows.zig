@@ -7,7 +7,7 @@ const icons_mod = aerogel.utils.icons;
 const ipc = @import("niri").ipc;
 const Apps = @import("md-shared").apps.Apps;
 
-pub const MAX_REPLY_BYTES = 4 * 1024 * 1024;
+const MAX_REPLY_BYTES = 4 * 1024 * 1024;
 
 pub const FocusTimestamp = struct {
     secs: u64,
@@ -129,6 +129,17 @@ fn sortItemLessThan(_: void, a: SortItem, b: SortItem) bool {
     return a.info.id < b.info.id;
 }
 
+/// The open windows, the most recently focused first.
+pub fn list(arena: Allocator, io: std.Io, socket_path: []const u8) ![]WindowInfo {
+    const windows = try ipc.sendRequest(arena, io, socket_path, "\"Windows\"", MAX_REPLY_BYTES);
+    const workspaces = ipc.sendRequest(arena, io, socket_path, "\"Workspaces\"", MAX_REPLY_BYTES) catch "";
+    return buildWindowList(arena, windows, workspaces);
+}
+
+pub fn focus(io: std.Io, socket_path: []const u8, id: u64) !void {
+    try ipc.sendAction(io, socket_path, .{ .FocusWindow = .{ .id = id } });
+}
+
 pub const WindowsCap = struct {
     apps: *Apps,
     io: std.Io = undefined,
@@ -157,11 +168,7 @@ pub const WindowsCap = struct {
         switch (command) {
             .list => {
                 const socket_path = self.socket_path orelse return .{ .text = "{\"available\":false,\"windows\":[]}" };
-                const win_json = ipc.sendRequest(arena, self.io, socket_path, "\"Windows\"", MAX_REPLY_BYTES) catch {
-                    return .{ .text = "{\"available\":false,\"windows\":[]}" };
-                };
-                const ws_json = ipc.sendRequest(arena, self.io, socket_path, "\"Workspaces\"", MAX_REPLY_BYTES) catch "";
-                const windows = buildWindowList(arena, win_json, ws_json) catch {
+                const windows = list(arena, self.io, socket_path) catch {
                     return .{ .text = "{\"available\":false,\"windows\":[]}" };
                 };
                 return .{ .text = try std.json.Stringify.valueAlloc(arena, .{
@@ -182,7 +189,7 @@ pub const WindowsCap = struct {
             },
             .focus => |args| {
                 const socket_path = self.socket_path orelse return error.NoNiri;
-                try ipc.sendAction(self.io, socket_path, .{ .FocusWindow = .{ .id = args.id } });
+                try focus(self.io, socket_path, args.id);
                 return .{ .text = "null" };
             },
             .close => |args| {

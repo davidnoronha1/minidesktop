@@ -59,8 +59,10 @@ case "$1:$2" in
     *) exit 1 ;;
 esac
 """)
+    (programs / "xdg-settings").write_text(f"#!/bin/sh\ncat '{tmp / 'default-browser'}'\n")
+    (tmp / "default-browser").write_text("chromium.desktop\n")
     (programs / "wl-copy").write_text(f"#!/bin/sh\necho \"$*\" > '{tmp / 'copied_args'}'\ncat > '{tmp / 'copied'}'\n")
-    for name in ("cliphist", "wl-copy"):
+    for name in ("cliphist", "wl-copy", "xdg-settings"):
         (programs / name).chmod(0o755)
     env["PATH"] = f"{programs}:{env['PATH']}"
     env["XDG_DATA_DIRS"] = str(tmp / "system")
@@ -389,6 +391,14 @@ def windows_search():
         p.key("Enter", 13)
         p.exits("a search with a browser open", "xdg-open https://search.brave.com/search?q=nothing%20like%20that")
         check("focused the open browser window", actions[-1] == {"Action": {"FocusWindow": {"id": 101}}}, actions)
+
+        actions.clear()
+        (tmp / "default-browser").write_text("firefox.desktop\n")
+        p = Launch()
+        p.type("nothing like that")
+        p.key("Enter", 13)
+        p.exits("a search with another default browser", "xdg-open https://search.brave.com/search?q=nothing%20like%20that")
+        check("left the other browser's window alone", actions == [], actions)
     finally:
         env.pop("NIRI_SOCKET", None)
         stop.set()

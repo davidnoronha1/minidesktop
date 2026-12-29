@@ -15,7 +15,8 @@ test "capabilities reject non-web schemes and empty chat prompts" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
 
-    var open_cap: host.OpenCap = .{};
+    var apps = try @import("md-shared").apps.Apps.init(arena.allocator(), testing.io, &std.process.Environ.Map.init(arena.allocator()), null);
+    var open_cap: host.OpenCap = .{ .apps = &apps };
     try testing.expectError(error.NotAWebAddress, open_cap.run(arena.allocator(), .{ .url = .{ .url = "file:///etc/passwd" } }));
 
     var chat_cap: host.ChatCap = .{};

@@ -49,8 +49,10 @@ test "parses, enriches, filters and sorts niri windows" {
 
     // A search goes to the browser, not to the focused window.
     const browserWindow = @import("../src/host.zig").browserWindow;
-    try testing.expectEqual(@as(?u64, 3), browserWindow(list));
-    try testing.expectEqual(@as(?u64, null), browserWindow(list[2..]));
+    try testing.expectEqual(@as(?u64, 3), browserWindow(list, "chromium.desktop", ""));
+    try testing.expectEqual(@as(?u64, 3), browserWindow(list, "org.chromium.Chromium.desktop", "Chromium"));
+    try testing.expectEqual(@as(?u64, null), browserWindow(list, "firefox.desktop", ""));
+    try testing.expectEqual(@as(?u64, null), browserWindow(list, "", ""));
 }
 
 test "missing NIRI_SOCKET reports unavailable cleanly" {

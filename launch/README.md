@@ -90,7 +90,7 @@ Pages call capabilities through the authenticated Aerogel bridge.
 - [src/router.ts](src/router.ts): sends the text to the modes and merges their answers
 
 Web addresses open with `xdg-open`, as a tab in the browser that is already running. On niri the most
-recently used Chromium window is focused first, so the tab opens there and in view.
+recently used window of the default browser is focused first, so the tab opens there and in view.
 
 Applications with `Terminal=true` run in `$TERMINAL`, or else foot.
 

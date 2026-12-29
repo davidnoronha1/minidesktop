@@ -20,6 +20,8 @@ pub const Entry = struct {
     keywords: []const u8,
     icon: []const u8,
     exec: []const u8,
+    /// `StartupWMClass`: the app ID of its windows, if that isn't the file's name.
+    wm_class: []const u8 = "",
     /// Working directory; empty for the default.
     path: []const u8,
     terminal: bool,
@@ -146,6 +148,7 @@ pub fn parseEntry(id: []const u8, text: []const u8, desktops: []const u8) ?Entry
         .keywords = ini(text, section, "Keywords") orelse "",
         .icon = ini(text, section, "Icon") orelse "",
         .exec = exec,
+        .wm_class = ini(text, section, "StartupWMClass") orelse "",
         .path = ini(text, section, "Path") orelse "",
         .terminal = isTrue(text, "Terminal"),
     };
