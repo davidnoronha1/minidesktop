@@ -11,6 +11,7 @@ open, it closes.
 | `!gh zig` or `zig !gh` | a search on that site; `!` lists the known ones, any other goes to DuckDuckGo |
 | `@c` | clipboard history with text and image previews. Enter copies the selected entry |
 | `@f query` | file search |
+| `@t query` | open Chromium tabs. Enter focuses, Ctrl+Enter closes. Needs the extension below |
 | `@w query` | open windows (niri). Enter focuses, Ctrl+Enter closes. Also shown above apps by default |
 | `@ai query` | an inline AI answer |
 | anything else | a DuckDuckGo search |
@@ -24,6 +25,9 @@ already record clipboard history, add these watchers to your compositor startup:
 wl-paste --type text --watch cliphist store
 wl-paste --type image --watch cliphist store
 ```
+
+For tabs, load [chromium-tabs](chromium-tabs/) once: `chrome://extensions`, **Developer mode**, **Load unpacked**.
+It sends them to the aerogel daemon, which md-bar or md-launch starts with its hub on.
 
 ## Add a mode
 

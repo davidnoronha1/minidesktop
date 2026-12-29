@@ -93,7 +93,7 @@ export const tabs = defineMode({
   },
   results(query, { host, data, prefixed }) {
     if (!data.available) {
-      return prefixed ? status("Start aerogel daemon with --hub to enable browser tabs") : [];
+      return prefixed ? status("Browser tabs need the aerogel daemon restarted: log out and in") : [];
     }
     if (!data.connected) {
       return prefixed ? status("Load launch/chromium-tabs in Chromium to sync open tabs") : [];

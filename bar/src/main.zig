@@ -105,6 +105,8 @@ pub fn main(init: std.process.Init) !u8 {
         },
         .proxy = init.environ_map.get("MD_BAR_PROXY"),
         .browser_args = browser_args,
+        // The bar is usually what starts the daemon, and md-launch's tabs need the hub.
+        .hub = true,
     });
     return 0;
 }

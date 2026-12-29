@@ -101,6 +101,7 @@ pub fn main(init: std.process.Init) !u8 {
     // Until the window closes, or SIGINT or SIGTERM.
     _ = try app.runDesktopWindow(init, .{
         .allow_fallback = true,
+        .hub = true, // for tabs.zig
         .widget = .{
             .layer = .overlay,
             .anchor = &.{.top},

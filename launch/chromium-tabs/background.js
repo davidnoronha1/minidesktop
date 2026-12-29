@@ -1,4 +1,4 @@
-// Connects to aerogel daemon's local hub (`aerogel-prod daemon --hub`) and
+// Connects to aerogel daemon's local hub (`--hub`, which md-bar and md-launch start it with) and
 // keeps the `tabs` channel synced with open Chromium tabs.
 // Matches `hub.default_port` in aerogel/src-zig/daemon/hub.zig.
 const PORT = 47311;
