@@ -9,8 +9,16 @@ Icon=md-record
 Terminal=false
 Categories=AudioVideo;Recorder;
 StartupNotify=true
-Actions=screenshot;
+Actions=screenshot;screenshot-screen;screenshot-window;
 
 [Desktop Action screenshot]
-Name=Take a screenshot
+Name=Take a screenshot of an area
 Exec=md-record --screenshot
+
+[Desktop Action screenshot-screen]
+Name=Take a screenshot of the screen
+Exec=md-record --screenshot-screen
+
+[Desktop Action screenshot-window]
+Name=Take a screenshot of the window
+Exec=md-record --screenshot-window

@@ -157,9 +157,16 @@ def record():
     })()"""
 
     entry = (daemon.tmp / "install/share/applications/md-record.desktop").read_text()
-    daemon.check("the launcher gets a screenshot action", "Actions=screenshot;\n" in entry and "[Desktop Action screenshot]\nName=Take a screenshot\n" in entry and
+    daemon.check("the launcher gets a screenshot action", "Actions=screenshot;" in entry and "[Desktop Action screenshot]\nName=Take a screenshot of an area\n" in entry and
                  "Exec=md-record --screenshot\n" in entry, entry)
-    start(launcher, "--screenshot")
+    fakes = daemon.tmp / "fakes"
+    fakes.mkdir()
+    (fakes / "niri").write_text('#!/bin/sh\necho "$*"\n')
+    (fakes / "niri").chmod(0o755)
+    asked = start(launcher, "--screenshot-window", extra_env={"NIRI_SOCKET": "x", "PATH": f"{fakes}:{os.environ['PATH']}"})
+    daemon.check("on niri, niri takes the screenshot", asked.stdout == "msg action screenshot-window --show-pointer false\n", asked)
+
+    start(launcher, "--screenshot", extra_env={"NIRI_SOCKET": ""})
     window = page(launcher.name)
     window.wait("document.activeElement?.id === 'choose'", "the focused button to choose a source")
     check_app_window(window)

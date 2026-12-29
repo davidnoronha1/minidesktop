@@ -42,12 +42,21 @@ if [ -z "${AEROGEL:-}" ] && [ ! -x "$aerogel" ]; then
     aerogel=aerogel
 fi
 
-# The "Take a screenshot" action in md-record.desktop.
-if [ "$name" = md-record ] && [ "${1:-}" = --screenshot ]; then
+# The screenshot actions in md-record.desktop. niri takes, saves and copies them, and shows a notification.
+case "$name ${1:-}" in "md-record --screenshot"*)
+    if [ -n "${NIRI_SOCKET:-}" ]; then
+        # The launcher these are chosen in must be gone first. Not longer than 2 seconds.
+        tries=40
+        while [ $tries -gt 0 ] && pidof md-launch >/dev/null; do
+            sleep 0.05
+            tries=$((tries - 1))
+        done
+        exec niri msg action "${1#--}" --show-pointer false
+    fi
     "$aerogel" launch --app-dir "$app_dir" -- --screenshot >/dev/null
     repair_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"
     exit 0
-fi
+esac
 
 # Validate the batch before opening the first window. Aerogel resolves and
 # checks each path again when issuing its window-scoped grant.
