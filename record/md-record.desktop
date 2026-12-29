@@ -2,8 +2,8 @@
 Version=1.0
 Type=Application
 Name=Screen Recorder
-Comment=Record the desktop, a window or a selection
-Keywords=record;recording;screen;capture;screencast;video;
+Comment=Record or screenshot the desktop, a window or a selection
+Keywords=record;recording;screen;capture;screencast;video;screenshot;
 Exec=md-record
 Icon=md-record
 Terminal=false

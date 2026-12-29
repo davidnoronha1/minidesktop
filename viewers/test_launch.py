@@ -164,6 +164,14 @@ def record():
         window.wait(f"document.getElementById('{button}')?.disabled === false", button)
         window.js(f"document.getElementById('{button}').click(); true")
 
+    def select(element, start, end):
+        box = window.js("(({ x, y, width, height }) => [x, y, width, height])"
+                        f"(document.querySelector('{element}').getBoundingClientRect())")
+        for kind, at in (("mousePressed", start), ("mouseMoved", (start + end) / 2), ("mouseMoved", end), ("mouseReleased", end)):
+            window.cdp.call("Input.dispatchMouseEvent", {
+                "type": kind, "button": "left", "buttons": 1, "clickCount": 1,
+                "x": box[0] + box[2] * at, "y": box[1] + box[3] * at})
+
     def recording(finish):
         window.js("window.saved = null; true")
         click("record")
@@ -203,12 +211,7 @@ def record():
     keep("whole.mkv", whole)
     daemon.check("records the whole source as H.264 in Matroska", is_h264(whole, 640, 360), whole[:400])
 
-    box = window.js("(({ x, y, width, height }) => [x, y, width, height])"
-                    "(document.querySelector('video').getBoundingClientRect())")
-    for kind, at in (("mousePressed", 0.5), ("mouseMoved", 0.8), ("mouseMoved", 1), ("mouseReleased", 1)):
-        window.cdp.call("Input.dispatchMouseEvent", {
-            "type": kind, "button": "left", "buttons": 1, "clickCount": 1,
-            "x": box[0] + box[2] * at, "y": box[1] + box[3] * at})
+    select("video", 0.5, 1)
     window.wait("document.getElementById('whole')", "the selection")
     size = [int(part) for part in window.js("document.getElementById('size').textContent").split(" × ")]
     daemon.check("dragging selects a part", abs(size[0] - 320) <= 4 and abs(size[1] - 180) <= 4, size)
@@ -218,6 +221,33 @@ def record():
     keep("part.mkv", part)
     daemon.check("records the selection, and saves it when sharing ends", is_h264(part, *size), part[:400])
     window.wait("document.getElementById('choose') && !document.getElementById('record')", "the start screen again")
+
+    click("choose")
+    click("screenshot")
+    window.wait("document.querySelector('canvas') && document.getElementById('save')", "the still picture")
+    # Kept although sharing ends.
+    window.js("shared.getVideoTracks()[0].dispatchEvent(new Event('ended')); true")
+    select("canvas", 0.4, 0.8)
+    window.wait("document.getElementById('whole')", "the selection")
+    size = [int(part) for part in window.js("document.getElementById('size').textContent").split(" × ")]
+    window.js("window.saved = null; true")
+    click("save")
+    window.wait("document.querySelector('[role=status]')?.textContent.startsWith('Saved')", "the saved screenshot")
+    reply = window.cdp.call("Runtime.evaluate", {"awaitPromise": True, "returnByValue": True, "expression": """(async () => {
+        const file = await saved.getFile();
+        const image = await createImageBitmap(file);
+        const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+        context.drawImage(image, 0, 0);
+        const at = (x, y) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)];
+        return { size: [image.width, image.height], type: [...new Uint8Array(await file.slice(1, 4).arrayBuffer())],
+            corners: [at(2, 2), at(image.width - 3, image.height - 3)] };
+    })()"""})
+    shot = reply["result"]["value"]
+    (red, green) = shot["corners"]
+    daemon.check("saves the selected part of a screenshot as PNG", bytes(shot["type"]) == b"PNG" and shot["size"] == size
+                 and abs(size[0] - 256) <= 4 and abs(size[1] - 144) <= 4
+                 and red[0] > 200 > 60 > red[1] and green[1] > 200 > 60 > green[0], shot)
+    window.wait("document.getElementById('choose') && !document.getElementById('screenshot')", "the start screen after sharing ended")
 
     pick("codec", "VP8")
     containers = pick("container", "MP4")

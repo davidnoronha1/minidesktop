@@ -1,4 +1,4 @@
-// Screen recording with browser APIs only: getDisplayMedia captures, MediaRecorder encodes and writes the file.
+// Screen recording and screenshots with browser APIs only: getDisplayMedia captures, MediaRecorder encodes and writes the file.
 
 const CONTAINERS = [
   { id: "mkv", name: "MKV", mime: "video/x-matroska" },
@@ -25,11 +25,15 @@ export const frameRates = [15, 24, 30, 60];
 // In Mbit/s. Chromium's default of 2.5 smears text.
 export const bitrates = [4, 8, 16, 32];
 
+// In seconds, to bring up what a screenshot should show.
+export const delays = [0, 3, 10];
+
 export interface Settings {
   container: string;
   codec: string;
   fps: number;
   mbps: number;
+  delay: number;
 }
 
 /** `wanted`, with anything unknown or unsupported replaced. */
@@ -41,6 +45,7 @@ export function validSettings(wanted: Partial<Settings>): Settings {
     codec: codec?.id ?? "",
     fps: frameRates.includes(wanted.fps!) ? wanted.fps! : 30,
     mbps: bitrates.includes(wanted.mbps!) ? wanted.mbps! : 8,
+    delay: delays.includes(wanted.delay!) ? wanted.delay! : 3,
   };
 }
 
@@ -61,18 +66,24 @@ export function capture(): Promise<MediaStream> {
   return navigator.mediaDevices.getDisplayMedia({ video: { frameRate: Math.max(...frameRates) }, audio: false });
 }
 
-/** Asks where to save. Needs a user gesture. Null if cancelled. */
-export async function chooseFile(settings: Settings): Promise<FileSystemFileHandle | null> {
+/** Asks where to save a recording. Needs a user gesture. Null if cancelled. */
+export function chooseFile(settings: Settings) {
   const { id, name, mime } = formats.find((format) => format.id === settings.container)!;
+  return askWhere("Recording", "videos", `${name} video`, mime, id);
+}
+
+async function askWhere(
+  prefix: string, folder: "videos" | "pictures", description: string, mime: string, extension: string,
+): Promise<FileSystemFileHandle | null> {
   const now = new Date();
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
   const stamp = local.toISOString().slice(0, 19).replace("T", " ").replaceAll(":", "-");
   try {
     return await (window as any).showSaveFilePicker({
-      id: "recordings",
-      startIn: "videos",
-      suggestedName: `Recording ${stamp}.${id}`,
-      types: [{ description: `${name} video`, accept: { [mime]: [`.${id}`] } }],
+      id: folder === "videos" ? "recordings" : "screenshots",
+      startIn: folder,
+      suggestedName: `${prefix} ${stamp}.${extension}`,
+      types: [{ description, accept: { [mime]: [`.${extension}`] } }],
     });
   } catch (err) {
     if ((err as DOMException).name === "AbortError") return null;
@@ -114,6 +125,54 @@ function crop(source: MediaStreamTrack, region: Region): MediaStreamTrack {
     .pipeTo(output.writable)
     .catch(() => source.stop());
   return output;
+}
+
+/** What `stream` shows `delay` seconds from now. */
+export async function takeStill(stream: MediaStream, delay: number): Promise<ImageBitmap> {
+  const [track] = stream.getVideoTracks();
+  const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+  let latest: VideoFrame | undefined;
+  let due = false;
+  // A still screen may send no new frames, so the latest one is kept. Cancelling ends a waiting read.
+  const timer = setTimeout(() => {
+    due = true;
+    if (latest) void reader.cancel();
+  }, delay * 1000);
+  try {
+    while (!due || !latest) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      latest?.close();
+      latest = value;
+    }
+    if (!latest) throw new Error("Sharing ended before the screenshot was taken.");
+    return await createImageBitmap(latest);
+  } finally {
+    clearTimeout(timer);
+    latest?.close();
+    void reader.cancel();
+  }
+}
+
+/** Asks where to save, then writes `region` of `still` as a PNG. Needs a user gesture. Null if cancelled. */
+export async function saveStill(still: ImageBitmap, region: Region | null): Promise<FileSystemFileHandle | null> {
+  const file = await askWhere("Screenshot", "pictures", "PNG image", "image/png", "png");
+  if (!file) return null;
+  const { width, height } = region ? outputSize(region, still.width, still.height) : still;
+  const canvas = new OffscreenCanvas(width, height);
+  // Whole pixels, so that text isn't blurred.
+  canvas.getContext("2d", { alpha: false })!.drawImage(still,
+    -Math.round((region?.x ?? 0) * still.width), -Math.round((region?.y ?? 0) * still.height));
+  const png = await canvas.convertToBlob({ type: "image/png" });
+  const writable = await file.createWritable();
+  try {
+    await writable.write(png);
+    await writable.close();
+  } catch (err) {
+    await writable.abort().catch(() => {});
+    throw err;
+  }
+  return file;
 }
 
 export interface Recording {
