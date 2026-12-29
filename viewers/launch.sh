@@ -42,7 +42,7 @@ if [ -z "${AEROGEL:-}" ] && [ ! -x "$aerogel" ]; then
     aerogel=aerogel
 fi
 
-# From the "Take a screenshot" launcher entry.
+# The "Take a screenshot" action in md-record.desktop.
 if [ "$name" = md-record ] && [ "${1:-}" = --screenshot ]; then
     "$aerogel" launch --app-dir "$app_dir" -- --screenshot >/dev/null
     repair_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"

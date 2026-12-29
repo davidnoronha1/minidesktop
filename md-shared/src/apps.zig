@@ -11,8 +11,10 @@ const ini = icons_mod.parseIniValue;
 const section = "Desktop Entry";
 
 pub const Entry = struct {
-    /// The desktop file ID, `foot.desktop`.
+    /// The desktop file ID, `foot.desktop`, or for one of its actions `foot.desktop:new`.
     id: []const u8,
+    /// The application's name if this is an action, else empty.
+    action_of: []const u8 = "",
     name: []const u8,
     generic: []const u8,
     keywords: []const u8,
@@ -79,6 +81,11 @@ pub const Apps = struct {
                 if (program.len > 0 and !self.installed(program)) continue;
             }
             slot.value_ptr.* = entry;
+            var actions = std.mem.tokenizeScalar(u8, ini(text, section, "Actions") orelse "", ';');
+            while (actions.next()) |name| {
+                const action = try parseAction(self.arena, entry, text, name) orelse continue;
+                try self.entries.?.put(self.arena, action.id, action);
+            }
         }
     }
 
@@ -141,6 +148,24 @@ pub fn parseEntry(id: []const u8, text: []const u8, desktops: []const u8) ?Entry
         .exec = exec,
         .path = ini(text, section, "Path") orelse "",
         .terminal = isTrue(text, "Terminal"),
+    };
+}
+
+/// One of the `Actions` of `app`, whose file is `text`. Null if it has nothing to run. Points into `text`.
+pub fn parseAction(arena: Allocator, app: Entry, text: []const u8, action: []const u8) !?Entry {
+    const own = try std.fmt.allocPrint(arena, "Desktop Action {s}", .{action});
+    const exec = ini(text, own, "Exec") orelse return null;
+    if (exec.len == 0) return null;
+    return .{
+        .id = try std.fmt.allocPrint(arena, "{s}:{s}", .{ app.id, action }),
+        .action_of = app.name,
+        .name = ini(text, own, "Name") orelse return null,
+        .generic = "",
+        .keywords = "",
+        .icon = ini(text, own, "Icon") orelse app.icon,
+        .exec = exec,
+        .path = app.path,
+        .terminal = app.terminal,
     };
 }
 
@@ -240,7 +265,7 @@ fn unescape(arena: Allocator, value: []const u8) ![]const u8 {
     return out.items;
 }
 
-const AppInfo = struct { id: []const u8, name: []const u8, generic: []const u8, keywords: []const u8, uses: u32 };
+const AppInfo = struct { id: []const u8, actionOf: []const u8, name: []const u8, generic: []const u8, keywords: []const u8, uses: u32 };
 
 pub const AppsCap = struct {
     apps: *Apps,
@@ -263,6 +288,7 @@ pub const AppsCap = struct {
                     const app = self.apps.get(id) orelse continue;
                     try list.append(arena, .{
                         .id = id,
+                        .actionOf = app.action_of,
                         .name = app.name,
                         .generic = app.generic,
                         .keywords = app.keywords,

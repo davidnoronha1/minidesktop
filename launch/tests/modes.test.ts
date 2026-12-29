@@ -18,12 +18,12 @@ const asked = (input: string) => route(input, modes).map((r) => r.mode.id);
 
 test("who gets what", () => {
   expect(asked("")).toEqual(["windows", "tabs", "apps"]);
-  expect(asked("fire")).toEqual(["files", "windows", "tabs", "apps", "ai", "web"]);
-  expect(asked("2+2")).toEqual(["math", "windows", "tabs", "apps", "ai", "web"]);
+  expect(asked("fire")).toEqual(["files", "windows", "tabs", "apps", "actions", "ai", "web"]);
+  expect(asked("2+2")).toEqual(["math", "windows", "tabs", "apps", "actions", "ai", "web"]);
   expect(asked("=pi")).toEqual(["math"]);
   expect(asked("!gh zig")).toEqual(["bangs"]);
   expect(asked("zig !gh")).toEqual(["bangs"]);
-  expect(asked("hello world!")).toEqual(["windows", "tabs", "apps", "ai", "web"]);
+  expect(asked("hello world!")).toEqual(["windows", "tabs", "apps", "actions", "ai", "web"]);
   expect(asked("@")).toEqual(["mentions"]);
   expect(asked("@f")).toEqual(["mentions"]);
   expect(asked("@c")).toEqual(["clipboard"]);
@@ -35,8 +35,8 @@ test("who gets what", () => {
   expect(asked("@ai")).toEqual(["mentions"]);
   expect(asked("@ai what is a monad")).toEqual(["ai"]);
   expect(asked("@f report")).toEqual(["files"]);
-  expect(asked("PLAN.md")).toEqual(["files", "windows", "tabs", "apps", "ai", "web"]);
-  expect(asked("~/Downloads")).toEqual(["files", "windows", "tabs", "apps", "ai", "web"]);
+  expect(asked("PLAN.md")).toEqual(["files", "windows", "tabs", "apps", "actions", "ai", "web"]);
+  expect(asked("~/Downloads")).toEqual(["files", "windows", "tabs", "apps", "actions", "ai", "web"]);
 });
 
 test("@ mentions list available prefixes and match valid tokens", () => {
@@ -178,7 +178,7 @@ test("web search", async () => {
   expect(opened).toEqual(["https://duckduckgo.com/?q=a%20%26%20b"]);
 });
 
-const app = (name: string, generic = "", keywords = "", uses = 0): AppInfo => ({ id: `${name}.desktop`, name, generic, keywords, uses });
+const app = (name: string, generic = "", keywords = "", uses = 0): AppInfo => ({ id: `${name}.desktop`, actionOf: "", name, generic, keywords, uses });
 
 test("applications", () => {
   const list = [

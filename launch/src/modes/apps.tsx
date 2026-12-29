@@ -13,7 +13,7 @@ export const apps = defineMode({
   icon: modeIcons.apps,
   needs: ["apps.list", "apps.icons", "apps.launch"],
   claim: (input) => ({ query: input.trim() }),
-  load: async (host) => searcher(await host("apps.list")),
+  load: async (host) => searcher((await host("apps.list")).filter((app) => !app.actionOf)),
   results: (query, { host, data: search }) =>
     search(query).map(({ app, quality }): Item => ({
       id: app.id,

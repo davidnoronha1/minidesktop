@@ -51,6 +51,7 @@
 .panel [data-mode="windows"] { --mode-color: #34d399; }
 .panel [data-mode="tabs"] { --mode-color: #38bdf8; }
 .panel [data-mode="apps"] { --mode-color: #a4b5ff; }
+.panel [data-mode="actions"] { --mode-color: #fb923c; }
 .panel [data-mode="files"] { --mode-color: #60a5fa; }
 .panel [data-mode="clipboard"] { --mode-color: #2dd4bf; }
 .panel [data-mode="math"] { --mode-color: #fbbf24; }

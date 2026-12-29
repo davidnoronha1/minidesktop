@@ -156,8 +156,8 @@ def record():
         return true;
     })()"""
 
-    entry = (daemon.tmp / "install/share/applications/md-screenshot.desktop").read_text()
-    daemon.check("the launcher gets a screenshot entry", "Name=Take a screenshot\n" in entry and
+    entry = (daemon.tmp / "install/share/applications/md-record.desktop").read_text()
+    daemon.check("the launcher gets a screenshot action", "Actions=screenshot;\n" in entry and "[Desktop Action screenshot]\nName=Take a screenshot\n" in entry and
                  "Exec=md-record --screenshot\n" in entry, entry)
     start(launcher, "--screenshot")
     window = page(launcher.name)

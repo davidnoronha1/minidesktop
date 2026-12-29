@@ -1,6 +1,8 @@
 /** Typed contracts for optional Aerogel capabilities. Registration and permissions are host-owned. */
 export interface AppInfo {
   id: string;
+  /** The application's name if this is one of its actions, such as "New window", else empty. */
+  actionOf: string;
   name: string;
   generic: string;
   keywords: string;

@@ -306,6 +306,7 @@ function rowTypeLabel(row: Row): string | null {
     case "windows": return "Window";
     case "tabs": return "Tab";
     case "apps": return "App";
+    case "actions": return "Action";
     case "files": return row.meta?.kind === "file" && row.meta.fileKind === "directory" ? "Folder" : "File";
     case "clipboard": return "Clip";
     case "math": return "Calc";

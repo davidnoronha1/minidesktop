@@ -7,6 +7,7 @@ open, it closes.
 | Type | Get |
 |---|---|
 | `fire` | applications by name, kind or keyword; the most used first |
+| `new win` | applications' own actions, such as a browser's "New Window" |
 | `2+2`, `5 km to miles`, `=pi` | the result. Enter copies it, Ctrl+Enter continues with it |
 | `!gh zig` or `zig !gh` | a search on that site; `!` lists the known ones, any other goes to DuckDuckGo |
 | `@c` | clipboard history with text and image previews. Enter copies the selected entry |
@@ -83,7 +84,7 @@ Pages call capabilities through the authenticated Aerogel bridge.
 
 - [src/main.zig](src/main.zig): one instance at a time, and the window
 - [src/host.zig](src/host.zig) handles chat handoff and launcher-specific shortcut filtering.
-- [apps.zig](../md-shared/src/apps.zig): `.desktop` files, starting programs, and use counts
+- [apps.zig](../md-shared/src/apps.zig): `.desktop` files and their actions, starting programs, and use counts
   (`~/.local/share/aerogel/md-launch/usage.json`)
 - [src/router.ts](src/router.ts): sends the text to the modes and merges their answers
 

@@ -71,7 +71,8 @@ esac
     (tmp / "system/icons").mkdir()
     icon = tmp / "system/icons/editor.svg"
     icon.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="orange"/></svg>')
-    for name, exec_, extra in [("Editor", "fake-editor --new %F", f"Icon={icon}\nGenericName=Text Editor"),
+    for name, exec_, extra in [("Editor", "fake-editor --new %F", f"Icon={icon}\nGenericName=Text Editor\nActions=scratch;\n"
+                                "[Desktop Action scratch]\nName=Jot a note\nExec=fake-editor --scratch"),
                                ("Process Viewer", "fake-editor top", "Terminal=true"),
                                ("Broken", "no-such-program", ""),
                                ("Secret", "fake-editor", "NoDisplay=true")]:
@@ -140,6 +141,15 @@ def applications():
     p.exits("Enter", "fake-editor --new")
     usage = json.loads((tmp / "data/aerogel/md-launch/usage.json").read_text())
     check("counts the use", usage == {"editor.desktop": 1}, usage)
+
+    p = Launch()
+    p.type("jot")
+    p.expect("finds an application's action", SELECTED, "Jot a noteEditor")
+    p.expect("and marks it as one", f"({BADGES})[0]", "Action")
+    p.shot("actions")
+    p.key("Enter", 13)
+    p.exits("an action", "fake-editor --scratch")
+    (tmp / "data/aerogel/md-launch/usage.json").write_text(json.dumps(usage))
 
     p = Launch()
     p.expect("most used first", TITLES, ["EditorText Editor", "Broken", "Process Viewer"])
