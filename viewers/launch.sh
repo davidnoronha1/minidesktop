@@ -42,6 +42,9 @@ if [ -z "${AEROGEL:-}" ] && [ ! -x "$aerogel" ]; then
     aerogel=aerogel
 fi
 
+# It saves there without asking. Aerogel needs the folders to exist.
+[ "$name" != md-record ] || mkdir -p "$HOME/Videos" "$HOME/Pictures/Screenshots"
+
 # The screenshot actions in md-record.desktop. niri takes, saves and copies them, and shows a notification.
 case "$name ${1:-}" in "md-record --screenshot"*)
     if [ -n "${NIRI_SOCKET:-}" ]; then

@@ -9,11 +9,11 @@ without opening this window.
 2. Drag over the preview to capture only that part. Click it to go back to all of it.
 3. Pick the file type, codec, frame rate and bit rate. Only what the browser can record is listed, and
    the choices are remembered.
-4. **Record…** asks where to save, then starts. **Stop**, or ending the sharing, finishes the file.
+4. **Record** starts. **Stop**, or ending the sharing, saves the file in `~/Videos`.
 
 For a screenshot, choose the source, then **Screenshot**. It is taken after the delay, 3 seconds unless
 changed, which leaves time to switch to another workspace. The picture then stays still: drag over the
-part to keep, then **Save screenshot…** or **Copy**, or **Record this part…** to record it instead.
+part to keep, then **Save screenshot** (to `~/Pictures/Screenshots`) or **Copy**, or **Record this part** to record it instead.
 
 ## Screenshots from md-launch
 
@@ -29,7 +29,14 @@ On another desktop all three open this window, which takes one as soon as a sour
 ## Recording an area from md-launch
 
 **Record an area of the screen** (`md-record --record-area`) goes straight to that still: choose the screen,
-drag over a part, **Record this part…**. The browser does all of it, so its own picker comes first.
+drag over a part, **Record this part**.
+
+## The one prompt
+
+Choosing what to share is the only question asked. The desktop's portal asks it for each new capture, and a
+page can't turn that off: Chromium asks the portal to remember a choice only for its current connection.
+So md-record has a single window, and keeps what it shares until it is closed. Recording again from
+md-launch meanwhile asks nothing.
 
 ## Dependencies
 
@@ -41,7 +48,7 @@ No native code, ffmpeg or recording library. Chromium does the work:
 | Selection | `MediaStreamTrackProcessor`, an `OffscreenCanvas` and `MediaStreamTrackGenerator` |
 | Encoding and the file | `MediaRecorder`, on the CPU. `isTypeSupported` fills the lists |
 | Screenshot | `MediaStreamTrackProcessor` for the frame, `OffscreenCanvas` for the PNG |
-| Saving | `showSaveFilePicker`, written once a second, so memory doesn't grow with length |
+| Saving | Written to the browser's own storage once a second, so memory doesn't grow with length, then to the folder with Aerogel's [`builtinFs`](../aerogel/docs/builtin_fs.md) |
 
 It needs a portal that supports `ScreenCast`. niri uses
 `xdg-desktop-portal-gnome`.

@@ -138,7 +138,7 @@ def font():
 
 def record():
     launcher = stage("md-record")
-    # Stands in for the desktop's picker and the save dialog: a red screen with a green quarter.
+    # Stands in for the desktop's picker: a red screen with a green quarter.
     fake = """(() => {
         const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
         const context = canvas.getContext('2d');
@@ -146,15 +146,17 @@ def record():
             context.fillStyle = 'red'; context.fillRect(0, 0, 640, 360);
             context.fillStyle = 'lime'; context.fillRect(320, 180, 320, 180);
         }, 33);
-        navigator.mediaDevices.getDisplayMedia = async () => (window.shared = canvas.captureStream(30));
-        window.showSaveFilePicker = async () => (window.saved = await (await navigator.storage.getDirectory())
-            .getFileHandle(`${Date.now()}.mkv`, { create: true }));
-        window.recorded = async () => {
-            const bytes = new Uint8Array(await (await window.saved.getFile()).arrayBuffer());
-            return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
-        };
+        window.asked = 0;
+        navigator.mediaDevices.getDisplayMedia = async () => (window.asked++, window.shared = canvas.captureStream(30));
         return true;
     })()"""
+
+    def saved(folder):
+        """The latest file, which the page says it has saved."""
+        window.wait("document.querySelector('[role=status]')?.textContent.startsWith('Saved')", "the saved file")
+        path = Path(window.js("document.querySelector('[role=status]').textContent").removeprefix("Saved "))
+        daemon.check(f"saves in {folder} without asking", path.parent == Path(daemon.env["HOME"], folder).resolve(), path)
+        return path.read_bytes()
 
     entry = (daemon.tmp / "install/share/applications/md-record.desktop").read_text()
     daemon.check("the launcher gets a screenshot action", "Actions=screenshot;" in entry and "[Desktop Action screenshot]\nName=Take a screenshot of an area\n" in entry and
@@ -201,11 +203,14 @@ def record():
     window.js("document.getElementById('record').click(); true")
     window.wait("document.querySelector('[role=timer]')?.textContent === '0:02'", "two seconds of recording")
     window.js("document.getElementById('stop').click(); true")
-    window.wait("document.querySelector('[role=status]')?.textContent.startsWith('Saved')", "the saved recording")
-    reply = window.cdp.call("Runtime.evaluate", {"expression": "recorded()", "awaitPromise": True, "returnByValue": True})
+    recorded = saved("Videos")
     # The PixelWidth element.
     daemon.check("--record-area records the part selected on a still",
-                 abs(size[0] - 320) <= 4 and b"\xb0\x82" + size[0].to_bytes(2, "big") in base64.b64decode(reply["result"]["value"]), size)
+                 abs(size[0] - 320) <= 4 and b"\xb0\x82" + size[0].to_bytes(2, "big") in recorded, size)
+    start(launcher, "--record-area")
+    window.wait("document.querySelector('canvas') && document.getElementById('record')?.disabled === false", "a new still")
+    daemon.check("opening it again uses the same window, and what it already shares", window.js("asked") == 1 and
+                 len(daemon.targets(f"//{launcher.name}.localhost:")) == 1)
     close(window)
 
     start(launcher)
@@ -227,13 +232,10 @@ def record():
                 "x": box[0] + box[2] * at, "y": box[1] + box[3] * at})
 
     def recording(finish):
-        window.js("window.saved = null; true")
         click("record")
         window.wait("document.querySelector('[role=timer]')?.textContent === '0:02'", "two seconds of recording")
         finish()
-        window.wait("document.querySelector('[role=status]')?.textContent.startsWith('Saved')", "the saved file")
-        reply = window.cdp.call("Runtime.evaluate", {"expression": "recorded()", "awaitPromise": True, "returnByValue": True})
-        return base64.b64decode(reply["result"]["value"])
+        return saved("Videos")
 
     def is_h264(data, width, height):
         # The EBML header, the codec's name, then the PixelWidth and PixelHeight elements.
@@ -284,11 +286,10 @@ def record():
     select("canvas", 0.4, 0.8)
     window.wait("document.getElementById('whole')", "the selection")
     size = [int(part) for part in window.js("document.getElementById('size').textContent").split(" × ")]
-    window.js("window.saved = null; true")
     click("save")
-    window.wait("document.querySelector('[role=status]')?.textContent.startsWith('Saved')", "the saved screenshot")
-    reply = window.cdp.call("Runtime.evaluate", {"awaitPromise": True, "returnByValue": True, "expression": """(async () => {
-        const file = await saved.getFile();
+    picture = base64.b64encode(saved("Pictures/Screenshots")).decode()
+    reply = window.cdp.call("Runtime.evaluate", {"awaitPromise": True, "returnByValue": True, "expression": f"const picture = '{picture}';" """(async () => {
+        const file = new Blob([Uint8Array.from(atob(picture), (c) => c.charCodeAt(0))]);
         const image = await createImageBitmap(file);
         const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
         context.drawImage(image, 0, 0);

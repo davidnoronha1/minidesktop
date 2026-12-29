@@ -4,7 +4,7 @@ import { Camera, Circle, Copy, Crop, MonitorUp, Save, Square, X } from "lucide-p
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  bitrates, capture, chooseFile, copyStill, delays, formats, frameRates, outputSize, record, saveStill, takeStill, validSettings,
+  bitrates, capture, copyStill, delays, formats, frameRates, outputSize, record, saveRecording, saveStill, takeStill, temporaryFile, validSettings,
   type Recording, type Region, type Settings,
 } from "../../record/src/record";
 import { DesktopTheme } from "../DesktopTheme";
@@ -22,9 +22,10 @@ const percent = (part: number) => `${part * 100}%`;
 const SETTINGS_KEY = "settings";
 
 /** What md-launch opened this for: choosing a source goes straight to a still, to select a part of. */
-const argv: string[] = (window as any).aerogel?.launchArgs?.argv ?? [];
-const recordArea = argv.includes("--record-area");
-const straightToStill = recordArea || argv.includes("--screenshot");
+function purpose(launch?: { argv?: string[] }) {
+  const recordArea = launch?.argv?.includes("--record-area") ?? false;
+  return { recordArea, straightToStill: recordArea || (launch?.argv?.includes("--screenshot") ?? false) };
+}
 
 function savedSettings() {
   try {
@@ -165,6 +166,7 @@ export function App() {
   const [region, setRegion] = useState<Region | null>(null);
   const [recording, setRecording] = useState<Recording | null>(null);
   const [still, setStill] = useState<ImageBitmap | null>(null);
+  const [{ recordArea, straightToStill }, setPurpose] = useState(() => purpose((window as any).aerogel?.launchArgs));
   const [settings, setSettings] = useState(savedSettings);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
@@ -178,6 +180,17 @@ export function App() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [recording]);
+
+  // Opened again: this window is used, with what it already shares, so that isn't asked again.
+  useEffect(() => (window as any).aerogel?.onLaunch((launch: { argv?: string[] }) => {
+    if (busy || recording) return;
+    const next = purpose(launch);
+    setPurpose(next);
+    if (!next.straightToStill || !stream) return;
+    discard();
+    setRegion(null);
+    void attempt(() => shoot(stream));
+  }), [busy, recording, stream, still, settings]);
 
   /** One dialog at a time, with what goes wrong shown. */
   async function attempt(step: () => Promise<void>) {
@@ -204,15 +217,18 @@ export function App() {
   });
 
   const start = () => attempt(async () => {
-    const file = await chooseFile(settings);
-    if (!file) return;
+    const file = await temporaryFile();
     const started = await record(stream!, file, region, settings);
     discard();
     setRecording(started);
-    started.done
-      .then(() => setNotice({ text: `Saved ${file.name}` }))
-      .catch((err) => setNotice({ text: `The recording stopped early: ${err?.message ?? err}`, error: true }))
-      .finally(() => setRecording(null));
+    const failure = await started.done.then(() => null, (err) => err);
+    try {
+      // What was recorded before a failure is kept too.
+      const path = await saveRecording(await file.getFile(), settings);
+      setNotice(failure ? { text: `Stopped early: ${failure.message ?? failure}. Saved ${path}`, error: true } : { text: `Saved ${path}` });
+    } finally {
+      setRecording(null);
+    }
   });
 
   async function shoot(source: MediaStream) {
@@ -234,10 +250,9 @@ export function App() {
   });
 
   const save = () => attempt(async () => {
-    const file = await saveStill(still!, region);
-    if (!file) return;
+    const path = await saveStill(still!, region);
     discard();
-    setNotice({ text: `Saved ${file.name}` });
+    setNotice({ text: `Saved ${path}` });
   });
 
   const shown = still ?? size;
@@ -259,10 +274,10 @@ export function App() {
           <>
             {stream && (
               <Button id="record" size="2" color="red" disabled={busy} onClick={start}>
-                <Circle /> {region ? "Record this part…" : "Record…"}
+                <Circle /> {region ? "Record this part" : "Record"}
               </Button>
             )}
-            <Button id="save" size="2" disabled={busy} onClick={save}><Save /> Save screenshot…</Button>
+            <Button id="save" size="2" disabled={busy} onClick={save}><Save /> Save screenshot</Button>
             <Button id="copy" size="2" disabled={busy} onClick={copy}><Copy /> Copy</Button>
             <Button id="discard" size="2" {...neutralButton} disabled={busy} onClick={discard}><X /> Discard</Button>
             {clear}
@@ -271,7 +286,7 @@ export function App() {
           <>
             {stream && (
               <>
-                <Button id="record" size="2" color="red" disabled={busy} onClick={start}><Circle /> Record…</Button>
+                <Button id="record" size="2" color="red" disabled={busy} onClick={start}><Circle /> Record</Button>
                 <Button id="screenshot" size="2" disabled={busy} onClick={() => attempt(() => shoot(stream))}><Camera /> Screenshot</Button>
               </>
             )}

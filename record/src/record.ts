@@ -1,5 +1,7 @@
 // Screen recording and screenshots with browser APIs only: getDisplayMedia captures, MediaRecorder encodes and writes the file.
 
+import { writeGrantBytes } from "../../md-shared/ui/files";
+
 const CONTAINERS = [
   { id: "mkv", name: "MKV", mime: "video/x-matroska" },
   { id: "mp4", name: "MP4", mime: "video/mp4" },
@@ -66,29 +68,40 @@ export function capture(): Promise<MediaStream> {
   return navigator.mediaDevices.getDisplayMedia({ video: { frameRate: Math.max(...frameRates) }, audio: false });
 }
 
-/** Asks where to save a recording. Needs a user gesture. Null if cancelled. */
-export function chooseFile(settings: Settings) {
-  const { id, name, mime } = formats.find((format) => format.id === settings.container)!;
-  return askWhere("Recording", "videos", `${name} video`, mime, id);
+/** A new file in the browser's own storage, on disk, for `save` to move once it is complete. */
+export async function temporaryFile(): Promise<FileSystemFileHandle> {
+  return (await navigator.storage.getDirectory()).getFileHandle("recording", { create: true });
 }
 
-async function askWhere(
-  prefix: string, folder: "videos" | "pictures", description: string, mime: string, extension: string,
-): Promise<FileSystemFileHandle | null> {
+/** Saves a recording in ~/Videos. Returns its path. */
+export function saveRecording(recording: Blob, settings: Settings): Promise<string> {
+  return save(recording, "Videos", "Recording", settings.container);
+}
+
+/** Saves under a new name in the user's `folder`, one of the roots in aerogel.cfg.json. No dialog. */
+async function save(content: Blob, folder: string, prefix: string, extension: string): Promise<string> {
+  const { aerogel } = window as any;
+  await aerogel.ready;
+  const { roots } = await aerogel.call("fs_roots", {});
+  const root = roots.find(({ path }: { path: string }) => path.endsWith(`/${folder}`));
+  if (!root) throw new Error(`There is no ${folder} folder.`);
   const now = new Date();
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
   const stamp = local.toISOString().slice(0, 19).replace("T", " ").replaceAll(":", "-");
+  const path = `${root.path}/${prefix} ${stamp}.${extension}`;
+  // An empty file first, which never replaces one, then its content, streamed rather than held in memory.
+  const header = new TextEncoder().encode(JSON.stringify({ path }));
+  const frame = new Uint8Array(4 + header.length);
+  new DataView(frame.buffer).setUint32(0, header.length, true);
+  frame.set(header, 4);
+  await aerogel.callRaw("fs_save_as", frame);
+  const grant = await aerogel.call("fs_open", { path });
   try {
-    return await (window as any).showSaveFilePicker({
-      id: folder === "videos" ? "recordings" : "screenshots",
-      startIn: folder,
-      suggestedName: `${prefix} ${stamp}.${extension}`,
-      types: [{ description, accept: { [mime]: [`.${extension}`] } }],
-    });
-  } catch (err) {
-    if ((err as DOMException).name === "AbortError") return null;
-    throw err;
+    if (!await writeGrantBytes(grant, content)) throw new Error(`${path} was changed by something else.`);
+  } finally {
+    void aerogel.call("fs_revoke", { token: grant.token });
   }
+  return path;
 }
 
 /** The size in pixels of `region`. H.264 needs even numbers. */
@@ -169,20 +182,9 @@ export function copyStill(still: ImageBitmap, region: Region | null): Promise<vo
   return navigator.clipboard.write([new ClipboardItem({ "image/png": png(still, region) })]);
 }
 
-/** Asks where to save, then writes `region` of `still`. Needs a user gesture. Null if cancelled. */
-export async function saveStill(still: ImageBitmap, region: Region | null): Promise<FileSystemFileHandle | null> {
-  const file = await askWhere("Screenshot", "pictures", "PNG image", "image/png", "png");
-  if (!file) return null;
-  const image = await png(still, region);
-  const writable = await file.createWritable();
-  try {
-    await writable.write(image);
-    await writable.close();
-  } catch (err) {
-    await writable.abort().catch(() => {});
-    throw err;
-  }
-  return file;
+/** Saves `region` of `still` in ~/Pictures/Screenshots. Returns its path. */
+export async function saveStill(still: ImageBitmap, region: Region | null): Promise<string> {
+  return save(await png(still, region), "Pictures/Screenshots", "Screenshot", "png");
 }
 
 export interface Recording {
