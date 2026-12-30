@@ -15,6 +15,8 @@ interface Props {
   header: PreviewHeaderInfo;
 }
 
+const HIGHLIGHT_LIMIT = 48 * 1024;
+
 function parseCsvRows(text: string, delimiter: string): string[][] {
   const rows: string[][] = [];
   const lines = text.split(/\r?\n/).slice(0, 200);
@@ -54,17 +56,31 @@ export function CodePreview({ text, language, size, kind, mime, header }: Props)
     return "";
   }, [language]);
 
-  const lines = useMemo(() => {
-    if (kind === "binary" || kind === "archive" || !resolvedLang) {
-      return text.split(/\r?\n/);
+  // One <pre> of markup instead of a table row per line: thousands of rows made big files slow.
+  // highlight.js only runs on the start of the file, since a preview is mostly a glance; the rest
+  // is shown plain. A whole-file pass over 256 KB takes long enough to stall the launcher.
+  const { html, lineCount } = useMemo(() => {
+    const count = text ? text.split("\n").length : 1;
+    if (kind === "binary" || kind === "archive") return { html: "", lineCount: count };
+    if (!resolvedLang) return { html: escapeHtml(text), lineCount: count };
+    let cut = text.length;
+    if (cut > HIGHLIGHT_LIMIT) {
+      const nl = text.indexOf("\n", HIGHLIGHT_LIMIT);
+      cut = nl < 0 ? text.length : nl;
     }
     try {
-      const html = hljs.highlight(text, { language: resolvedLang }).value;
-      return html.split(/\r?\n/);
+      const head = hljs.highlight(text.slice(0, cut), { language: resolvedLang, ignoreIllegals: true }).value;
+      return { html: head + escapeHtml(text.slice(cut)), lineCount: count };
     } catch {
-      return text.split(/\r?\n/).map(escapeHtml);
+      return { html: escapeHtml(text), lineCount: count };
     }
   }, [text, resolvedLang, kind]);
+
+  const gutter = useMemo(() => {
+    let out = "1";
+    for (let i = 2; i <= lineCount; i++) out += "\n" + i;
+    return out;
+  }, [lineCount]);
 
   const truncated = size > 256 * 1024 && (kind === "code" || kind === "text");
 
@@ -85,7 +101,7 @@ export function CodePreview({ text, language, size, kind, mime, header }: Props)
 
   const metaExtra = [
     label,
-    `${lines.length} ${lines.length === 1 ? "line" : "lines"}`,
+    `${lineCount} ${lineCount === 1 ? "line" : "lines"}`,
   ];
 
   const controls = (
@@ -126,18 +142,10 @@ export function CodePreview({ text, language, size, kind, mime, header }: Props)
           ) : kind === "binary" || kind === "archive" ? (
             <pre class={styles.plainText}>{text || "(empty)"}</pre>
           ) : (
-            <table class={styles.codeTable}>
-              <tbody>
-                {lines.map((line, i) => (
-                  <tr key={i}>
-                    <td class={styles.lineNum}>{i + 1}</td>
-                    {resolvedLang
-                      ? <td class={styles.codeLine} dangerouslySetInnerHTML={{ __html: line || " " }} />
-                      : <td class={styles.codeLine}>{line || " "}</td>}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div class={styles.codeTable}>
+              <pre class={styles.lineNum} aria-hidden="true">{gutter}</pre>
+              <pre class={`${styles.codeLine} hljs`} dangerouslySetInnerHTML={{ __html: html || " " }} />
+            </div>
           )}
         </div>
         {truncated && (
