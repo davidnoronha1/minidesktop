@@ -80,7 +80,7 @@
 /* The empty stretches: dots that light up around the pointer, until it reaches an item. */
 .dots {
   position: absolute;
-  z-index: -1;
+  z-index: -3;
   inset: 0;
   background: radial-gradient(circle, var(--bar-cpu) 1px, transparent 1.4px) 0 50% / 9px 9px;
   mask: radial-gradient(130px 60px at var(--pointer-x, 50%) 50%, #000, transparent);
@@ -91,6 +91,27 @@
 
 .bar:hover:not(:has(.item:hover, .clock:hover)) .dots {
   opacity: 0.6;
+}
+
+/* Keeps the dots out from behind the items, with a soft edge. Below the highlight. */
+.left,
+.clock,
+.right {
+  position: relative;
+}
+
+.left::before,
+.clock::before,
+.right::before {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  background: var(--bar-bg);
+  box-shadow: 0 0 6px 7px var(--bar-bg);
+  /* Sideways only: not over the bar's border. */
+  clip-path: inset(-4px -10px);
+  pointer-events: none;
 }
 
 .item:hover,
@@ -106,8 +127,13 @@
   min-width: 0;
 }
 
+/* Only as wide as their items: the dots show in the rest. */
+.left {
+  justify-self: start;
+}
+
 .right {
-  justify-content: flex-end;
+  justify-self: end;
 }
 
 .sep {
