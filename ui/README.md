@@ -8,7 +8,7 @@ Start with [desktop.css](desktop.css) for the shared palette, typography, and wi
 | Viewer toolbar, icon buttons, and navigation | [ViewerControls.tsx](ViewerControls.tsx) |
 | Open buttons, read-only folder picker, and recent-file or folder lists | [FileControls.tsx](FileControls.tsx) |
 | File drop target | [FileDropTarget.tsx](FileDropTarget.tsx) |
-| Animated backgrounds of empty screens | [Backdrop.tsx](Backdrop.tsx), and [StartBackdrop.tsx](StartBackdrop.tsx) for the start screens |
+| Backgrounds of empty screens | [Backdrop.tsx](Backdrop.tsx), with pictures from [backdrops/](backdrops/README.md) |
 | Status text while waiting | [WaitingText.tsx](WaitingText.tsx) |
 | Effects from react-bits, under their own licence | [bits/](bits/README.md) |
 | Dialog footer and messages | [DialogActions.tsx](DialogActions.tsx) and [Notice.tsx](Notice.tsx) |

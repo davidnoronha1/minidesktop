@@ -6,7 +6,7 @@ import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { busy, messages, providerName, sendPrompt, startChat } from "../../chat/src/app";
 import { Backdrop, behind } from "../Backdrop";
-import GhostFibers from "../bits/GhostFibers";
+import fibers from "../backdrops/fibers.webp?inline";
 import { DesktopTheme } from "../DesktopTheme";
 import { WaitingText } from "../WaitingText";
 import { Message } from "./Message";
@@ -102,9 +102,7 @@ function ChatApp() {
     <DesktopTheme layout="column">
       <TitleBar start={<Sparkles size={15} />} title="md-chat" />
       <main class={cx(styles.root, behind)}>
-        {!history.length && !busy.value && (
-          <Backdrop opacity={0.6}><GhostFibers glowColor="#6d7fd6" /></Backdrop>
-        )}
+        {!history.length && !busy.value && <Backdrop image={fibers} />}
         <div class={styles.list} ref={list}>
           <div class={styles.column} ref={column}>
             {!history.length && !busy.value && (

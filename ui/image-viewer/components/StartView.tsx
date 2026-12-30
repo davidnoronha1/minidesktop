@@ -1,6 +1,6 @@
 import { StartCard } from "@aerogel/ui";
-import { behind } from "../../Backdrop";
-import { StartBackdrop } from "../../StartBackdrop";
+import { Backdrop, behind } from "../../Backdrop";
+import silk from "../../backdrops/silk.webp?inline";
 import { Box, Flex, Text } from "@radix-ui/themes";
 import { DropHelp, FileList, FolderPicker, OpenFileActions } from "../../FileControls";
 import { Notice } from "../../Notice";
@@ -11,7 +11,7 @@ import { View } from "./View";
 export const StartView = () => (
   <View name="start">
     <Flex className={behind} flexGrow="1" flexShrink="0">
-      <StartBackdrop />
+      <Backdrop image={silk} opacity={0.6} />
       <Box m="auto" p="5">
         <StartCard
           title="md-image-viewer"

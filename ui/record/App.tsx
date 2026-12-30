@@ -8,7 +8,7 @@ import {
   type Recording, type Region, type Settings,
 } from "../../record/src/record";
 import { Backdrop, behind } from "../Backdrop";
-import LightRays from "../bits/LightRays";
+import rays from "../backdrops/rays.webp?inline";
 import { DesktopTheme } from "../DesktopTheme";
 import { Notice } from "../Notice";
 import { ControlBar } from "../ViewerControls";
@@ -309,7 +309,7 @@ export function App() {
           </Picture>
         ) : (
           <Flex direction="column" align="center" gap="2">
-            <Backdrop opacity={0.8}><LightRays raysColor="#a4b5ff" /></Backdrop>
+            <Backdrop image={rays} />
             <Text size="3">{recordArea ? "Record a part of" : straightToStill ? "Take a screenshot of" : "Record or screenshot"} the desktop or a window.</Text>
             <Text size="2" color="gray">After choosing one, drag over it to capture only a part.</Text>
           </Flex>
