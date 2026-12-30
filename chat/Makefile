@@ -2,6 +2,7 @@ ZIG ?= $(HOME)/.local/bin/zig
 PRODUCTION ?= 0
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
+SHARE := $(PREFIX)/share
 BIN := zig-out/bin/md-chat
 AEROGEL_SRC := $(CURDIR)/../aerogel
 DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
@@ -37,11 +38,13 @@ build: $(BUILD_UI_DEP) | _md-banner
 install: build | _md-banner
 	$(call md_step,Install,$(call md_tilde,$(BINDIR)/md-chat))
 	$(Q)install -Dm755 $(BIN) $(BINDIR)/md-chat
+	$(Q)install -Dm644 md-chat.desktop "$(SHARE)/applications/md-chat.desktop"
+	$(Q)install -Dm644 icon.svg "$(SHARE)/icons/hicolor/scalable/apps/md-chat.svg"
 	$(call md_done,md-chat installed)
 
 uninstall: | _md-banner
 	$(call md_step,Uninstall,$(call md_tilde,$(BINDIR)/md-chat))
-	$(Q)rm -f $(BINDIR)/md-chat
+	$(Q)rm -f $(BINDIR)/md-chat "$(SHARE)/applications/md-chat.desktop" "$(SHARE)/icons/hicolor/scalable/apps/md-chat.svg"
 	$(call md_done,md-chat uninstalled)
 
 run: build | _md-banner

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=AI Chat
+Comment=Chat with an AI model
+Keywords=md-chat;ai;assistant;chat;ask;
+Exec=md-chat
+Icon=md-chat
+Terminal=false
+Categories=Utility;
+StartupNotify=true
