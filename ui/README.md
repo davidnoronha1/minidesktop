@@ -7,6 +7,7 @@ Start with [desktop.css](desktop.css) for the shared palette, typography, and wi
 | Secondary buttons | [controlStyles.ts](controlStyles.ts) |
 | Viewer toolbar, icon buttons, and navigation | [ViewerControls.tsx](ViewerControls.tsx) |
 | Open buttons, read-only folder picker, and recent-file or folder lists | [FileControls.tsx](FileControls.tsx) |
+| Code editor, with highlight.js | [CodeEditor.tsx](CodeEditor.tsx) |
 | File drop target | [FileDropTarget.tsx](FileDropTarget.tsx) |
 | Backgrounds of empty screens | [Backdrop.tsx](Backdrop.tsx), with pictures from [backdrops/](backdrops/README.md) |
 | Status text while waiting | [WaitingText.tsx](WaitingText.tsx) |

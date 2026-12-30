@@ -27,13 +27,22 @@ pub fn source(wall: Wall) ?[:0]const u8 {
 
 /// The same for the same wallpaper.
 pub fn hash(wall: Wall, arena: Allocator) !u64 {
+    return hashWith(arena, wall.options, wall.source() orelse "", wall.imageHash());
+}
+
+/// The same without the image at hand.
+pub fn hashWith(arena: Allocator, options: Options, drawn_with: []const u8, image_hash: u64) !u64 {
+    var h: std.hash.Wyhash = .init(image_hash);
+    h.update(try std.json.Stringify.valueAlloc(arena, options, .{}));
+    h.update(drawn_with);
+    return h.final();
+}
+
+pub fn imageHash(wall: Wall) u64 {
+    const image = wall.image orelse return 0;
     var h: std.hash.Wyhash = .init(0);
-    h.update(try std.json.Stringify.valueAlloc(arena, wall.options, .{}));
-    h.update(wall.source() orelse "");
-    if (wall.image) |image| {
-        h.update(std.mem.asBytes(&[_]u32{ image.width, image.height }));
-        h.update(image.rgb);
-    }
+    h.update(std.mem.asBytes(&[_]u32{ image.width, image.height }));
+    h.update(image.rgb);
     return h.final();
 }
 

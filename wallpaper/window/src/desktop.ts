@@ -19,11 +19,15 @@ const roots = () => folders ??= (async () => {
   return { own, saved };
 })();
 
+/** Answer.start_over in ../../src/Edit.zig. */
+const START_OVER = 3;
+
 /** md-wallpaper itself, with ../native.zig. Returns what it prints once the wallpaper shows. */
-async function run(action: "live" | "still" | "stop" | "status", file = ""): Promise<string> {
+async function run(action: "live" | "still" | "edit" | "stop" | "status", input = ""): Promise<string> {
   await aerogel.ready;
-  const { ok, text } = await aerogel.call("wallpaper", { action, file });
-  if (!ok) {
+  const { code, text } = await aerogel.call("wallpaper", { action, input });
+  if (action === "edit" && code === START_OVER) return "start over";
+  if (code !== 0) {
     // What is wrong with the shader is enough, without what that led to.
     const reason = text.replace(/^error: (can't draw the shader|stopped): .*$/gm, "").replace(/^error: /, "").trim();
     throw new Error(reason || text || "md-wallpaper stopped.");
@@ -41,6 +45,17 @@ export async function show(wall: Wall, live: boolean) {
   const path = `${(await roots()).own}/window.wall`;
   await write(path, await pack(wall));
   await run(live ? "live" : "still", path);
+}
+
+/** Changes the shader or the options of the live one at once, and only if the shader compiles. False if that
+ *  takes `show`. Doesn't save it: `keep` does. */
+export async function edit({ options, shader }: Wall): Promise<boolean> {
+  return (await run("edit", JSON.stringify({ options, shader: shader ?? null }))) !== "start over";
+}
+
+/** Makes what already shows the one to show at login, and to go on from in the other mode. */
+export async function keep(wall: Wall) {
+  await write(`${(await roots()).own}/current.wall`, await pack(wall));
 }
 
 /** The one shown last, or null if there was none. */

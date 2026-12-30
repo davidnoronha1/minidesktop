@@ -39,6 +39,10 @@ browser. [window/native.zig](window/native.zig) is the one thing it can't do its
 Any program can do that with `--wait`, which returns once the wallpaper shows, or with what is wrong.
 `md-wallpaper --status` prints `live`, `still` or `none`, and `--stop` ends the one that runs.
 
+While it is live, an edit of a shader shows within milliseconds: `md-wallpaper --edit JSON` hands it to the
+one that runs, which has the graphics driver loaded, and that goes on with it only if it compiles.
+[src/Edit.zig](src/Edit.zig) is how. Opening the editor therefore turns on "Live".
+
 ## Still and live
 
 - `md-wallpaper` shows a still picture. It draws it once and then only sleeps: it doesn't look at the
@@ -119,6 +123,7 @@ and GBM are needed to build (on Void `libglvnd-devel` and `libgbm-devel`). It dr
 - [src/Wall.zig](src/Wall.zig): what is in a `.wall` file.
 - [window/src/](window/src/): the window's side of `.wall` files, and what it asks of the desktop.
 - [src/Instance.zig](src/Instance.zig): replacing the one that runs, and the files it keeps.
+- [src/Edit.zig](src/Edit.zig): taking edits while it runs.
 - [src/Options.zig](src/Options.zig): the options, each a command line flag.
 - [src/Flowers.zig](src/Flowers.zig): the colours, and how much fits on a screen.
   [layout.zig](src/flowers/layout.zig) grows the vines, [shapes.zig](src/flowers/shapes.zig) has a

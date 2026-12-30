@@ -1,13 +1,16 @@
 import { TitleBar } from "@aerogel/ui";
-import { Button, Code, Flex, SegmentedControl, Select, Slider, Text, TextArea, TextField } from "@radix-ui/themes";
+import { Button, Code, Flex, SegmentedControl, Select, Slider, Text, TextField } from "@radix-ui/themes";
 import { Copy, Dices, Flower2, Grid3x3, Image, Power, Save, Sparkles, Undo2, Wallpaper } from "lucide-preact";
+import hljs from "highlight.js/lib/core";
+import glsl from "highlight.js/lib/languages/glsl";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import * as desktop from "../../wallpaper/window/src/desktop";
 import imageShader from "../../wallpaper/window/src/image.frag" with { type: "text" };
 import starter from "../../wallpaper/window/src/starter.frag" with { type: "text" };
-import { command, defaults, flowers, fromPpm, kindOf, newSeed, toPpm, unpack, type Options, type Wall } from "../../wallpaper/window/src/wall";
+import { command, defaults, flowers, fromPpm, kindOf, newSeed, toPpm, unpack, wrongLine, type Options, type Wall } from "../../wallpaper/window/src/wall";
 import life from "../../wallpaper/shaders/life.frag" with { type: "text" };
+import { CodeEditor } from "../CodeEditor";
 import { DesktopTheme } from "../DesktopTheme";
 import { FileDropTarget } from "../FileDropTarget";
 import { Notice } from "../Notice";
@@ -15,8 +18,15 @@ import { ControlBar } from "../ViewerControls";
 import { neutralButton } from "../controlStyles";
 import styles from "./App.module.css";
 
-/** After the last change, so that typing or dragging a slider doesn't start a wallpaper for every step. */
+hljs.registerLanguage("glsl", glsl);
+const highlight = (code: string) => hljs.highlight(code, { language: "glsl", ignoreIllegals: true }).value;
+
+/** After the last change, where each one takes starting md-wallpaper again. */
 const PAUSE = 400;
+/** After the last edit that shows, before it is saved as the one for next time. */
+const KEEP_AFTER = 500;
+/** While typing, most of what is there for a moment doesn't compile. */
+const PROBLEM_AFTER = 400;
 
 function Row({ label, children }: { label: string; children: ComponentChildren }) {
   return (
@@ -68,6 +78,8 @@ export function App() {
   const [status, setStatus] = useState<desktop.Status>("none");
   const [live, setLive] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
+  /** What is wrong with the shader. */
+  const [problem, setProblem] = useState<string | null>(null);
   /** What the desktop had when this window opened. */
   const [before, setBefore] = useState<{ wall: Wall | null; status: desktop.Status } | null>(null);
   const [touched, setTouched] = useState(false);
@@ -77,6 +89,12 @@ export function App() {
   const newest = useRef(0);
   /** `wall` isn't on the desktop: too new, or its shader is wrong. */
   const unshown = useRef(false);
+  /** What this window knows to be on the desktop, live. */
+  const running = useRef<Wall | null>(null);
+  /** On the desktop, but not yet the one for next time. */
+  const unkept = useRef<Wall | null>(null);
+  const keeper = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const complaint = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   async function attempt(step: () => Promise<void>) {
     try {
@@ -88,11 +106,12 @@ export function App() {
 
   useEffect(() => {
     void attempt(async () => {
-      const [last, running, files] = await Promise.all([desktop.last(), desktop.status(), desktop.list()]);
+      const [last, now, files] = await Promise.all([desktop.last(), desktop.status(), desktop.list()]);
       if (last) setWall(last);
-      setBefore({ wall: last, status: running });
-      setStatus(running);
-      setLive(running === "live");
+      setBefore({ wall: last, status: now });
+      setStatus(now);
+      setLive(now === "live");
+      if (now === "live") running.current = last;
       setSaved(files);
     });
     return () => clearTimeout(timer.current);
@@ -108,42 +127,84 @@ export function App() {
       try {
         await step();
         setStatus(next);
-        if (turn === newest.current) setNotice(null);
+        if (turn !== newest.current) return;
+        setNotice(null);
+        complain(null);
       } catch (err) {
-        if (turn === newest.current) setNotice({ text: (err as Error).message, error: true });
+        if (turn !== newest.current) return;
+        const { message } = err as Error;
+        if (wrongLine(message)) complain(message);
+        else setNotice({ text: message, error: true });
       }
     });
   }
 
+  function complain(message: string | null) {
+    clearTimeout(complaint.current);
+    // At once if there already is one, so that it keeps up.
+    complaint.current = setTimeout(() => setProblem(message), message && !problem ? PROBLEM_AFTER : 0);
+  }
+
   async function put(next: Wall, moving: boolean) {
+    clearTimeout(keeper.current);
     await desktop.show(next, moving);
+    unkept.current = null;
+    running.current = moving ? next : null;
     unshown.current = false;
   }
 
-  function show(next: Wall, pause = 0) {
+  /** In the wallpaper that runs, which takes milliseconds, if it can. */
+  async function change(next: Wall) {
+    if (!await desktop.edit(next)) return put(next, true);
+    running.current = unkept.current = next;
+    unshown.current = false;
+    clearTimeout(keeper.current);
+    keeper.current = setTimeout(() => { queue.current = queue.current.then(() => attempt(keep)); }, KEEP_AFTER);
+  }
+
+  async function keep() {
+    clearTimeout(keeper.current);
+    const next = unkept.current;
+    unkept.current = null;
+    if (next) await desktop.keep(next);
+  }
+
+  function show(next: Wall, pause = 0, moving = live) {
     setWall(next);
     clearTimeout(timer.current);
     unshown.current = true;
-    timer.current = setTimeout(() => apply(() => put(next, live), live ? "live" : "still"), pause);
+    const drawn = (one: Wall) => ["life", "shader"].includes(kindOf(one));
+    const now = running.current;
+    if (moving && now && drawn(now) && drawn(next) && now.image === next.image) apply(() => change(next), "live");
+    else timer.current = setTimeout(() => apply(() => put(next, moving), moving ? "live" : "still"), pause);
   }
 
-  function choose(next: Wall, from: desktop.SavedWall | null = null) {
+  function choose(next: Wall, from: desktop.SavedWall | null = null, moving = live) {
     setFile(from?.path ?? null);
     setName(from?.name ?? "");
     setEdited(false);
-    show(next);
+    complain(null);
+    setLive(moving);
+    show(next, 0, moving);
   }
 
-  function edit(change: Partial<Wall>) {
+  function edit(change: Partial<Wall>, moving = live) {
     setEdited(true);
-    show({ ...wall, ...change }, PAUSE);
+    setLive(moving);
+    show({ ...wall, ...change }, PAUSE, moving);
   }
   const set = (change: Partial<Options>) => edit({ options: { ...wall.options, ...change } });
 
   function setMode(next: boolean) {
     setLive(next);
     // Without a change to show, still keeps the picture that is on the screen.
-    apply(() => (unshown.current ? put(wall, next) : desktop.showLast(next)), next ? "live" : "still");
+    apply(async () => {
+      await keep();
+      if (unshown.current && !problem) return put(wall, next);
+      const shown = running.current;
+      await desktop.showLast(next);
+      running.current = next ? shown ?? (problem ? null : wall) : null;
+    }, next ? "live" : "still");
   }
 
   function putBack() {
@@ -154,7 +215,11 @@ export function App() {
     setWall(old ?? { options: defaults });
     setLive(was === "live");
     unshown.current = false;
+    complain(null);
     apply(async () => {
+      clearTimeout(keeper.current);
+      unkept.current = null;
+      running.current = null;
       // Also when it wasn't shown: it is the one for next time.
       if (old) await desktop.show(old, was === "live");
       if (was === "none") await desktop.stop();
@@ -203,7 +268,7 @@ export function App() {
         {touched && <Button id="back" size="2" {...neutralButton} title="Show what was there when this window opened" onClick={putBack}><Undo2 /> Put back</Button>}
         {status !== "none" && (
           <Button id="off" size="2" {...neutralButton} title="Show the desktop's other wallpaper, such as swaybg's"
-            onClick={() => apply(desktop.stop, "none")}><Power /> Turn off</Button>
+            onClick={() => apply(async () => { await keep(); running.current = null; await desktop.stop(); }, "none")}><Power /> Turn off</Button>
         )}
       </ControlBar>
       {notice && <Notice role="status" color={notice.error ? "red" : undefined} m="3"><span className={styles.error}>{notice.text}</span></Notice>}
@@ -214,7 +279,7 @@ export function App() {
             onClick={() => choose({ options: { ...defaults, preset: "flowers", seed: newSeed() } })} />
           <Entry icon={Image} name="Image…" chosen={isNew && kind === "image"} onClick={() => picker.current?.click()} />
           <Entry icon={Sparkles} name="New shader" chosen={isNew && kind === "shader"}
-            onClick={() => choose({ options: defaults, shader: starter })} />
+            onClick={() => choose({ options: defaults, shader: starter }, null, true)} />
           {saved.length > 0 && <Text size="1" color="gray" mt="3" mb="1">Saved</Text>}
           {saved.map((one) => (
             <Entry key={one.path} icon={Wallpaper} name={one.name} chosen={one.path === file}
@@ -240,7 +305,7 @@ export function App() {
           {kind === "image" && (
             <Flex gap="2">
               <Button {...neutralButton} onClick={() => picker.current?.click()}><Image /> Another image…</Button>
-              <Button id="effect" {...neutralButton} onClick={() => edit({ shader: imageShader })}><Sparkles /> Draw it with a shader</Button>
+              <Button id="effect" {...neutralButton} onClick={() => edit({ shader: imageShader }, true)}><Sparkles /> Draw it with a shader</Button>
             </Flex>
           )}
           {live && kind !== "image" && (
@@ -252,11 +317,16 @@ export function App() {
             </>
           )}
           {kind === "life" && (
-            <Flex><Button id="source" {...neutralButton} onClick={() => edit({ shader: life })}><Sparkles /> Edit its shader</Button></Flex>
+            <Flex><Button id="source" {...neutralButton} onClick={() => edit({ shader: life }, true)}><Sparkles /> Edit its shader</Button></Flex>
           )}
           {kind === "shader" && (
-            <TextArea id="shader" className={styles.editor} aria-label="Shader" spellcheck={false} value={wall.shader}
-              onInput={(event) => edit({ shader: event.currentTarget.value })} />
+            <div className={styles.shader}>
+              <CodeEditor id="shader" label="Shader" value={wall.shader!} highlight={highlight}
+                wrong={problem ? wrongLine(problem) : null} onChange={(shader) => edit({ shader })} />
+              <Text id="problem" role="status" size="1" className={styles.problem} data-wrong={!!problem || undefined}>
+                {problem ?? "It compiles, and is on your desktop."}
+              </Text>
+            </div>
           )}
           <Text size="1" color="gray">Changes show on your desktop. Drop an image or a .wall file anywhere in this window.</Text>
         </main>

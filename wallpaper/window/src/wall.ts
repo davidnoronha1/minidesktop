@@ -32,6 +32,12 @@ export type Kind = "life" | "flowers" | "image" | "shader";
 
 export const kindOf = (wall: Wall): Kind => (wall.shader !== undefined ? "shader" : wall.image ? "image" : wall.options.preset);
 
+/** The line that a graphics driver's message is about: "0:12(5): error" from Mesa, "0(12) : error" from NVIDIA. */
+export function wrongLine(problem: string): number | null {
+  const [, line] = /\b0[:(](\d+)/.exec(problem) ?? [];
+  return line ? Number(line) : null;
+}
+
 /** 0 would be another garden every time, which no command could show again. */
 export const newSeed = () => 1 + Math.floor(Math.random() * 999_999);
 

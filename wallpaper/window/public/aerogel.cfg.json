@@ -3,6 +3,7 @@
   "pwa": true,
   "requirePwa": true,
   "singleInstance": true,
+  "unloadOnClose": true,
   "loadLibrary": ["./libmd-wallpaper-window.so"],
   "launch": { "requireDaemon": true, "preferLayerProxy": true },
   "permissions": {

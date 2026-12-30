@@ -10,6 +10,7 @@
   "dependencies": {
     "@aerogel/ui": "workspace:*",
     "@radix-ui/themes": "^3.3.0",
+    "highlight.js": "^11.11.1",
     "lucide-preact": "^1.96.0",
     "nanotar": "^0.3.0"
   }

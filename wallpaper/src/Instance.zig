@@ -18,6 +18,8 @@ folder: []const u8,
 current: [:0]const u8,
 /// Has the process ID of the running one, and `live` if it is.
 running: []const u8,
+/// Where a live one takes edits. See Edit.zig.
+socket: []const u8,
 
 pub const Other = struct { pid: linux.pid_t, live: bool };
 
@@ -39,6 +41,7 @@ pub fn init(arena: std.mem.Allocator, io: Io, environ: std.process.Environ, runt
         .folder = folder,
         .current = try std.fmt.allocPrintSentinel(arena, "{s}/current.wall", .{folder}, 0),
         .running = try std.fmt.allocPrint(arena, "{s}/{s}-{s}", .{ runtime_dir, name, std.fs.path.basename(display) }),
+        .socket = try std.fmt.allocPrint(arena, "{s}/{s}-{s}.sock", .{ runtime_dir, name, std.fs.path.basename(display) }),
     };
 }
 

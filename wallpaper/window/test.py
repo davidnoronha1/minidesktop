@@ -20,13 +20,16 @@ real = os.environ.get("MD_WALLPAPER")
 
 # Shows any shader with a main function.
 FAKE = f"""#!{sys.executable}
-import shutil, sys, tarfile
+import json, shutil, sys, tarfile
 from pathlib import Path
 args = sys.argv[1:]
 open({str(log)!r}, "a").write(" ".join(args) + "\\n")
 state, current = Path({str(daemon.tmp / "state")!r}), Path({str(daemon.tmp / "data/aerogel/md-wallpaper/current.wall")!r})
 if args == ["--status"]: print(state.read_text() if state.exists() else "none")
 elif args == ["--stop"]: state.unlink(missing_ok=True)
+elif args[0] == "--edit":
+    if not state.exists() or state.read_text() != "live": sys.exit(3)
+    if "main" not in (json.loads(args[1])["shader"] or "main"): sys.exit("0:2(1): error: no main")
 else:
     file = next((a for a in args if a.startswith("/")), None)
     if file:
@@ -44,9 +47,16 @@ def window():
     # aerogel.cfg.json has the usual folder, and md-wallpaper takes $XDG_DATA_HOME.
     (daemon.tmp / "home/.local").mkdir()
     (daemon.tmp / "home/.local/share").symlink_to(daemon.tmp / "data")
-    subprocess.run([bin / "md-wallpaper", "--window"], env=daemon.env, check=True, timeout=25)
-    if not real:
-        (bin / "md-wallpaper").write_text(FAKE)
+    # On a busy computer aerogel gives up on the browser before it has started.
+    daemon.wait_until(lambda: subprocess.run([bin / "md-wallpaper", "--window"], env=daemon.env, timeout=25,
+                                             stderr=subprocess.DEVNULL).returncode == 0, "the window to open", 40)
+    program = bin / "md-wallpaper"
+    program.rename(bin / "window")
+    if real:
+        program.symlink_to(bin / "window")
+    else:
+        program.write_text(FAKE)
+        program.chmod(0o755)
     page = daemon.Page()
     page.attach("//md-wallpaper.localhost:")
     page.wait("document.querySelector('[role=option]')", "the list")
@@ -64,6 +74,10 @@ def window():
 
     def status():
         return subprocess.run([bin / "md-wallpaper", "--status"], env=daemon.env, capture_output=True, text=True).stdout.strip()
+
+    def pid():
+        """The one that runs."""
+        return next(Path(daemon.env["XDG_RUNTIME_DIR"]).glob("md-wallpaper-*[0-9]")).read_text() if real else None
 
     def shown(test, what):
         """Waits until the wallpaper that shows is as `test` wants."""
@@ -99,13 +113,23 @@ def window():
     hook(page, "shader")
     page.wait("!document.getElementById('command')", "no command for what isn't saved")
     good = page.js("document.querySelector('textarea').value")
+    daemon.check("it is highlighted", page.js("document.querySelector('pre.hljs .hljs-type, pre.hljs .hljs-keyword') !== null"))
+    daemon.check("the text lies over its colors", page.js("""(() => {
+        const [a, b] = ['pre.hljs', 'textarea'].map((s) => document.querySelector(s));
+        return a.offsetWidth === b.offsetWidth && b.scrollHeight <= b.clientHeight && getComputedStyle(a).font === getComputedStyle(b).font; })()"""))
+    before = pid()
     type_shader("#version 300 es\nbroken")
-    page.wait("document.querySelector('[role=status]')?.textContent.includes('0:')", "the error")
+    page.wait("document.getElementById('problem').textContent.includes('0:2')", "the error")
+    daemon.check("no scrollbars around a short one", page.js("""(() => { const e = document.querySelector('pre.hljs').parentElement.parentElement;
+        return e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight; })()"""))
+    daemon.check("its line is marked", page.js("document.querySelector('[data-wrong]').textContent") == "2")
     shown(lambda _, files: b"hills" in files["shader.frag"], "a broken shader leaves the last one")
     hook(page, "broken")
     type_shader(good.replace("0.75, 0.45, 0.55", "0.2, 0.9, 0.3"))
     shown(lambda _, files: b"0.2, 0.9, 0.3" in files["shader.frag"], "a repaired shader shows")
-    page.wait("!document.querySelector('[role=status]')", "no more error")
+    page.wait("document.getElementById('problem').textContent.startsWith('It compiles')", "no more error")
+    if real:
+        daemon.check("without starting md-wallpaper again", pid() == before)
 
     # A PNG of a red half and a blue one, dropped on the window.
     page.js("""(async () => {
@@ -144,6 +168,16 @@ def window():
     click("Put back")
     daemon.wait_until(lambda: status() == "none", "Put back")
     daemon.check("Put back ends what this window started", True)
+
+    # Its library is unloaded with it, so that an update doesn't need another aerogel.
+    page.cdp.call("Target.closeTarget", {"targetId": page.id})
+    listed = lambda: json.loads(subprocess.run([daemon.DAEMON, "daemon", "list"], env=daemon.env, capture_output=True, text=True).stdout)["apps"]
+    daemon.wait_until(lambda: not listed(), "the window to unload")
+    subprocess.run([bin / "window", "--window"], env=daemon.env, timeout=25, check=True)
+    page = daemon.Page()
+    page.attach("//md-wallpaper.localhost:")
+    page.wait("[...document.querySelectorAll('[role=option]')].some((o) => o.textContent.includes('Two halves'))", "the saved one")
+    daemon.check("it opens again after closing", True)
 
 
 if __name__ == "__main__":

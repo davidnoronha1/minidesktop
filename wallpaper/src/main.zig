@@ -9,6 +9,7 @@ const linux = std.os.linux;
 const wayland = @import("wayland");
 const wire = wayland.wire;
 const Canvas = @import("Canvas.zig");
+const Edit = @import("Edit.zig");
 const priority = @import("priority.zig");
 const Flowers = @import("Flowers.zig");
 const Instance = @import("Instance.zig");
@@ -150,6 +151,7 @@ const App = struct {
     wall: ?Wall,
     wall_memory: std.heap.ArenaAllocator,
     hash: u64,
+    image_hash: u64,
     /// Instead of by Flowers.zig or from an image.
     draws_shader: bool,
     draws_image: bool,
@@ -158,6 +160,8 @@ const App = struct {
     /// With --live: changes to the files it came from, and the signal to become still.
     changes: linux.fd_t = -1,
     signals: linux.fd_t = -1,
+    /// With --live and a shader: where edits come in.
+    edits: linux.fd_t = -1,
     /// With --wait: closed to tell the process that waits that it can return. See waitForPicture.
     waiting: linux.fd_t = -1,
     /// The one started to show a change, which ends this one unless it fails.
@@ -196,6 +200,10 @@ const App = struct {
                 app.waiting = -1;
             }
             if (app.args.live) try app.watch();
+            if (app.moves()) app.edits = Edit.listen(app.instance.socket) catch |err| edits: {
+                std.log.warn("can't take edits: {t}", .{err});
+                break :edits -1;
+            };
             priority.drop();
         }
         app.wall = null;
@@ -243,8 +251,46 @@ const App = struct {
             }
         }
         const i = changed orelse return;
+        // After an edit, the window writes what already shows.
+        if (i == sources.len - 1 and app.isShown() catch false) return;
         // The last is current.wall, which another program wrote: no longer what the arguments say.
         app.replace(if (i == sources.len - 1) &[_:null]?[*:0]const u8{ "md-wallpaper", "--live" } else app.args.all);
+    }
+
+    /// Whether current.wall is what this one shows.
+    fn isShown(app: *App) !bool {
+        var memory: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer memory.deinit();
+        const wall: Wall = try .read(memory.allocator(), app.instance.io, app.instance.current);
+        return try wall.hash(memory.allocator()) == app.hash;
+    }
+
+    /// Goes on with another shader, without starting over. One that is wrong changes nothing.
+    fn takeEdit(app: *App) !void {
+        var memory: std.heap.ArenaAllocator = .init(alloc);
+        defer memory.deinit();
+        const arena = memory.allocator();
+        const edit: Edit = Edit.receive(arena, app.edits) catch return orelse return;
+        defer _ = linux.close(edit.from);
+        const wanted = edit.wanted;
+        const source = (Wall{ .options = wanted.options, .shader = wanted.shader }).source();
+        // Without a hole, the surface was made to let the mouse through.
+        if (source == null or app.shader == null or (wanted.options.hole == 0) != (app.options.hole == 0)) return edit.reply(.start_over, "");
+        app.shader.?.use(arena, source.?) catch |err| {
+            const problem = Shader.problem();
+            return edit.reply(.wrong, if (problem.len > 0) problem else @errorName(err));
+        };
+        app.options = wanted.options;
+        app.hash = try Wall.hashWith(arena, wanted.options, source.?, app.image_hash);
+        for (app.screens.items) |*screen| {
+            // From frame 0, as the last picture may mean nothing to it.
+            screen.pictures = 0;
+            for (&screen.buffers) |*slot| if (slot.*) |*buffer| {
+                buffer.picture = 0;
+            };
+            screen.needs_draw = true;
+        }
+        edit.reply(.shown, "");
     }
 
     /// Starts a still one, with the picture that is on the screen now.
@@ -762,15 +808,17 @@ const App = struct {
 
     fn run(app: *App) !noreturn {
         while (true) {
-            // The last two are only there with --live. It skips descriptors of -1.
+            // The last three are only there with --live. It skips descriptors of -1.
             var poll = [_]linux.pollfd{
                 .{ .fd = app.client.fd, .events = app.client.flush(), .revents = 0 },
                 .{ .fd = app.changes, .events = linux.POLL.IN, .revents = 0 },
                 .{ .fd = app.signals, .events = linux.POLL.IN, .revents = 0 },
+                .{ .fd = app.edits, .events = linux.POLL.IN, .revents = 0 },
             };
             _ = linux.poll(&poll, poll.len, app.timeout());
             if (poll[1].revents != 0) try app.readChanges();
             if (poll[2].revents != 0) try app.freeze();
+            if (poll[3].revents != 0) try app.takeEdit();
             try app.client.receive();
             while (try app.client.next()) |message| try app.handle(message);
             for (app.screens.items) |*screen| try app.drawScreen(screen);
@@ -831,6 +879,8 @@ const Args = struct {
     stats: bool = false,
     /// Return once it shows, or with what went wrong. For programs that start it.
     wait: bool = false,
+    /// Give the live one this to go on with, as in Edit.zig.
+    edit: ?[:0]const u8 = null,
     /// Instead of showing one: end the one that runs, print which runs, or open the window to choose one.
     stop: bool = false,
     status: bool = false,
@@ -858,7 +908,7 @@ const Args = struct {
             i += 1;
             if (i == all.len) return error.Usage;
             const value = std.mem.span(all[i]);
-            inline for (.{ "shader", "image", "save" }) |name| if (std.mem.eql(u8, arg, "--" ++ name)) {
+            inline for (.{ "shader", "image", "save", "edit" }) |name| if (std.mem.eql(u8, arg, "--" ++ name)) {
                 @field(args, name) = value;
                 continue :next;
             };
@@ -904,7 +954,7 @@ const Args = struct {
 };
 
 fn usage() u8 {
-    std.debug.print("Usage: md-wallpaper --window | --stop | --status | [FILE.wall] [--live] [--wait] [--stats] [--shader FILE.frag] [--image FILE.ppm] [--save FILE.wall]", .{});
+    std.debug.print("Usage: md-wallpaper --window | --stop | --status | --edit JSON | [FILE.wall] [--live] [--wait] [--stats] [--shader FILE.frag] [--image FILE.ppm] [--save FILE.wall]", .{});
     inline for (@typeInfo(Options).@"struct".field_names) |name| {
         const T = @FieldType(Options, name);
         std.debug.print(" [--{s} ", .{name});
@@ -944,6 +994,8 @@ fn show(init: std.process.Init.Minimal, args: Args) !u8 {
         return 0;
     }
 
+    if (args.edit) |wanted| return Edit.send(instance.socket, wanted);
+
     if (!args.chosen and !args.live and args.save == null) if (instance.other()) |other| if (other.live) {
         // It knows what is on the screen now, and starts a still one with that.
         _ = linux.kill(other.pid, .USR1);
@@ -981,6 +1033,7 @@ fn show(init: std.process.Init.Minimal, args: Args) !u8 {
         .waiting = waiting,
         .wall = wall,
         .hash = try wall.hash(memory.allocator()),
+        .image_hash = wall.imageHash(),
         .draws_shader = wall.source() != null,
         .draws_image = wall.source() == null and wall.image != null,
         // Last, as it is copied.

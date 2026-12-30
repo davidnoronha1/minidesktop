@@ -36,6 +36,8 @@ const Api = api: {
         "eglGetProcAddress",
         "glGetUniformLocation",
         "glCreateShader",
+        "glDeleteShader",
+        "glDeleteProgram",
         "glShaderSource",
         "glCompileShader",
         "glAttachShader",
@@ -102,8 +104,16 @@ fn load() !Api {
 }
 var api: Api = undefined;
 
+/// What the driver says of a shader that doesn't compile.
+var log: [4096:0]u8 = @splat(0);
+
+pub fn problem() []const u8 {
+    return std.mem.trim(u8, std.mem.sliceTo(&log, 0), " \n");
+}
+
 gbm: *c.gbm_device,
 egl: c.EGLDisplay,
+program: c.GLuint = 0,
 /// The memory layouts the driver may choose from.
 modifiers: []const u64,
 /// Whether the driver may also use one that it doesn't name.
@@ -136,9 +146,41 @@ pub fn init(arena: std.mem.Allocator, source: [:0]const u8, image: ?Picture, dev
     const context = api.eglCreateContext(egl, null, null, &[_]c.EGLint{ c.EGL_CONTEXT_MAJOR_VERSION, 3, c.EGL_NONE });
     if (api.eglMakeCurrent(egl, null, null, context) == 0) return error.NoOpenGlEs3;
 
+    var s: Shader = .{
+        .gbm = gbm,
+        .egl = egl,
+        .modifiers = modifiers,
+        .implicit = implicit,
+        .imageToTexture = @ptrCast(api.eglGetProcAddress("glEGLImageTargetTexture2DOES") orelse return error.NoDmabufs),
+        .time = undefined,
+        .frame = undefined,
+        .resolution = undefined,
+        .pointer = undefined,
+        .hole = undefined,
+        .previous = undefined,
+        .moves = undefined,
+    };
+    s.use(arena, source) catch |err| {
+        if (problem().len > 0) std.log.err("{s}", .{problem()});
+        return err;
+    };
+    // Also if this one doesn't look at it: the next one may.
+    if (image) |picture| {
+        // Beside `previous`, which is texture 0.
+        api.glActiveTexture(c.GL_TEXTURE1);
+        try upload(arena, picture);
+        api.glActiveTexture(c.GL_TEXTURE0);
+    }
+    return s;
+}
+
+/// Draws with this shader from now on. If it is wrong, goes on with the last.
+pub fn use(s: *Shader, arena: std.mem.Allocator, source: [:0]const u8) !void {
+    log[0] = 0;
     // Both have to have the same #version.
     const version = source[0 .. std.mem.findScalar(u8, source, '\n') orelse source.len];
     const program = api.glCreateProgram();
+    errdefer api.glDeleteProgram(program);
     try compile(program, c.GL_VERTEX_SHADER, try std.fmt.allocPrintSentinel(arena, "{s}\n{s}", .{ version, vertex }, 0));
     try compile(program, c.GL_FRAGMENT_SHADER, source);
     api.glLinkProgram(program);
@@ -147,32 +189,17 @@ pub fn init(arena: std.mem.Allocator, source: [:0]const u8, image: ?Picture, dev
     if (linked == 0) return error.ShaderDoesNotLink;
     api.glUseProgram(program);
     api.glReleaseShaderCompiler();
+    if (s.program != 0) api.glDeleteProgram(s.program);
 
-    var s: Shader = .{
-        .gbm = gbm,
-        .egl = egl,
-        .modifiers = modifiers,
-        .implicit = implicit,
-        .imageToTexture = @ptrCast(api.eglGetProcAddress("glEGLImageTargetTexture2DOES") orelse return error.NoDmabufs),
-        .time = api.glGetUniformLocation(program, "time"),
-        .frame = api.glGetUniformLocation(program, "frame"),
-        .resolution = api.glGetUniformLocation(program, "resolution"),
-        .pointer = api.glGetUniformLocation(program, "pointer"),
-        .hole = api.glGetUniformLocation(program, "hole"),
-        .previous = undefined,
-        .moves = undefined,
-    };
+    s.program = program;
+    s.time = api.glGetUniformLocation(program, "time");
+    s.frame = api.glGetUniformLocation(program, "frame");
+    s.resolution = api.glGetUniformLocation(program, "resolution");
+    s.pointer = api.glGetUniformLocation(program, "pointer");
+    s.hole = api.glGetUniformLocation(program, "hole");
     s.previous = s.frame >= 0 or api.glGetUniformLocation(program, "previous") >= 0;
     s.moves = s.time >= 0 or s.previous;
-    const image_at = api.glGetUniformLocation(program, "image");
-    if (image_at >= 0) if (image) |picture| {
-        // Beside `previous`, which is texture 0.
-        api.glUniform1i(image_at, 1);
-        api.glActiveTexture(c.GL_TEXTURE1);
-        try upload(arena, picture);
-        api.glActiveTexture(c.GL_TEXTURE0);
-    };
-    return s;
+    api.glUniform1i(api.glGetUniformLocation(program, "image"), 1);
 }
 
 fn compile(program: c.GLuint, kind: c.GLenum, source: [*c]const u8) !void {
@@ -180,12 +207,12 @@ fn compile(program: c.GLuint, kind: c.GLenum, source: [*c]const u8) !void {
     api.glShaderSource(shader, 1, &source, null);
     api.glCompileShader(shader);
     api.glAttachShader(program, shader);
+    // Goes with the program.
+    api.glDeleteShader(shader);
     var compiled: c.GLint = 0;
     api.glGetShaderiv(shader, c.GL_COMPILE_STATUS, &compiled);
     if (compiled != 0) return;
-    var log: [4096:0]u8 = @splat(0);
     api.glGetShaderInfoLog(shader, log.len, null, &log);
-    std.log.err("{s}", .{std.mem.sliceTo(&log, 0)});
     return error.ShaderDoesNotCompile;
 }
 

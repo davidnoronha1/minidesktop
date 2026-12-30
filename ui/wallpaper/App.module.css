@@ -27,18 +27,26 @@
   border-radius: var(--radius-3);
 }
 
-.editor {
+.shader {
+  display: flex;
   flex: 1;
-  min-height: 220px;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 260px;
 }
 
-.editor textarea {
-  font-family: var(--code-font-family);
-  font-size: 12.5px;
-  line-height: 1.5;
-  tab-size: 2;
-  white-space: pre;
+.shader > :first-child { flex: 1; min-height: 0; }
+
+/* Always there, so that the editor doesn't move while typing. */
+.problem {
+  height: 48px;
+  overflow: auto;
+  color: var(--md-muted);
+  white-space: pre-wrap;
+  user-select: text;
 }
+
+.problem[data-wrong] { color: var(--red-11); font-family: var(--code-font-family); }
 
 .error {
   max-height: 120px;
