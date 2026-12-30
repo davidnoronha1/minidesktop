@@ -38,7 +38,7 @@ Dependency inventory for the Linux target. Basic POSIX facilities are omitted; o
 - **PAM**: `pam_start("login", ...)`, `pam_authenticate`, `/etc/pam.d/login` (lock).
 - **libxkbcommon** keymaps/modifiers + XKB Compose tables (lock).
 - **Cairo / FreeType** text rendering (lock).
-- **EGL / OpenGL ES 3 / GBM** — `md-wallpaper-shader` only.
+- **EGL / OpenGL ES 3 / GBM** — `md-wallpaper` only, loaded with `dlopen` when it draws a shader.
 - **PulseAudio / PipeWire**: via `pactl` subprocess + inotify on `$XDG_RUNTIME_DIR/pulse/native`; optional `wpctl`; no libpulse/libpipewire.
 - **NVIDIA user-space**: `/dev/nvidia*` inotify + `nvidia-smi` queries.
 - **udev rules**: ASUS keyboard/GPU sysfs controls installed by `bar/Makefile`; no libudev.
@@ -58,8 +58,7 @@ No X11/XCB, cgroups v2, fanotify, epoll, eventfd/signalfd/timerfd, io_uring, sec
 | `md-bar` | libc; **dbus-1** transitively via `md-shared` | Needs D-Bus dev package (`dbus-devel`/`libdbus-1-dev`) + `pkg-config` |
 | `md-chat`, `md-dialog`, `md-launch` | libc; `aerogel` + `md-shared` modules | `md-shared` includes `niri` for windows; chat uses std HTTP/TLS (no external TLS library) |
 | `md-archive` | libc, **libc++ runtime** (`link_libcpp`), `pthread`, `dl`, **libfuse3** via `pkg-config --cflags fuse3` + `linkSystemLibrary("fuse3")`; headers `<fuse_lowlevel.h>`, `<pthread.h>`, `<sys/stat.h>`, `<dirent.h>`, `<fcntl.h>`; C shims `src/fuse_shim.c`, `src/shim.cpp`, `src/c_all.h`; vendored 7-Zip C/C++ | Static 7-Zip linkage (no `7z` CLI); FUSE mount helper |
-| `md-wallpaper` | libc; `aerogel` `wayland` module (no libwayland) | Embeds `shaders/life.frag` in GPU build |
-| `md-wallpaper-shader` | **EGL**, **GLESv2**, **gbm** via `linkSystemLibrary` + translate-C `src/gpu.h` (`<EGL/egl.h>`, `<EGL/eglext.h>`, `<GLES3/gl3.h>`, `<gbm.h>`) | Optional build only if headers present |
+| `md-wallpaper` | libc; `aerogel` `wayland` module (no libwayland); translate-C `src/gpu.h` (`<EGL/egl.h>`, `<EGL/eglext.h>`, `<GLES3/gl3.h>`, `<gbm.h>`) | Embeds `shaders/life.frag`; `dlopen`s EGL, GLESv2 and gbm for shaders |
 | `md-lock` | **libcairo.so.2**, **libfreetype.so.6**, **libxkbcommon.so.0**, **libpam.so.0** located via `cc -print-file-name=...` + `addObjectFile`; hand-written `extern fn` declarations (no headers) | Embedded Inter WOFF2; mock PAM test swaps `libpam.so.0` |
 | `md-layer-proxy` (`wlproxy`) | **No libc, no libwayland, no external libraries** | Pure Zig direct Linux syscalls; shares wire/socket code via `wayland` module |
 | Transitive via `aerogel` module | **sqlite3** (`sqlite3.h` + `linkSystemLibrary`, libc host builds) | Every browser-based tool imports the aerogel module |
@@ -145,7 +144,7 @@ Explicitly not used: `ffmpeg`/`ffprobe` (only mentioned as optional manual MKV f
 | Per-tool build output | `{tool}/zig-out/bin/md-*`, `{tool}/.zig-cache`, `{tool}/dist`, `pdf/dist-ui`, `lock/dist/inter.woff2`, `dist/preview.png` |
 | `launch/chromium-tabs/` | Browser extension folder for tabs mode and md-bar's tab volumes (`ws://127.0.0.1:47311/_hub/{tabs,tab-audio}`) |
 | `bar/udev/99-md-bar-*.rules` | Installed to `/etc/udev/rules.d/` |
-| `wallpaper/shaders/life.frag` | Embedded by GPU build |
+| `wallpaper/shaders/life.frag` | Embedded |
 | `archive/md-archive.desktop`, `archive/md-archive.tap` | Desktop/tap install files |
 | `*/md-*.desktop`, `*/aerogel.cfg.json` | Installed/copied desktop entries and app configs |
 | `archive/src/c_all.h`, `fuse_shim.{c,h}`, `shim.cpp/h`; `md-shared/src/dbus/libdbus.h`; `wallpaper/src/gpu.h` | Translate-C / C-shim inputs |
@@ -178,7 +177,7 @@ Explicitly not used: `ffmpeg`/`ffprobe` (only mentioned as optional manual MKV f
 | `/sys/class/{backlight,leds,power_supply,hwmon,drm}`, `/sys/devices/system/cpu`, `/sys/devices/platform/asus-nb-wmi`, `/sys/class/leds/asus::kbd_backlight` | Sysinfo inputs / udev rule targets |
 | `/proc/stat`, `/proc/meminfo`, `/proc/<pid>/*` | Sysinfo and record stop verification |
 | `/dev/fuse`, `/dev/dri/*`, `/dev/udmabuf`, `/dev/nvidia*` | FUSE archive, wallpaper dmabuf, GPU info |
-| `/usr/include/gbm.h`, `/usr/include/EGL/egl.h`, `/usr/include/GLES3/gl3.h` | Build-time check for `md-wallpaper-shader` |
+| `/usr/include/gbm.h`, `/usr/include/EGL/egl.h`, `/usr/include/GLES3/gl3.h` | Needed to build `md-wallpaper` |
 | `$HOME/Videos` (or `xdg-user-dir VIDEOS`) | Recording output |
 
 ### Key environment variables

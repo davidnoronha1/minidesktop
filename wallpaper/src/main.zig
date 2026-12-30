@@ -1,8 +1,8 @@
-//! md-wallpaper: gives Flowers.zig the pixels of every screen, on the layer behind all windows.
+//! md-wallpaper: shows a wallpaper on every screen, on the layer behind all windows.
 //!
-//! Talks to the compositor directly, with md-layer-proxy's Wayland code, and hands it the memory
-//! Flowers.zig writes to. A picture that stays still is drawn once; its memory is freed as soon as
-//! the compositor has read it, and the program sleeps until a screen changes.
+//! Talks to the compositor directly, with md-layer-proxy's Wayland code, and hands it memory with the
+//! picture. By default the picture is still: it is drawn once, its memory is freed as soon as the
+//! compositor has read it, and the program sleeps until a screen changes. With --live it moves.
 
 const std = @import("std");
 const linux = std.os.linux;
@@ -11,9 +11,11 @@ const wire = wayland.wire;
 const Canvas = @import("Canvas.zig");
 const priority = @import("priority.zig");
 const Flowers = @import("Flowers.zig");
+const Instance = @import("Instance.zig");
 const Options = @import("Options.zig");
-const gpu = @import("build_options").gpu;
-const Shader = if (gpu) @import("Shader.zig") else void;
+const Picture = @import("Picture.zig");
+const Shader = @import("Shader.zig");
+const Wall = @import("Wall.zig");
 
 const alloc = std.heap.smp_allocator;
 
@@ -26,7 +28,7 @@ const Buffer = struct {
     dmabuf: linux.fd_t = -1,
     pixels: []align(std.heap.page_size_min) u32,
     /// Used in place of `dmabuf` and `pixels` to draw with a shader.
-    texture: if (gpu) Shader.Texture else void = undefined,
+    texture: ?Shader.Texture = null,
     width: u32,
     height: u32,
     stride: u32,
@@ -73,6 +75,8 @@ const Screen = struct {
     /// The wl_callback for the last picture having been shown. Nothing new is drawn before that,
     /// so a screen that is off costs nothing.
     frame: u32 = 0,
+    /// Its first picture has been shown.
+    shown: bool = false,
 
     fn movePointer(screen: *Screen, to: ?[2]f32) void {
         screen.pointer = to;
@@ -138,8 +142,156 @@ const App = struct {
     cursor_shape: u32 = 0,
     screens: std.ArrayList(Screen) = .empty,
     started: f64,
+    args: Args,
     options: Options,
     stats: ?Stats,
+    instance: Instance,
+    /// What to draw. Null once every screen shows it, as it can be large. Read again for a new screen.
+    wall: ?Wall,
+    wall_memory: std.heap.ArenaAllocator,
+    hash: u64,
+    /// Instead of by Flowers.zig or from an image.
+    draws_shader: bool,
+    draws_image: bool,
+    /// Has shown its first picture everywhere, and is the only one running.
+    settled: bool = false,
+    /// With --live: changes to the files it came from, and the signal to become still.
+    changes: linux.fd_t = -1,
+    signals: linux.fd_t = -1,
+    /// The one started to show a change, which ends this one unless it fails.
+    successor: linux.pid_t = 0,
+
+    fn moves(app: *const App) bool {
+        return app.draws_shader and app.args.live;
+    }
+
+    fn getWall(app: *App) !Wall {
+        if (app.wall == null) app.wall = try app.args.load(app.wall_memory.allocator(), app.instance, app.options.seed);
+        return app.wall.?;
+    }
+
+    /// Once every screen shows its first picture.
+    fn settle(app: *App) !void {
+        for (app.screens.items) |screen| if (!screen.shown) return;
+        if (app.screens.items.len == 0) return;
+        if (!app.settled) {
+            app.settled = true;
+            if (app.args.live) try app.listen();
+            try app.instance.takeOver(app.args.live);
+            // Only now, as the old one may have been watching it.
+            if (app.args.chosen and !app.args.isCurrent(app.instance)) {
+                const arena = app.wall_memory.allocator();
+                try std.Io.Dir.cwd().createDirPath(app.instance.io, app.instance.folder);
+                try (try app.getWall()).write(arena, app.instance.io, app.instance.current);
+            }
+            if (app.args.live) try app.watch();
+            priority.drop();
+        }
+        app.wall = null;
+        _ = app.wall_memory.reset(.free_all);
+    }
+
+    /// For the signal to become still, which ends a program that isn't ready for it.
+    fn listen(app: *App) !void {
+        var usr1 = linux.sigemptyset();
+        linux.sigaddset(&usr1, .USR1);
+        _ = linux.sigprocmask(linux.SIG.BLOCK, &usr1, null);
+        const signals = linux.signalfd(-1, &usr1, linux.SFD.CLOEXEC | linux.SFD.NONBLOCK);
+        if (linux.errno(signals) != .SUCCESS) return error.NoSignalfd;
+        app.signals = @intCast(signals);
+    }
+
+    fn watch(app: *App) !void {
+        const changes = linux.inotify_init1(linux.IN.CLOEXEC | linux.IN.NONBLOCK);
+        if (linux.errno(changes) != .SUCCESS) return error.NoInotify;
+        app.changes = @intCast(changes);
+        // Their folders, as most editors replace a file instead of writing to it.
+        for (app.args.sources(app.instance)) |source| {
+            var buffer: [std.fs.max_path_bytes]u8 = undefined;
+            const folder = try std.fmt.bufPrintSentinel(&buffer, "{s}", .{std.fs.path.dirname(source orelse continue) orelse "."}, 0);
+            _ = linux.inotify_add_watch(app.changes, folder, linux.IN.CLOSE_WRITE | linux.IN.MOVED_TO);
+        }
+    }
+
+    /// Shows a change by starting over, so that one that doesn't work leaves this picture alone.
+    fn readChanges(app: *App) !void {
+        var buffer: [4096]u8 align(@alignOf(linux.inotify_event)) = undefined;
+        const sources = app.args.sources(app.instance);
+        var changed: ?usize = null;
+        while (true) {
+            const len = linux.read(app.changes, &buffer, buffer.len);
+            if (linux.errno(len) != .SUCCESS) break;
+            var at: usize = 0;
+            while (at < len) {
+                const event: *const linux.inotify_event = @ptrCast(@alignCast(buffer[at..].ptr));
+                at += @sizeOf(linux.inotify_event) + event.len;
+                const name = event.getName() orelse continue;
+                for (sources, 0..) |source, i| {
+                    if (std.mem.eql(u8, std.fs.path.basename(source orelse continue), name)) changed = i;
+                }
+            }
+        }
+        const i = changed orelse return;
+        // The last is current.wall, which another program wrote: no longer what the arguments say.
+        app.replace(if (i == sources.len - 1) &[_:null]?[*:0]const u8{ "md-wallpaper", "--live" } else app.args.all);
+    }
+
+    /// Starts a still one, with the picture that is on the screen now.
+    fn freeze(app: *App) !void {
+        var info: linux.signalfd_siginfo = undefined;
+        if (linux.errno(linux.read(app.signals, @ptrCast(&info), @sizeOf(linux.signalfd_siginfo))) != .SUCCESS) return;
+        if (app.draws_shader) for (app.screens.items) |screen| {
+            const last = screen.buffers[screen.last] orelse continue;
+            const pixels = try alloc.alloc(u32, last.width * last.height);
+            defer alloc.free(pixels);
+            Shader.copy(last.texture orelse continue, pixels, last.width, last.width, last.height);
+            try app.instance.writeStill(app.hash, pixels, last.width, last.width, last.height);
+        };
+        // With the file, or it would ask this one again.
+        app.replace(&[_:null]?[*:0]const u8{ "md-wallpaper", app.instance.current });
+    }
+
+    fn replace(app: *App, args: [*:null]const ?[*:0]const u8) void {
+        app.reap();
+        // Still busy with an older change.
+        if (app.successor != 0) {
+            _ = linux.kill(app.successor, .KILL);
+            var status: i32 = undefined;
+            _ = linux.waitpid(app.successor, &status, 0);
+        }
+        app.successor = app.instance.start(args);
+    }
+
+    fn reap(app: *App) void {
+        var status: i32 = undefined;
+        if (app.successor != 0 and linux.waitpid(app.successor, &status, linux.W.NOHANG) == @as(usize, @intCast(app.successor))) app.successor = 0;
+    }
+
+    /// Draws a shader's still picture in a child process, whose memory for the graphics driver goes with it.
+    fn drawStill(app: *App, buffer: Buffer) !void {
+        if (app.instance.readStill(app.hash, buffer.pixels, buffer.stride, buffer.width, buffer.height)) return;
+        const wall = try app.getWall();
+        const child = linux.fork();
+        if (linux.errno(child) != .SUCCESS) return error.OutOfMemory;
+        if (child == 0) {
+            app.drawStillHere(wall, buffer) catch |err| {
+                std.log.err("can't draw the shader: {t}", .{err});
+                linux.exit_group(1);
+            };
+            linux.exit_group(0);
+        }
+        var status: i32 = undefined;
+        while (linux.errno(linux.waitpid(@intCast(child), &status, 0)) == .INTR) {}
+        if (status != 0) return error.ShaderFailed;
+    }
+
+    fn drawStillHere(app: *App, wall: Wall, buffer: Buffer) !void {
+        const shader: Shader = try .init(app.wall_memory.allocator(), wall.source().?, wall.image, try openGpu(app.device), &.{}, true);
+        try shader.drawStill(buffer.pixels, buffer.stride, buffer.width, buffer.height, app.options);
+        app.instance.writeStill(app.hash, buffer.pixels, buffer.stride, buffer.width, buffer.height) catch |err| {
+            std.log.warn("can't save the picture for next time: {t}", .{err});
+        };
+    }
 
     fn handle(app: *App, message: wire.Message) !void {
         const object = message.header.object_id;
@@ -166,13 +318,13 @@ const App = struct {
                     return error.Unsupported;
                 }
             }
-            if (gpu and app.dmabuf == 0) {
+            if (app.draws_shader and app.dmabuf == 0) {
                 std.log.err("the compositor has no zwp_linux_dmabuf_v1 version 4, which life and --shader need", .{});
                 return error.Unsupported;
             }
             app.ready = true;
             for (app.screens.items) |*screen| try app.addSurface(screen);
-        } else if (gpu and object == app.feedback) {
+        } else if (app.feedback != 0 and object == app.feedback) {
             try app.feedbackEvent(opcode, &args);
         } else if (object == app.seat) {
             if (opcode != wire.wl_seat.ev_capabilities or app.pointer != 0) return;
@@ -198,6 +350,7 @@ const App = struct {
             };
             if (object == screen.frame) {
                 screen.frame = 0;
+                screen.shown = true;
                 return;
             }
             for (&screen.buffers) |*slot| if (slot.*) |*buffer| {
@@ -206,7 +359,7 @@ const App = struct {
                         buffer.id = try args.readU32();
                         try app.client.send(object, wire.zwp_linux_buffer_params_v1.req_destroy, &.{});
                         buffer.params = 0;
-                    } else if (gpu) {
+                    } else if (buffer.texture != null) {
                         return error.CompositorRefusedMemory;
                     } else {
                         // The GPU can't read it. Go on with shared memory.
@@ -225,7 +378,7 @@ const App = struct {
 
     fn pointerEvent(app: *App, opcode: u16, args: *wire.Reader) !void {
         // Not every shader looks at it.
-        const used = !gpu or (if (app.shader) |shader| shader.pointer >= 0 else false);
+        const used = !app.draws_shader or (if (app.shader) |shader| shader.pointer >= 0 else false);
         switch (opcode) {
             wire.wl_pointer.ev_enter => {
                 const serial = try args.readU32();
@@ -267,7 +420,7 @@ const App = struct {
             if (app.ready) try app.addSurface(&app.screens.items[app.screens.items.len - 1]);
             return;
         }
-        if (gpu and std.mem.eql(u8, interface, "zwp_linux_dmabuf_v1")) {
+        if (app.draws_shader and std.mem.eql(u8, interface, "zwp_linux_dmabuf_v1")) {
             if (version < 4) return;
             app.dmabuf = try app.client.bind(name, interface, 4);
             app.feedback = app.client.newId();
@@ -291,7 +444,7 @@ const App = struct {
         switch (opcode) {
             wire.zwp_linux_dmabuf_feedback_v1.ev_done => {
                 // Sent again when something changes, which a restart picks up.
-                if (app.shader == null) app.shader = try app.loadShader();
+                if (app.shader == null and app.args.live) app.shader = try app.loadShader();
             },
             wire.zwp_linux_dmabuf_feedback_v1.ev_format_table => {
                 if (app.formats >= 0) _ = linux.close(app.formats);
@@ -305,6 +458,7 @@ const App = struct {
 
     fn loadShader(app: *App) !Shader {
         var arena: std.heap.ArenaAllocator = .init(alloc);
+        const wall = try app.getWall();
         const Format = extern struct { format: u32, _: u32, modifier: u64 };
         const table = try std.posix.mmap(null, app.formats_size, .{ .READ = true }, .{ .TYPE = .PRIVATE }, app.formats, 0);
         defer std.posix.munmap(table);
@@ -314,8 +468,7 @@ const App = struct {
             if (entry.format != Shader.format) continue;
             if (entry.modifier == Shader.implicit_modifier) implicit = true else try modifiers.append(arena.allocator(), entry.modifier);
         }
-        const source = if (app.options.shader) |path| try readFile(arena.allocator(), path) else @embedFile("life.frag");
-        return .init(arena.allocator(), source, try openGpu(app.device), modifiers.items, implicit);
+        return .init(app.wall_memory.allocator(), wall.source().?, wall.image, try openGpu(app.device), modifiers.items, implicit);
     }
 
     fn outputEvent(screen: *Screen, opcode: u16, args: *wire.Reader) !void {
@@ -378,26 +531,29 @@ const App = struct {
     }
 
     fn drawScreen(app: *App, screen: *Screen) !void {
-        if (gpu and app.shader == null) return;
+        // The compositor hasn't said yet which GPU it uses.
+        if (app.draws_shader and (if (app.args.live) app.shader == null else app.device == 0)) return;
         if (screen.due) |due| {
             if (screen.frame == 0 and now() >= due) screen.needs_draw = true;
         }
         if (!screen.needs_draw or screen.size[0] == 0 or screen.size[1] == 0 or screen.mode[0] == 0) return;
-        const width, const height = if (screen.rotated) .{ screen.mode[1], screen.mode[0] } else screen.mode;
+        // An image keeps its own size, and the compositor scales it.
+        const image: ?Picture = if (app.draws_image) (try app.getWall()).image else null;
+        const width, const height = if (image) |i| .{ i.width, i.height } else if (screen.rotated) .{ screen.mode[1], screen.mode[0] } else screen.mode;
 
         // Both are busy only until the compositor releases one, which gets here again.
         const index: u1, const slot = for (&screen.buffers, 0..) |*slot, i| {
             // A shader may read the last picture.
-            if (gpu and screen.pictures > 0 and i == screen.last) continue;
+            if (app.moves() and screen.pictures > 0 and i == screen.last) continue;
             if (slot.* == null or !slot.*.?.busy) break .{ @intCast(i), slot };
         } else return;
         // The compositor keeps reading a dmabuf, but is done with shared memory once it has a copy.
         // So a still picture is better off in shared memory, and so is the first, which may be one.
         const direct = screen.due != null and app.dmabuf != 0;
         if (slot.*) |buffer| {
-            if (buffer.width != width or buffer.height != height or (!gpu and (buffer.dmabuf >= 0) != direct)) try app.freeBuffer(slot);
+            if (buffer.width != width or buffer.height != height or (buffer.texture == null and (buffer.dmabuf >= 0) != direct)) try app.freeBuffer(slot);
         }
-        if (slot.* == null) slot.* = if (gpu) try app.newTexture(width, height) else try app.newBuffer(width, height, direct);
+        if (slot.* == null) slot.* = if (app.moves()) try app.newTexture(width, height) else try app.newBuffer(width, height, direct);
         const buffer = &slot.*.?;
         // Its answer gets here again.
         if (buffer.id == 0) return;
@@ -415,9 +571,19 @@ const App = struct {
             at[1] * @as(f32, @floatFromInt(height)) / @as(f32, @floatFromInt(screen.size[1])),
         } else null;
         var changed: [4]u32 = .{ 0, 0, width, height };
-        const next: Canvas.Next = if (gpu) next: {
-            const shader = app.shader.?;
-            shader.draw(buffer.texture, if (screen.pictures > 0) last.?.texture else null, .{
+        const next: Canvas.Next = if (image) |picture| next: {
+            for (0..height) |y| {
+                for (buffer.pixels[y * buffer.stride ..][0..width], 0..) |*pixel, x| {
+                    pixel.* = std.mem.readInt(u24, picture.rgb[(y * width + x) * 3 ..][0..3], .big);
+                }
+            }
+            try app.crop(screen.*, width, height);
+            break :next .still;
+        } else if (app.draws_shader and !app.args.live) next: {
+            try app.drawStill(buffer.*);
+            break :next .still;
+        } else if (app.shader) |shader| next: {
+            shader.draw(buffer.texture.?, if (screen.pictures > 0) last.?.texture else null, .{
                 .width = width,
                 .height = height,
                 .frame = @truncate(screen.pictures),
@@ -457,13 +623,13 @@ const App = struct {
 
         const surface = wire.wl_surface;
         try app.client.send(screen.viewport, wire.wp_viewport.req_set_destination, &screen.size);
-        if (gpu) {
+        if (buffer.texture != null) {
             // OpenGL's first row is the lowest.
             try app.client.send(screen.surface, surface.req_set_buffer_transform, &.{wire.wl_output.transform_flipped_180});
         }
         try app.client.send(screen.surface, surface.req_attach, &.{ buffer.id, 0, 0 });
         try app.client.send(screen.surface, surface.req_damage_buffer, &.{ changed[0], changed[1], changed[2] - changed[0], changed[3] - changed[1] });
-        if (screen.due != null) {
+        if (screen.due != null or !screen.shown) {
             screen.frame = app.client.newId();
             try app.client.send(screen.surface, surface.req_frame, &.{screen.frame});
         }
@@ -471,6 +637,25 @@ const App = struct {
         // A still picture needs only its own memory.
         const other = &screen.buffers[1 - index];
         if (screen.due == null) if (other.*) |b| if (!b.busy) try app.freeBuffer(other);
+    }
+
+    /// Shows the middle of an image, as much as fits the shape of the screen.
+    fn crop(app: *App, screen: Screen, width: u32, height: u32) !void {
+        const set_source = 1; // wp_viewport's: x, y, width and height, in 256ths of a pixel
+        const w: f64 = @floatFromInt(width);
+        const h: f64 = @floatFromInt(height);
+        const across: f64 = @floatFromInt(screen.size[0]);
+        const down: f64 = @floatFromInt(screen.size[1]);
+        const scale = @max(across / w, down / h);
+        const part = [2]f64{ @min(w, across / scale), @min(h, down / scale) };
+        const source = [4]u32{
+            @intFromFloat((w - part[0]) / 2 * 256),
+            @intFromFloat((h - part[1]) / 2 * 256),
+            // Not 0, for an image of a pixel or so.
+            @max(1, @as(u32, @intFromFloat(part[0] * 256))),
+            @max(1, @as(u32, @intFromFloat(part[1] * 256))),
+        };
+        try app.client.send(screen.viewport, set_source, &source);
     }
 
     fn newBuffer(app: *App, width: u32, height: u32, direct: bool) !Buffer {
@@ -548,7 +733,7 @@ const App = struct {
         if (buffer.id != 0) try app.client.send(buffer.id, wire.wl_buffer.req_destroy, &.{});
         if (buffer.params != 0) try app.client.send(buffer.params, wire.zwp_linux_buffer_params_v1.req_destroy, &.{});
         if (buffer.dmabuf >= 0) _ = linux.close(buffer.dmabuf);
-        if (gpu) buffer.texture.deinit() else std.posix.munmap(@ptrCast(buffer.pixels));
+        if (buffer.texture) |texture| texture.deinit() else std.posix.munmap(@ptrCast(buffer.pixels));
         slot.* = null;
     }
 
@@ -566,11 +751,19 @@ const App = struct {
 
     fn run(app: *App) !noreturn {
         while (true) {
-            var poll = [_]linux.pollfd{.{ .fd = app.client.fd, .events = app.client.flush(), .revents = 0 }};
-            _ = linux.poll(&poll, 1, app.timeout());
+            // The last two are only there with --live. It skips descriptors of -1.
+            var poll = [_]linux.pollfd{
+                .{ .fd = app.client.fd, .events = app.client.flush(), .revents = 0 },
+                .{ .fd = app.changes, .events = linux.POLL.IN, .revents = 0 },
+                .{ .fd = app.signals, .events = linux.POLL.IN, .revents = 0 },
+            };
+            _ = linux.poll(&poll, poll.len, app.timeout());
+            if (poll[1].revents != 0) try app.readChanges();
+            if (poll[2].revents != 0) try app.freeze();
             try app.client.receive();
             while (try app.client.next()) |message| try app.handle(message);
             for (app.screens.items) |*screen| try app.drawScreen(screen);
+            if (app.wall != null or !app.settled) try app.settle();
         }
     }
 };
@@ -597,18 +790,6 @@ fn openGpu(device: u64) !linux.fd_t {
     return error.NoGpu;
 }
 
-fn readFile(allocator: std.mem.Allocator, path: [:0]const u8) ![:0]const u8 {
-    const file = try std.posix.openatZ(linux.AT.FDCWD, path, .{ .CLOEXEC = true }, 0);
-    defer _ = linux.close(file);
-    var bytes: std.ArrayList(u8) = .empty;
-    while (true) {
-        try bytes.ensureUnusedCapacity(allocator, 4096);
-        const n = try std.posix.read(file, bytes.unusedCapacitySlice());
-        if (n == 0) return bytes.toOwnedSliceSentinel(allocator, 0);
-        bytes.items.len += n;
-    }
-}
-
 fn openUdmabuf() linux.fd_t {
     const rc = linux.open("/dev/udmabuf", .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
     return if (linux.errno(rc) == .SUCCESS) @intCast(rc) else -1;
@@ -624,75 +805,156 @@ fn seconds(clock: linux.clockid_t) f64 {
     return @as(f64, @floatFromInt(time.sec)) + @as(f64, @floatFromInt(time.nsec)) / std.time.ns_per_s;
 }
 
-/// `--stats`, and `--name value` for each of Options.zig.
-fn parseArgs(args: []const [*:0]const u8, options: *Options, stats: *?Stats) !void {
-    var i: usize = 0;
-    next: while (i < args.len) : (i += 1) {
-        const arg = std.mem.span(args[i]);
-        if (std.mem.eql(u8, arg, "--stats")) {
-            stats.* = .start();
-            continue;
-        }
-        inline for (@typeInfo(Options).@"struct".field_names) |name| {
-            if (std.mem.eql(u8, arg, "--" ++ name)) {
-                i += 1;
-                if (i == args.len) return error.Usage;
-                const field = &@field(options, name);
-                const T = @TypeOf(field.*);
-                const value = std.mem.span(args[i]);
-                field.* = switch (@typeInfo(T)) {
-                    .optional => value,
+const Args = struct {
+    /// All of them, for starting over.
+    all: [*:null]const ?[*:0]const u8,
+    /// A `.wall` file.
+    file: ?[:0]const u8 = null,
+    /// A GLSL ES fragment shader to draw with. See Shader.zig.
+    shader: ?[:0]const u8 = null,
+    /// A PPM file.
+    image: ?[:0]const u8 = null,
+    /// Where to write it as a `.wall` file, instead of showing it.
+    save: ?[:0]const u8 = null,
+    live: bool = false,
+    stats: bool = false,
+    /// Says what to draw. Otherwise that's current.wall.
+    chosen: bool = false,
+
+    /// Changes `options`, and returns the rest.
+    fn parse(all: []const [*:0]const u8, options: *Options) !Args {
+        var args: Args = .{ .all = @ptrCast(all.ptr) };
+        var i: usize = 1;
+        next: while (i < all.len) : (i += 1) {
+            const arg = std.mem.span(all[i]);
+            inline for (.{ "live", "stats" }) |name| if (std.mem.eql(u8, arg, "--" ++ name)) {
+                @field(args, name) = true;
+                continue :next;
+            };
+            // Alone, --save is for the current one.
+            if (!std.mem.eql(u8, arg, "--save")) args.chosen = true;
+            if (!std.mem.startsWith(u8, arg, "-")) {
+                if (args.file != null) return error.Usage;
+                args.file = arg;
+                continue;
+            }
+            i += 1;
+            if (i == all.len) return error.Usage;
+            const value = std.mem.span(all[i]);
+            inline for (.{ "shader", "image", "save" }) |name| if (std.mem.eql(u8, arg, "--" ++ name)) {
+                @field(args, name) = value;
+                continue :next;
+            };
+            inline for (@typeInfo(Options).@"struct".field_names) |name| if (std.mem.eql(u8, arg, "--" ++ name)) {
+                const T = @FieldType(Options, name);
+                @field(options, name) = switch (@typeInfo(T)) {
                     .@"enum" => std.meta.stringToEnum(T, value) orelse return error.Usage,
                     else => try std.fmt.parseInt(T, value, 10),
                 };
                 continue :next;
-            }
+            };
+            return error.Usage;
         }
-        return error.Usage;
+        return args;
     }
+
+    /// What they say to draw. `seed` is for a garden without one, so that it can be grown again.
+    fn load(args: Args, arena: std.mem.Allocator, instance: Instance, seed: u32) !Wall {
+        const cwd = std.Io.Dir.cwd();
+        var wall: Wall = if (args.file) |path|
+            try .read(arena, instance.io, path)
+        else if (args.chosen)
+            .{}
+        else
+            Wall.read(arena, instance.io, instance.current) catch |err| if (err == error.FileNotFound) .{} else return err;
+        // Those on the command line count more than the file's.
+        const count = std.mem.span(args.all).len;
+        _ = try parse(@as([*]const [*:0]const u8, @ptrCast(args.all))[0..count], &wall.options);
+        if (args.shader) |path| wall.shader = try cwd.readFileAllocOptions(instance.io, path, arena, .limited(16 << 20), .of(u8), 0);
+        if (args.image) |path| wall.image = try .parse(try cwd.readFileAlloc(instance.io, path, arena, .limited(512 << 20)));
+        if (wall.options.seed == 0) wall.options.seed = seed;
+        return wall;
+    }
+
+    fn isCurrent(args: Args, instance: Instance) bool {
+        return if (args.file) |path| std.mem.eql(u8, path, instance.current) else false;
+    }
+
+    /// The files it is drawn from, and current.wall.
+    fn sources(args: Args, instance: Instance) [4]?[:0]const u8 {
+        return .{ args.file, args.shader, args.image, instance.current };
+    }
+};
+
+fn usage() u8 {
+    std.debug.print("Usage: md-wallpaper [FILE.wall] [--live] [--stats] [--shader FILE.frag] [--image FILE.ppm] [--save FILE.wall]", .{});
+    inline for (@typeInfo(Options).@"struct".field_names) |name| {
+        const T = @FieldType(Options, name);
+        std.debug.print(" [--{s} ", .{name});
+        if (@typeInfo(T) == .@"enum") {
+            for (std.enums.values(T), 0..) |value, n| std.debug.print("{s}{t}", .{ if (n == 0) "" else "|", value });
+        } else std.debug.print("N", .{});
+        std.debug.print("]", .{});
+    }
+    std.debug.print("\n", .{});
+    return 2;
 }
 
 pub fn main(init: std.process.Init.Minimal) u8 {
-    var options: Options = .{};
-    var stats: ?Stats = null;
-    parseArgs(init.args.vector[1..], &options, &stats) catch {
-        std.debug.print("Usage: md-wallpaper [--stats]", .{});
-        inline for (@typeInfo(Options).@"struct".field_names) |name| {
-            const T = @FieldType(Options, name);
-            std.debug.print(" [--{s} ", .{name});
-            if (@typeInfo(T) == .@"enum") {
-                for (std.enums.values(T), 0..) |value, n| std.debug.print("{s}{t}", .{ if (n == 0) "" else "|", value });
-            } else std.debug.print("{s}", .{if (@typeInfo(T) == .optional) "FILE" else "N"});
-            std.debug.print("]", .{});
-        }
-        std.debug.print("\n", .{});
-        return 2;
-    };
-
-    if (!gpu and (options.shader != null or options.preset == .life)) {
-        // The same program, with the graphics driver's libraries, installed beside this one.
-        var buf: [std.fs.max_path_bytes]u8 = undefined;
-        const len = linux.readlink("/proc/self/exe", &buf, buf.len - "-shader".len - 1);
-        if (linux.errno(len) == .SUCCESS) {
-            const path = std.fmt.bufPrintSentinel(buf[len..], "-shader", .{}, 0) catch unreachable;
-            _ = linux.execve(buf[0 .. len + path.len :0], @ptrCast(init.args.vector.ptr), @ptrCast(init.environ.block.slice.ptr));
-        }
-        std.log.err("life and --shader need md-wallpaper-shader beside md-wallpaper: `make` builds it if the EGL, OpenGL ES and GBM headers are installed. --preset flowers works without", .{});
+    var ignored: Options = .{};
+    const args = Args.parse(init.args.vector, &ignored) catch return usage();
+    return show(init, args) catch |err| {
+        std.log.err("stopped: {t}", .{err});
         return 1;
-    }
+    };
+}
 
-    // Before the clocks start, and after the arguments, whose errors belong in the foreground.
-    priority.drop();
-    if (stats != null) stats = .start();
+fn show(init: std.process.Init.Minimal, args: Args) !u8 {
+    var threaded: std.Io.Threaded = .init_single_threaded;
+    var paths: std.heap.ArenaAllocator = .init(alloc);
     const runtime_dir = init.environ.getPosix("XDG_RUNTIME_DIR") orelse "";
     const display = init.environ.getPosix("WAYLAND_DISPLAY") orelse "wayland-0";
+    const instance: Instance = try .init(paths.allocator(), threaded.io(), init.environ, runtime_dir, display);
+
+    if (!args.chosen and !args.live and args.save == null) if (instance.other()) |other| if (other.live) {
+        // It knows what is on the screen now, and starts a still one with that.
+        _ = linux.kill(other.pid, .USR1);
+        return 0;
+    };
+
+    var seed: u32 = 0;
+    _ = linux.getrandom(@ptrCast(&seed), @sizeOf(u32), 0);
+    // Pages, not a heap that keeps them: an image is large, and freed once it shows.
+    var memory: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    const wall = try args.load(memory.allocator(), instance, @max(seed, 1));
+    if (args.save) |path| {
+        try wall.write(memory.allocator(), instance.io, path);
+        return 0;
+    }
+
+    // After the arguments, whose errors belong in the foreground.
+    priority.leaveSession();
     const client = wayland.Client.connect(alloc, runtime_dir, display) catch |err| {
         std.log.err("no Wayland compositor at {s}: {t}", .{ display, err });
         return 1;
     };
-    var app: App = .{ .client = client, .udmabuf = openUdmabuf(), .started = now(), .options = options, .stats = stats };
-    app.run() catch |err| {
-        std.log.err("stopped: {t}", .{err});
-        return 1;
+    var options = wall.options;
+    // Nothing moves out of the way of the mouse in a still picture.
+    if (!args.live) options.hole = 0;
+    var app: App = .{
+        .client = client,
+        .udmabuf = openUdmabuf(),
+        .started = now(),
+        .args = args,
+        .options = options,
+        .stats = if (args.stats) .start() else null,
+        .instance = instance,
+        .wall = wall,
+        .hash = try wall.hash(memory.allocator()),
+        .draws_shader = wall.source() != null,
+        .draws_image = wall.source() == null and wall.image != null,
+        // Last, as it is copied.
+        .wall_memory = memory,
     };
+    try app.run();
 }

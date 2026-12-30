@@ -1,34 +1,64 @@
 # md-wallpaper
 
-Conway's Game of Life or a garden of flowers as the desktop wallpaper, or a GLSL shader of your own.
-Life is a shader too, and runs on the GPU. Flowers is drawn on the CPU by one static binary with no
-libraries.
+Conway's Game of Life, a garden of flowers, an image or a GLSL shader of your own as the desktop
+wallpaper. Still by default, for as little memory as possible, or moving with `--live`. One binary.
 
 ```sh
 make run        # over the current wallpaper, in the background; STATS=1 prints what it costs
+make run LIVE=1 # moving
 make stop       # back to the wallpaper you had
 make run FPS=60         # generations per second (0: every frame)
 make run PRESET=flowers # a new garden every time; SEED=7 for the same one
 make run PRESET=flowers FLOWER=tulip
 make run PRESET=flowers SPACING=180 # percent; 135 if left out, 100 for close together
 make run SHADER_FILE=my.frag
-make run HOLE=60        # a smaller hole around the mouse; HOLE=0 for none
-make install    # to ~/.local/bin
-make test       # flowers, at odd sizes and with the mouse
+make run IMAGE=photo.ppm
+make run WALL=my.wall
+make run LIVE=1 HOLE=60 # a smaller hole around the mouse; HOLE=0 for none
+make install    # to ~/.local/bin, and into md-launch
+make test       # flowers at odd sizes and with the mouse, and .wall files
 make watch      # compile errors as you save
 ```
 
 Needs a compositor with `wlr-layer-shell` and `viewporter`, such as niri or sway. To start it with
 niri, replace `swaybg` in `config.kdl` with
-`spawn-at-startup "md-wallpaper"`, plus `"--preset" "flowers"` for
-the garden.
+`spawn-at-startup "md-wallpaper"`, which shows the wallpaper you had last.
+
+## Still and live
+
+- `md-wallpaper` shows a still picture. It draws it once and then only sleeps: it doesn't look at the
+  mouse or at changes to its files.
+- `md-wallpaper --live` moves, and makes room for the mouse. It shows changes to its `.wall`, shader or
+  image as you save them. A shader that doesn't compile leaves the last one there.
+
+In md-launch they are "Still wallpaper" and "Live wallpaper". Going from live to still keeps what is on
+the screen at that moment. Otherwise a shader's still picture is how it looks after 10 seconds.
+
+Only one runs at a time: a new one ends the old one once it shows its first picture. Which wallpaper you
+had last is in `~/.local/share/aerogel/md-wallpaper`.
+
+## .wall files
+
+A `.wall` file is everything one wallpaper needs, to keep or to give away:
+
+```sh
+md-wallpaper --save my.wall                                        # the one you have now
+md-wallpaper --image photo.ppm --shader my.frag --save my.wall     # another
+md-wallpaper my.wall
+```
+
+It is a `.tar.gz` of `wall.json` (the options), and `shader.frag` and `image.ppm` if it has them. A shader
+runs on your GPU, where a bad one can freeze the screen, so look at those from others first.
+
+An image has to be a binary PPM file, which every image converter writes: `ffmpeg -i photo.jpg photo.ppm`.
+It fills the screen, cut off at the sides that don't fit.
 
 ## The mouse
 
-Over the wallpaper itself, the mouse makes a hole of `--hole` pixels in radius. When it moves on, vines
+With `--live`, the mouse makes a hole of `--hole` pixels in radius. When it moves on, vines
 creep back in from where they were cut and flowers open on them, or Life spreads in from the rim.
 Flowers repaints only what changes, about 4 ms per picture at 1080p, and is still again soon after.
-`--hole 0` turns it off, and then flowers keeps nothing in memory.
+`--hole 0` turns it off.
 
 ## Flowers
 
@@ -52,6 +82,7 @@ uniform vec2 resolution;        // of the screen, in pixels
 uniform vec2 pointer;           // the mouse, in pixels, or negative while it is elsewhere
 uniform float hole;             // the radius to keep clear around it, in pixels, from --hole
 uniform sampler2D previous;     // the last picture, black in frame 0
+uniform sampler2D image;        // from --image; its size is textureSize(image, 0)
 out vec4 color;
 
 void main() { color = vec4(gl_FragCoord.xy / resolution, 0.5 + 0.5 * sin(time), 1); }
@@ -62,14 +93,16 @@ drawn once, or when the mouse moves if it uses `pointer`.
 [shaders/life.frag](shaders/life.frag) is Life, which reads its cells back from `previous`. Its rule,
 colours and cell size are at the top, and it is built into the program, so `make` again after a change.
 
-Life and other shaders run in a second program, `md-wallpaper-shader`, because it needs the graphics driver, which takes
-about 40 MB of memory on NVIDIA, and 90 MB the first time it compiles a shader. `make` builds it if the headers of EGL, OpenGL ES and GBM are
-installed (on Void `libglvnd-devel` and `libgbm-devel`). It draws on the GPU the compositor uses, with
+The graphics driver is only loaded to draw a shader, and takes about 25 MB of memory, more the first time
+it compiles one. For a still wallpaper a child process does that, and ends. The headers of EGL, OpenGL ES
+and GBM are needed to build (on Void `libglvnd-devel` and `libgbm-devel`). It draws on the GPU the compositor uses, with
 `linux-dmabuf` version 4. [src/Shader.zig](src/Shader.zig) is all of the OpenGL.
 
 ## Changing it
 
 - [shaders/life.frag](shaders/life.frag): Life.
+- [src/Wall.zig](src/Wall.zig): what is in a `.wall` file.
+- [src/Instance.zig](src/Instance.zig): replacing the one that runs, and the files it keeps.
 - [src/Options.zig](src/Options.zig): the options, each a command line flag.
 - [src/Flowers.zig](src/Flowers.zig): the colours, and how much fits on a screen.
   [layout.zig](src/flowers/layout.zig) grows the vines, [shapes.zig](src/flowers/shapes.zig) has a
@@ -81,15 +114,21 @@ installed (on Void `libglvnd-devel` and `libgbm-devel`). It draws on the GPU the
 
 Measured on one 1920x1080 144 Hz laptop screen with an NVIDIA RTX 3050 Ti, in percent of one CPU core:
 
-| Life | md-wallpaper | niri |
+| Life, live | md-wallpaper | niri |
 |---|---|---|
 | 4 px cells, 30 pictures/s (default) | 0.7% | 2% |
 | 4 px cells, 144 pictures/s | 3% | 14% |
 | 1 px cells, 144 pictures/s | 2% | 15% |
 
-Flowers costs nothing while the mouse is elsewhere, and 8 MB of memory.
+Still wallpapers cost nothing. Their memory, on a 936x1014 screen:
 
-It only runs on CPU time nothing else wants, so it slows down before anything else does.
+| | its share of memory | of that, used by nothing else |
+|---|---|---|
+| a shader or an image, still | 3 to 4 MB | 1 MB |
+| flowers, still | 5 MB | 3 MB |
+| Life, live | 55 MB | 26 MB |
+
+After its first picture it only runs on CPU time nothing else wants, so it slows down before anything else does.
 [src/priority.zig](src/priority.zig) does this by leaving the terminal's session, so Ctrl+C doesn't
 reach it: use `make stop`.
 

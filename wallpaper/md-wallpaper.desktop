@@ -1,0 +1,18 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Wallpaper
+Comment=Show the wallpaper you had last, still or moving
+Exec=md-wallpaper
+Icon=preferences-desktop-wallpaper
+Terminal=false
+Categories=Utility;
+Actions=live;still;
+
+[Desktop Action live]
+Name=Live wallpaper
+Exec=md-wallpaper --live
+
+[Desktop Action still]
+Name=Still wallpaper
+Exec=md-wallpaper
