@@ -21,6 +21,8 @@ viewer and opens it in the same Chromium profile as the other minidesktop tools.
   choose between Save As, reloading from disk, or overwriting. For a file named on the command line,
   choose it again in the picker to reload the changed version.
 - The window title shows `• ` while there are unsaved changes, and closing with changes asks first.
+- Scripts inside PDFs run in pdf.js's sandbox, so calculated forms and interactive documents work.
+  Changes made only by a script do not count as unsaved.
 - Web links open over the document. **× Back to PDF** closes the view and keeps your place and
   edits. For sites that block embedding, choose **Open in browser**.
 - Recent files are kept as file handles in IndexedDB, so the open screen lists them without paths.
