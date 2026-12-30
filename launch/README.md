@@ -11,7 +11,8 @@ open, it closes.
 | `2+2`, `5 km to miles`, `=pi` | the result. Enter copies it, Ctrl+Enter continues with it |
 | `!gh zig` or `zig !gh` | a search on that site; `!` lists the known ones, any other goes to Brave Search |
 | `@c` | clipboard history with text and image previews. Enter copies the selected entry |
-| `@f query` | file search |
+| `report`, `my report` | files and folders whose name matches well, after applications, windows and tabs |
+| `report.pdf`, `docs/rep`, `@f query` | looser file search, also by path |
 | `@t query` | open Chromium tabs. Enter focuses, Ctrl+Enter closes. Needs the extension below |
 | `@w query` | open windows (niri). Enter focuses, Ctrl+Enter closes. Also shown above apps by default |
 | `@ai query` | an inline AI answer |

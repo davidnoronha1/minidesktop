@@ -23,7 +23,7 @@ test("who gets what", () => {
   expect(asked("=pi")).toEqual(["math"]);
   expect(asked("!gh zig")).toEqual(["bangs"]);
   expect(asked("zig !gh")).toEqual(["bangs"]);
-  expect(asked("hello world!")).toEqual(["windows", "tabs", "apps", "actions", "web", "ai"]);
+  expect(asked("hello world!")).toEqual(["files", "windows", "tabs", "apps", "actions", "web", "ai"]);
   expect(asked("@")).toEqual(["mentions"]);
   expect(asked("@f")).toEqual(["mentions"]);
   expect(asked("@c")).toEqual(["clipboard"]);
@@ -64,7 +64,10 @@ test("@ mentions list available prefixes and match valid tokens", () => {
 test("files mode fuzzy-ranks matches and opens via files.open", async () => {
   expect(files.prefix).toBe("@f ");
   expect(files.claim?.("a")).toBeNull();
-  expect(files.claim?.("what is a monad")).toBeNull();
+  expect(files.claim?.("2+2")).toBeNull();
+  expect(files.claim?.("!gh zig")).toBeNull();
+  expect(files.claim?.("my report")).toEqual({ query: "my report" });
+  expect(files.claim?.("report-2024")).toEqual({ query: "report-2024" });
   expect(files.claim?.("docs")).toEqual({ query: "docs" });
   expect(files.claim?.("report.pdf")).toEqual({ query: "report.pdf" });
   expect(files.claim?.("song.flac")).toEqual({ query: "song.flac" });
@@ -72,12 +75,13 @@ test("files mode fuzzy-ranks matches and opens via files.open", async () => {
   expect(files.claim?.("deck.pptx")).toEqual({ query: "deck.pptx" });
   expect(files.claim?.("~/notes")).toEqual({ query: "~/notes" });
 
-  // Plain non-path queries return matching directories only.
+  // Plain text finds files and folders, by name only and if they match well.
   const mixed = [
     { path: "/home/u/Downloads", name: "Downloads", size: 0, mtimeMs: 0, kind: "directory", mime: "inode/directory", language: "" },
     { path: "/home/u/downloads.txt", name: "downloads.txt", size: 10, mtimeMs: 0, kind: "text", mime: "text/plain", language: "plaintext" },
   ];
-  expect(rankFiles(mixed, "down", true).map((r) => r.file.name)).toEqual(["Downloads"]);
+  expect(rankFiles(mixed, "down", true).map((r) => r.file.name)).toEqual(["Downloads", "downloads.txt"]);
+  expect(rankFiles(mixed, "home", true)).toEqual([]);
   expect(rankFiles(mixed, "down", false).map((r) => r.file.name)).toEqual(["Downloads", "downloads.txt"]);
 
   const sample = [

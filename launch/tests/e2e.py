@@ -223,6 +223,47 @@ def searches():
     p.exits("a plain search", "xdg-open https://search.brave.com/search?q=nothing%20like%20that")
 
 
+def file_search():
+    home = Path(env["HOME"])
+    names = "[...document.querySelectorAll('[role=option]')].map(e => e.textContent).filter(t => t.includes('zzq'))"
+    deep = home / "a/b/c/d/e/f/g/h"
+    deep.mkdir(parents=True)
+    (deep / "zzq-deep.txt").write_text("x")
+    p = Launch()
+    p.type("@f zzq")
+    p.expect("finds a file eight folders down", f"{names}.length", 1)
+    times = []
+    for query in ("@f zzq-", "@f zzq-d", "@f zzq-de", "@f zzq-dee", "@f zzq-deep"):
+        p.type("@f")
+        p.wait(f"{names}.length === 0", "an empty list")
+        start = time.perf_counter()
+        p.type(query)
+        p.wait(f"{names}.length === 1", "the file")
+        times.append((time.perf_counter() - start) * 1000)
+    print(f"      file search, typing to the row drawn: median {sorted(times)[2]:.0f} ms")
+    (home / "a/zzq-new.txt").write_text("x")
+    p.type("@f zzq-n")
+    p.expect("finds a file made since the last search", f"{names}.length === 1 && {names}[0].includes('zzq-new')", True)
+    (home / "a/zzq-new.txt").unlink()
+    p.type("@f zzq-ne")
+    p.expect("and not once it is deleted", f"{names}.length", 0)
+    (home / "a/zzq-my-report.pdf").write_text("x")
+    p.type("zzq report")
+    p.expect("plain words find files", f"{names}.some(t => t.includes('zzq-my-report'))", True)
+    p.expect("with web search still offered", f"{TITLES}.some(t => t.includes('Brave Search'))", True)
+    (home / "a/zzq-my-report.pdf").unlink()
+    p.key("Escape", 27)
+    p.exits("file search")
+
+    (home / "a/zzq-later.txt").write_text("x")
+    with socket.socket(socket.AF_UNIX) as daemon:
+        daemon.connect(str(tmp / "run/aerogel/daemon.sock"))
+        daemon.sendall(json.dumps({"id": 1, "method": "files.search", "params": {
+            "roots": [str(home)], "maxDepth": 10, "query": "zzq"}}).encode() + b"\n")
+        found = json.loads(daemon.makefile().readline())["result"]["found"]
+    check("the daemon answers file searches", sorted(Path(f["path"]).name for f in found) == ["zzq-deep.txt", "zzq-later.txt"], found)
+
+
 def closing():
     p = Launch()
     second = subprocess.run([BIN], env=env, cwd=tmp, timeout=10)
@@ -420,4 +461,4 @@ def access_control():
 
 
 set_up_programs()
-run(applications, answers, searches, closing, inline_answer, clipboard_history, windows_search, access_control)
+run(applications, answers, searches, file_search, closing, inline_answer, clipboard_history, windows_search, access_control)
