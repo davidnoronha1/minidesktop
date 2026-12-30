@@ -3,7 +3,7 @@
 import { cx } from "@aerogel/ui";
 import { DesktopTheme } from "../DesktopTheme";
 import { render } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { call, lowestBattery, state, wholeBattery } from "../../bar/src/common";
 import {
   AppsIcon,
@@ -25,6 +25,7 @@ import { DinoRun } from "./DinoRun";
 import { RainbowCat } from "./RainbowCat";
 import { gameKeyboard, readout, shown, watchPanels } from "../../bar/src/popout";
 import { focusOrder, screens, type Tile } from "../../bar/src/screens";
+import { View } from "../../bar/src/view";
 import styles from "./bar.module.css";
 import "../widget.css";
 import "./page.css";
@@ -152,14 +153,22 @@ function Workspaces() {
   );
 }
 
+const view = new View(() => window.innerWidth);
+
 async function focusWindow(screen: Tile[], id: number) {
-  for (const next of focusOrder(screen, id)) await call("niri.focus_window", next);
+  for (const next of focusOrder(screen, id)) {
+    // Only the last of these is sure to be published.
+    view.focus(state.windows.value, next);
+    await call("niri.focus_window", next);
+  }
 }
 
-/** Windows that fill a screen together are joined. */
+/** Windows that fill a screen together are joined. Those in view are lit, the focused one most. */
 function Taskbar() {
   const list = state.windows.value;
+  const inView = useMemo(() => view.follow(list ?? []), [list]);
   if (!list?.length) return null;
+  const active = new Set(state.workspaces.value?.filter((ws: any) => ws.active).map((ws: any) => ws.id));
   return (
     <>
       <span class={styles.sep} aria-hidden="true" />
@@ -169,7 +178,7 @@ function Taskbar() {
             <Item
               key={id}
               active={w.focused}
-              className={styles.task}
+              className={cx(styles.task, active.has(w.workspace_id) && inView.has(id) && styles.inView)}
               title={`${w.title}\nLeft: focus · Middle: close · Right: maximize`}
               onClick={() => focusWindow(screen, id)}
               onMouseDown={onMiddle(() => call("niri.close_window", id))}

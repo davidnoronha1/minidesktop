@@ -249,6 +249,12 @@
   color: var(--bar-muted);
 }
 
+/* On screen, next to the focused one: the same fill without the ring. */
+.item.task.inView {
+  background: var(--bar-active-bg);
+  color: var(--bar-active-text);
+}
+
 .item.task.active {
   color: var(--bar-active-text);
 }
