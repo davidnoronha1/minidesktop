@@ -3,7 +3,7 @@
 import { cx } from "@aerogel/ui";
 import { DesktopTheme } from "../DesktopTheme";
 import { render } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { call, lowestBattery, state, wholeBattery } from "../../bar/src/common";
 import {
   AppsIcon,
@@ -364,6 +364,7 @@ function App() {
   const [playing, setPlaying] = useState(false);
   const [flying, setFlying] = useState(false);
   const [christmas, setChristmas] = useState(false);
+  const dots = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     watchPanels();
     window.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -376,7 +377,12 @@ function App() {
 
   return (
     <>
-      <div class={styles.bar}>
+      <div
+        class={styles.bar}
+        onMouseMove={(e) => dots.current?.style.setProperty("--pointer-x", `${e.clientX}px`)}
+      >
+        <span class={styles.highlight} aria-hidden="true" />
+        <span ref={dots} class={styles.dots} aria-hidden="true" />
         <div class={styles.left}>
           <Item tone="subtle" title="Open app launcher" onClick={() => call("shortcuts.launcher")}>
             <AppsIcon />
