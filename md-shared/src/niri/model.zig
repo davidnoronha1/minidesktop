@@ -28,6 +28,8 @@ pub const Window = struct {
     workspace_id: ?u64,
     /// Column and row; null for a floating window.
     pos: ?[2]u64,
+    /// In logical pixels, with its border.
+    width: u32,
 
     fn deinit(self: Window, allocator: Allocator) void {
         allocator.free(self.title);
@@ -63,7 +65,14 @@ const Event = union(enum) {
         layout: Layout = .{},
     };
 
-    const Layout = struct { pos_in_scrolling_layout: ?[2]u64 = null };
+    const Layout = struct {
+        pos_in_scrolling_layout: ?[2]u64 = null,
+        tile_size: [2]f64 = .{ 0, 0 },
+
+        fn width(self: Layout) u32 {
+            return @intFromFloat(@round(self.tile_size[0]));
+        }
+    };
 };
 
 pub const Model = struct {
@@ -119,6 +128,7 @@ pub const Model = struct {
                 const id, const layout = change;
                 for (self.windows.items) |*w| if (w.id == id) {
                     w.pos = layout.pos_in_scrolling_layout;
+                    w.width = layout.width();
                 };
             },
         }
@@ -187,6 +197,7 @@ pub const Model = struct {
             .focused = window.is_focused,
             .workspace_id = window.workspace_id,
             .pos = window.layout.pos_in_scrolling_layout,
+            .width = window.layout.width(),
         };
         if (at) |w| {
             w.deinit(self.allocator);

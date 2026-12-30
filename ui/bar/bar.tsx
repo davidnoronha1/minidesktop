@@ -24,6 +24,7 @@ import { PowerMenu } from "./PowerMenu";
 import { DinoRun } from "./DinoRun";
 import { RainbowCat } from "./RainbowCat";
 import { gameKeyboard, readout, shown, watchPanels } from "../../bar/src/popout";
+import { focusOrder, screens, type Tile } from "../../bar/src/screens";
 import styles from "./bar.module.css";
 import "../widget.css";
 import "./page.css";
@@ -151,24 +152,33 @@ function Workspaces() {
   );
 }
 
+async function focusWindow(screen: Tile[], id: number) {
+  for (const next of focusOrder(screen, id)) await call("niri.focus_window", next);
+}
+
+/** Windows that fill a screen together are joined. */
 function Taskbar() {
   const list = state.windows.value;
   if (!list?.length) return null;
   return (
     <>
       <span class={styles.sep} aria-hidden="true" />
-      {list.map(({ id, ...w }: any) => (
-        <Item
-          key={id}
-          active={w.focused}
-          className={styles.task}
-          title={`${w.title}\nLeft: focus · Middle: close · Right: maximize`}
-          onClick={() => call("niri.focus_window", id)}
-          onMouseDown={onMiddle(() => call("niri.close_window", id))}
-          onContextMenu={() => call("niri.maximize_window", id)}
-        >
-          <Icon item={w} />
-        </Item>
+      {screens<any>(list, window.innerWidth).map((screen) => (
+        <div key={screen[0].id} class={cx(styles.screen, screen.length > 1 && styles.joined)}>
+          {screen.map(({ id, ...w }) => (
+            <Item
+              key={id}
+              active={w.focused}
+              className={styles.task}
+              title={`${w.title}\nLeft: focus · Middle: close · Right: maximize`}
+              onClick={() => focusWindow(screen, id)}
+              onMouseDown={onMiddle(() => call("niri.close_window", id))}
+              onContextMenu={() => call("niri.maximize_window", id)}
+            >
+              <Icon item={w} />
+            </Item>
+          ))}
+        </div>
       ))}
     </>
   );

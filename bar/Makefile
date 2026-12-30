@@ -51,6 +51,7 @@ watch: | _md-banner
 test: | _md-banner
 	$(call md_step,Test,zig build test)
 	$(Q)$(ZIG) build test
+	$(Q)bun test ./tests
 	$(call md_done,md-bar tests passed)
 
 run: build | _md-banner
