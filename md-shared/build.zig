@@ -46,6 +46,8 @@ pub fn build(b: *std.Build) void {
         mod.addImport("aerogel", aerogel_mod);
         if (comptime std.mem.eql(u8, name, "tray")) {
             mod.addImport("dbus", dbus);
+        } else {
+            shared.addImport(name, mod);
         }
     }
 

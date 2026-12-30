@@ -4,11 +4,21 @@
 const std = @import("std");
 const aerogel = @import("aerogel");
 const build_options = @import("build_options");
-const Apps = @import("md-shared").apps.Apps;
-const host = @import("host.zig");
-const ClipboardCap = @import("clipboard.zig").ClipboardCap;
-const WindowsCap = @import("windows.zig").WindowsCap;
-const TabsCap = @import("tabs.zig").TabsCap;
+const shared = @import("md-shared");
+const Sources = shared.launcher.Sources;
+
+/// What was asked for on the command line, such as `@c`.
+const Startup = struct {
+    text: []const u8,
+
+    pub const Command = union(enum) { query };
+
+    pub fn start(_: *Startup, _: aerogel.CapabilityHost) !void {}
+    pub fn stop(_: *Startup) void {}
+    pub fn run(self: *Startup, _: Command) ![]const u8 {
+        return self.text;
+    }
+};
 
 pub fn main(init: std.process.Init) !u8 {
     const arena = init.arena.allocator();
@@ -41,24 +51,11 @@ pub fn main(init: std.process.Init) !u8 {
     }
 
     // Held until the process ends.
-    _ = try @import("md-shared").desktop.singleInstance(arena, io, init.environ_map, "md-launch", .toggle) orelse return 0;
+    _ = try shared.desktop.singleInstance(arena, io, init.environ_map, "md-launch", .toggle) orelse return 0;
 
-    var apps = try Apps.init(arena, io, init.environ_map, "md-launch");
-    apps.include = host.includeApplication;
-    const roots = [_]aerogel.builtin_fs.Root{.{ .path = "~", .access = .read }};
-    var files: @import("md-shared").Files = .{ .roots = &roots };
-    var apps_cap: host.AppsCap = .{ .apps = &apps };
-    var open_cap: host.OpenCap = .{ .apps = &apps };
-    var clipboard: ClipboardCap = .{ .initial_query = initial_query };
-    var windows_cap: WindowsCap = .{ .apps = &apps };
-    var tabs_cap: TabsCap = .{};
-    var chat_cap: host.ChatCap = .{};
-    const provider = @import("md-shared").provider;
-    var ai: @import("md-shared").chat.Capability = .{
-        .load = provider.load,
-        .instructions = provider.inline_system_prompt,
-        .mode = .replace,
-    };
+    var sources: Sources = undefined;
+    try sources.init(arena, io, init.environ_map, "md-launch");
+    var startup: Startup = .{ .text = initial_query };
 
     const app = try aerogel.App.init(init, .{
         .config = .{
@@ -67,10 +64,10 @@ pub fn main(init: std.process.Init) !u8 {
             .fileServer = true,
             .port = aerogel.utils.freePort(io),
             .appDirectory = ui_dir,
-            .builtinFs = .{ .roots = &roots },
+            .builtinFs = .{ .roots = &Sources.roots },
             .permissions = .{
                 .strictOrigin = true,
-                .functions = &.{ "apps.list", "apps.icons", "apps.launch", "windows.list", "windows.icons", "windows.focus", "windows.close", "tabs.list", "tabs.focus", "tabs.close", "open.url", "fs_search", "fs_list", "fs_preview", "fs_open", "fs_revoke", "files.open", "files.thumbs", "ai.init", "ai.send", "ai.cancel", "chat.open", "clipboard.initial", "clipboard.list", "clipboard.preview", "clipboard.copy" },
+                .functions = Sources.functions ++ [_][]const u8{"startup.query"},
                 .csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws://localhost:* ws://127.0.0.1:* http://localhost:* http://127.0.0.1:*;",
                 // It starts programs, which would inherit the sandbox.
                 .sandbox = .{ .enabled = false },
@@ -79,24 +76,12 @@ pub fn main(init: std.process.Init) !u8 {
         .allow_embedded_package = build_options.production and ui_dir == null,
         .watch_ui = ui_dir != null,
         .default_installer = false,
-        .capabilities = &.{
-            .init("files", &files),
-            .init("apps", &apps_cap),
-            .init("windows", &windows_cap),
-            .init("tabs", &tabs_cap),
-            .init("open", &open_cap),
-            .init("ai", &ai),
-            .init("chat", &chat_cap),
-            .init("clipboard", &clipboard),
-        },
+        .capabilities = &(sources.capabilities() ++ [_]aerogel.Capability{.init("startup", &startup)}),
     });
     defer app.deinit();
     if (build_options.production and ui_dir == null and init.environ_map.get("AEROGEL_DEV_URL") == null and app.package == null) return error.MissingFrontendBundle;
     // The browser connects over loopback. Avoid gzipping each asset on every launch.
     app.server.?.compress_assets = false;
-
-    // On the app's loop, while the window opens. If it fails, the page's `apps.list` says why.
-    try app.tasks().?.post(&apps, loadApps);
 
     // Until the window closes, or SIGINT or SIGTERM.
     _ = try app.runDesktopWindow(init, .{
@@ -113,8 +98,4 @@ pub fn main(init: std.process.Init) !u8 {
         },
     });
     return 0;
-}
-
-fn loadApps(apps: *Apps) void {
-    apps.load() catch {};
 }

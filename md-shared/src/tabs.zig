@@ -1,4 +1,5 @@
-//! Browser tabs via aerogel daemon's `--hub` channel (`tabs`), exposed as `tabs.*`.
+//! Browser tabs, from the extension in launch/chromium-tabs through the aerogel daemon's hub. The
+//! daemon needs `--hub`: set `.hub = true` in the window options.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -91,7 +92,7 @@ pub const TabsCap = struct {
                 const resp = try aerogel.client.hubSend(arena, self.environ_map, null, "tabs", payload);
                 defer resp.deinit();
                 if (resp.value.@"error") |e| {
-                    std.debug.print("md-launch tabs.focus: {s}: {s}\n", .{ e.code, e.message });
+                    std.debug.print("tabs.focus: {s}: {s}\n", .{ e.code, e.message });
                     return error.TabsFocusFailed;
                 }
                 if (self.socket_path) |sock| {
@@ -107,7 +108,7 @@ pub const TabsCap = struct {
                 const resp = try aerogel.client.hubSend(arena, self.environ_map, null, "tabs", payload);
                 defer resp.deinit();
                 if (resp.value.@"error") |e| {
-                    std.debug.print("md-launch tabs.close: {s}: {s}\n", .{ e.code, e.message });
+                    std.debug.print("tabs.close: {s}: {s}\n", .{ e.code, e.message });
                     return error.TabsCloseFailed;
                 }
                 return .{ .text = "null" };
@@ -128,7 +129,7 @@ fn focusMatchingChromiumWindow(arena: Allocator, io: std.Io, socket_path: []cons
     const title = active_title orelse "";
     var found: ?u64 = null;
     var count: usize = 0;
-    for (windows.list(arena, io, socket_path) catch return) |window| {
+    for (windows.list(arena, io, socket_path, "") catch return) |window| {
         if (!isChromiumAppId(window.appId)) continue;
         count += 1;
         found = window.id;

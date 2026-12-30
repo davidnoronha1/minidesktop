@@ -1,4 +1,6 @@
 /** Typed contracts for optional Aerogel capabilities. Registration and permissions are host-owned. */
+import type { FileCommands } from "./files";
+
 export interface AppInfo {
   id: string;
   /** The application's name if this is one of its actions, such as "New window", else empty. */
@@ -27,6 +29,67 @@ export type ChatCommands<Name extends string> = {
 } & {
   [K in `${Name}.cancel`]: (args?: { id?: number }) => void;
 };
+
+export interface WindowInfo {
+  id: number;
+  title: string;
+  appId: string;
+  workspace: string;
+  workspaceIdx: number | null;
+  focused: boolean;
+}
+
+export interface WindowList {
+  available: boolean;
+  windows: WindowInfo[];
+}
+
+export interface TabInfo {
+  id: number;
+  windowId: number;
+  title: string;
+  url: string;
+  favIconUrl: string;
+  active: boolean;
+  pinned: boolean;
+  lastAccessed: number;
+}
+
+export interface TabList {
+  available: boolean;
+  connected: boolean;
+  tabs: TabInfo[];
+  favicons?: Record<string, string>;
+}
+
+export interface WindowCommands {
+  "windows.list": (args: Record<string, never>) => WindowList;
+  /** `data:` URLs by window `appId`; one without an icon is left out. */
+  "windows.icons": (args: { ids: string[] }) => Record<string, string>;
+  "windows.focus": (args: { id: number }) => void;
+  "windows.close": (args: { id: number }) => void;
+}
+
+export interface TabCommands {
+  "tabs.list": (args: Record<string, never>) => TabList;
+  "tabs.focus": (args: { id: number; windowId: number; windowTitle?: string }) => void;
+  "tabs.close": (args: { id: number }) => void;
+}
+
+export interface ClipboardCommands {
+  "clipboard.list": (args: Record<string, never>) => string;
+  "clipboard.preview": (args: { id: string }) => string;
+  "clipboard.copy": (args: { id: string }) => void;
+}
+
+export interface ChatWindowCommands {
+  /** Opens the chat window on a first question, or hands off an inline answer/session. */
+  "chat.open": (args: { prompt: string; answer?: string }) => void;
+}
+
+/** What `launcher.Sources` in md-shared/src/launcher.zig offers. */
+export interface LauncherCommands extends DesktopCommands, WindowCommands, TabCommands, ClipboardCommands, ChatWindowCommands,
+  ChatCommands<"ai">, Omit<FileCommands, "fs_roots" | "fs_stat" | "fs_mkdir"> {}
 
 type Commands<T> = { [K in keyof T]: (...args: never[]) => unknown };
 export type Client<T extends Commands<T>, Names extends keyof T = keyof T> = <K extends Names>(

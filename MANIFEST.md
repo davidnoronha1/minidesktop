@@ -56,7 +56,7 @@ No X11/XCB, cgroups v2, fanotify, epoll, eventfd/signalfd/timerfd, io_uring, sec
 | All Zig executables | **libc** (`link_libc = true`) | Standard builds |
 | `md-shared` | **dbus-1** via `@cInclude` `src/dbus/libdbus.h` → `<dbus/dbus.h>`; libc | Lazy: linked only for consumers selecting tray/sysinfo |
 | `md-bar` | libc; **dbus-1** transitively via `md-shared` | Needs D-Bus dev package (`dbus-devel`/`libdbus-1-dev`) + `pkg-config` |
-| `md-chat`, `md-dialog`, `md-launch` | libc; `aerogel` + `md-shared` modules | `md-launch` also uses `niri` module; chat uses std HTTP/TLS (no external TLS library) |
+| `md-chat`, `md-dialog`, `md-launch` | libc; `aerogel` + `md-shared` modules | `md-shared` includes `niri` for windows; chat uses std HTTP/TLS (no external TLS library) |
 | `md-archive` | libc, **libc++ runtime** (`link_libcpp`), `pthread`, `dl`, **libfuse3** via `pkg-config --cflags fuse3` + `linkSystemLibrary("fuse3")`; headers `<fuse_lowlevel.h>`, `<pthread.h>`, `<sys/stat.h>`, `<dirent.h>`, `<fcntl.h>`; C shims `src/fuse_shim.c`, `src/shim.cpp`, `src/c_all.h`; vendored 7-Zip C/C++ | Static 7-Zip linkage (no `7z` CLI); FUSE mount helper |
 | `md-wallpaper` | libc; `aerogel` `wayland` module (no libwayland) | Embeds `shaders/life.frag` in GPU build |
 | `md-wallpaper-shader` | **EGL**, **GLESv2**, **gbm** via `linkSystemLibrary` + translate-C `src/gpu.h` (`<EGL/egl.h>`, `<EGL/eglext.h>`, `<GLES3/gl3.h>`, `<gbm.h>`) | Optional build only if headers present |

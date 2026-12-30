@@ -559,7 +559,7 @@ window.addEventListener("blur", () => window.close());
 
 render(<App />, document.getElementById("app")!);
 
-void host("clipboard.initial", {}).catch(() => "").then((query) => {
+void host("startup.query", {}).catch(() => "").then((query) => {
   const keepExact = modes.some((m) => m.activateOnPrefix && m.prefix?.trimEnd() === query);
   if (!input.peek()) type(query && !keepExact ? `${query} ` : query);
 });

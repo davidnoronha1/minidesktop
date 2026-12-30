@@ -272,6 +272,7 @@ const AppInfo = struct { id: []const u8, actionOf: []const u8, name: []const u8,
 
 pub const AppsCap = struct {
     apps: *Apps,
+    loop: *aerogel.Tasks = undefined,
 
     pub const Command = union(enum) {
         list,
@@ -279,8 +280,19 @@ pub const AppsCap = struct {
         launch: struct { id: []const u8 },
     };
 
-    pub fn start(_: *AppsCap, _: aerogel.CapabilityHost) !void {}
-    pub fn stop(_: *AppsCap) void {}
+    /// Reads the applications as soon as the loop runs, while the window opens.
+    pub fn start(self: *AppsCap, host: aerogel.CapabilityHost) !void {
+        self.loop = host.loop;
+        try host.loop.post(self, load);
+    }
+    pub fn stop(self: *AppsCap) void {
+        self.loop.remove(self);
+    }
+
+    /// If it fails, the page's `apps.list` tries again and says why.
+    fn load(self: *AppsCap) void {
+        self.apps.load() catch {};
+    }
 
     pub fn run(self: *AppsCap, arena: Allocator, command: Command) !aerogel.JsonRaw {
         try self.apps.load();
@@ -317,27 +329,17 @@ pub const AppsCap = struct {
     }
 };
 
-pub const OpenCap = struct {
-    pub const Command = union(enum) {
-        url: struct { url: []const u8 },
-    };
-
-    pub fn start(_: *OpenCap, _: aerogel.CapabilityHost) !void {}
-    pub fn stop(_: *OpenCap) void {}
-
-    pub fn run(_: *OpenCap, arena: Allocator, command: Command) !void {
-        switch (command) {
-            .url => |args| {
-                if (!isWebUrl(args.url)) return error.NotAWebAddress;
-                try aerogel.utils.spawnDetached(arena, &.{ "xdg-open", args.url });
-            },
-        }
-    }
-};
-
-/// Only what a browser opens: xdg-open would also run handlers for files and other schemes.
-pub fn isWebUrl(url: []const u8) bool {
-    for (url) |ch| if (ch <= ' ' or ch == 0x7f) return false;
-    const uri = std.Uri.parse(url) catch return false;
-    return (std.mem.eql(u8, uri.scheme, "https") or std.mem.eql(u8, uri.scheme, "http")) and uri.host != null;
+/// For `Apps.include`: leaves out what Chromium adds to the menu for MiniDesktop's own viewers.
+pub fn includeApplication(entry: Entry) bool {
+    const name = entry.name;
+    const id = entry.id;
+    const exec = entry.exec;
+    // Chromium can regenerate its shortcuts after the installer has run.
+    // These viewers need their own Exec commands to load the app in Aerogel.
+    if ((std.mem.eql(u8, name, "Font Viewer") or std.mem.eql(u8, name, "md-image-viewer") or
+        std.mem.eql(u8, name, "Screen Recorder")) and
+        std.mem.startsWith(u8, id, "chrome-") and
+        std.mem.indexOf(u8, exec, "/aerogel/daemon-browser ") != null and
+        std.mem.indexOf(u8, exec, " --app-id=") != null) return false;
+    return true;
 }

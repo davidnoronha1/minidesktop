@@ -75,8 +75,10 @@ results: (query, { host }) => [... run: () => host("open.url", { url }) ...]
 
 TypeScript and the page both check that. It keeps modes honest, but isn't a sandbox, since they share a page.
 
-Register [shared capabilities](../CAPABILITIES.md) and allow their functions in [src/main.zig](src/main.zig).
-Expose the types needed by modes in [src/host.ts](src/host.ts).
+To give every launcher a new source, write a capability in [md-shared](../CAPABILITIES.md) and add it to `Sources` in
+[launcher.zig](../md-shared/src/launcher.zig), which also allows its functions, and to `LauncherCommands` in
+[capabilities.ts](../md-shared/ui/capabilities.ts). What only md-launch needs goes in [src/main.zig](src/main.zig)
+and [src/host.ts](src/host.ts).
 
 ## How it works
 
@@ -85,7 +87,9 @@ Expose the types needed by modes in [src/host.ts](src/host.ts).
 Pages call capabilities through the authenticated Aerogel bridge.
 
 - [src/main.zig](src/main.zig): one instance at a time, and the window
-- [src/host.zig](src/host.zig) handles web addresses, chat handoff and launcher-specific shortcut filtering.
+- [launcher.zig](../md-shared/src/launcher.zig): `Sources` sets up all that the launcher searches and acts on:
+  applications, windows, tabs, files, clipboard history, web addresses, AI answers and md-chat. Nothing in it is
+  specific to md-launch, so another launcher can use it with a window and page of its own
 - [apps.zig](../md-shared/src/apps.zig): `.desktop` files and their actions, starting programs, and use counts
   (`~/.local/share/aerogel/md-launch/usage.json`)
 - [src/router.ts](src/router.ts): sends the text to the modes and merges their answers

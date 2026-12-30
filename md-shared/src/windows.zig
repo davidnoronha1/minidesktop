@@ -1,11 +1,12 @@
-//! Open compositor windows via niri IPC (`$NIRI_SOCKET`), exposed as `windows.*`.
+//! The windows open now, asked of niri (`$NIRI_SOCKET`) each time. For a view that stays open and
+//! follows them, use `niri.Niri` instead.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
 const icons_mod = aerogel.utils.icons;
 const ipc = @import("niri").ipc;
-const Apps = @import("md-shared").apps.Apps;
+const Apps = @import("apps.zig").Apps;
 
 const MAX_REPLY_BYTES = 4 * 1024 * 1024;
 
@@ -51,12 +52,15 @@ const SortItem = struct {
     focus_ts: ?FocusTimestamp,
 };
 
-pub fn isLauncherWindow(app_id: []const u8) bool {
-    return std.mem.eql(u8, app_id, "md-launch") or
-        std.mem.startsWith(u8, app_id, "chrome-localhost__md-launch-");
+/// Whether a window with this app ID belongs to the Aerogel app `own`, if there is one.
+pub fn isOwnWindow(app_id: []const u8, own: []const u8) bool {
+    if (own.len == 0) return false;
+    if (std.mem.eql(u8, app_id, own)) return true;
+    const rest = std.mem.cutPrefix(u8, app_id, "chrome-localhost__") orelse return false;
+    return std.mem.startsWith(u8, rest, own) and std.mem.startsWith(u8, rest[own.len..], "-");
 }
 
-pub fn buildWindowList(arena: Allocator, windows_json: []const u8, workspaces_json: []const u8) ![]WindowInfo {
+pub fn buildWindowList(arena: Allocator, windows_json: []const u8, workspaces_json: []const u8, own: []const u8) ![]WindowInfo {
     const win_reply = try std.json.parseFromSliceLeaky(WindowsReply, arena, windows_json, .{
         .ignore_unknown_fields = true,
     });
@@ -72,7 +76,7 @@ pub fn buildWindowList(arena: Allocator, windows_json: []const u8, workspaces_js
     var items: std.ArrayList(SortItem) = .empty;
     for (win_reply.Ok.Windows) |w| {
         const app_id = w.app_id orelse "";
-        if (isLauncherWindow(app_id)) continue;
+        if (isOwnWindow(app_id, own)) continue;
 
         var workspace: []const u8 = "";
         var workspace_idx: ?u64 = null;
@@ -129,11 +133,11 @@ fn sortItemLessThan(_: void, a: SortItem, b: SortItem) bool {
     return a.info.id < b.info.id;
 }
 
-/// The open windows, the most recently focused first.
-pub fn list(arena: Allocator, io: std.Io, socket_path: []const u8) ![]WindowInfo {
+/// The open windows except those of the app `own`, the most recently focused first.
+pub fn list(arena: Allocator, io: std.Io, socket_path: []const u8, own: []const u8) ![]WindowInfo {
     const windows = try ipc.sendRequest(arena, io, socket_path, "\"Windows\"", MAX_REPLY_BYTES);
     const workspaces = ipc.sendRequest(arena, io, socket_path, "\"Workspaces\"", MAX_REPLY_BYTES) catch "";
-    return buildWindowList(arena, windows, workspaces);
+    return buildWindowList(arena, windows, workspaces, own);
 }
 
 pub fn focus(io: std.Io, socket_path: []const u8, id: u64) !void {
@@ -141,7 +145,10 @@ pub fn focus(io: std.Io, socket_path: []const u8, id: u64) !void {
 }
 
 pub const WindowsCap = struct {
+    /// For their icons.
     apps: *Apps,
+    /// The app this runs in, whose own windows are left out.
+    own: []const u8 = "",
     io: std.Io = undefined,
     socket_path: ?[]const u8 = null,
     app_icons: ?icons_mod.AppIcons = null,
@@ -168,7 +175,7 @@ pub const WindowsCap = struct {
         switch (command) {
             .list => {
                 const socket_path = self.socket_path orelse return .{ .text = "{\"available\":false,\"windows\":[]}" };
-                const windows = list(arena, self.io, socket_path) catch {
+                const windows = list(arena, self.io, socket_path, self.own) catch {
                     return .{ .text = "{\"available\":false,\"windows\":[]}" };
                 };
                 return .{ .text = try std.json.Stringify.valueAlloc(arena, .{
@@ -200,3 +207,72 @@ pub const WindowsCap = struct {
         }
     }
 };
+
+const testing = std.testing;
+
+test "windows: recognizes the app's own" {
+    try testing.expect(isOwnWindow("md-launch", "md-launch"));
+    try testing.expect(isOwnWindow("chrome-localhost__md-launch-Default", "md-launch"));
+    try testing.expect(!isOwnWindow("chromium", "md-launch"));
+    try testing.expect(!isOwnWindow("foot", "md-launch"));
+    try testing.expect(!isOwnWindow("chrome-localhost__md-launch-Default", "md-lau"));
+    try testing.expect(!isOwnWindow("", ""));
+}
+
+test "parses, enriches, filters and sorts niri windows" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+
+    const workspaces_json =
+        \\{"Ok":{"Workspaces":[
+        \\  {"id":10,"idx":1,"name":"code","output":"eDP-1"},
+        \\  {"id":20,"idx":2,"name":null,"output":"eDP-1"}
+        \\]}}
+    ;
+    const windows_json =
+        \\{"Ok":{"Windows":[
+        \\  {"id":1,"title":"Older","app_id":"foot","workspace_id":20,"is_focused":false,"layout":{"pos_in_scrolling_layout":[1,1]},"focus_timestamp":{"secs":100,"nanos":0}},
+        \\  {"id":2,"title":"Launcher","app_id":"md-launch","workspace_id":10,"is_focused":false,"layout":{"pos_in_scrolling_layout":[1,1]},"focus_timestamp":{"secs":999,"nanos":0}},
+        \\  {"id":3,"title":"Web","app_id":"chromium","workspace_id":10,"is_focused":false,"layout":{"pos_in_scrolling_layout":[2,1]},"focus_timestamp":{"secs":200,"nanos":5}},
+        \\  {"id":4,"title":"Editor","app_id":"foot","workspace_id":10,"is_focused":true,"layout":{"pos_in_scrolling_layout":[1,1]},"focus_timestamp":{"secs":150,"nanos":0}},
+        \\  {"id":5,"title":"NoTs","app_id":"org.gnome.Nautilus","workspace_id":20,"is_focused":false,"layout":{"pos_in_scrolling_layout":[2,1]}}
+        \\]}}
+    ;
+
+    const found = try buildWindowList(arena.allocator(), windows_json, workspaces_json, "md-launch");
+    try testing.expectEqual(@as(usize, 4), found.len);
+
+    // Focused first, then most recent focus_timestamp, then older timestamp, then no timestamp.
+    try testing.expectEqual(@as(u64, 4), found[0].id);
+    try testing.expectEqualStrings("code", found[0].workspace);
+    try testing.expect(found[0].focused);
+
+    try testing.expectEqual(@as(u64, 3), found[1].id);
+    try testing.expectEqualStrings("chromium", found[1].appId);
+    try testing.expectEqualStrings("code", found[1].workspace);
+
+    try testing.expectEqual(@as(u64, 1), found[2].id);
+    try testing.expectEqualStrings("2", found[2].workspace);
+    try testing.expectEqual(@as(?u64, 2), found[2].workspaceIdx);
+
+    try testing.expectEqual(@as(u64, 5), found[3].id);
+
+    // A search goes to the browser, not to the focused window.
+    const browserWindow = @import("open.zig").browserWindow;
+    try testing.expectEqual(@as(?u64, 3), browserWindow(found, "chromium.desktop", ""));
+    try testing.expectEqual(@as(?u64, 3), browserWindow(found, "org.chromium.Chromium.desktop", "Chromium"));
+    try testing.expectEqual(@as(?u64, null), browserWindow(found, "firefox.desktop", ""));
+    try testing.expectEqual(@as(?u64, null), browserWindow(found, "", ""));
+}
+
+test "missing NIRI_SOCKET reports unavailable cleanly" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+
+    var apps = try Apps.init(arena.allocator(), testing.io, &std.process.Environ.Map.init(arena.allocator()), null);
+    var cap: WindowsCap = .{ .apps = &apps };
+    const raw = try cap.run(arena.allocator(), .{ .list = .{} });
+    try testing.expectEqualStrings("{\"available\":false,\"windows\":[]}", raw.text);
+    try testing.expectError(error.NoNiri, cap.run(arena.allocator(), .{ .focus = .{ .id = 1 } }));
+    try testing.expectError(error.NoNiri, cap.run(arena.allocator(), .{ .close = .{ .id = 1 } }));
+}

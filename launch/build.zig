@@ -64,7 +64,6 @@ fn launchModule(b: *std.Build, root: []const u8, target: std.Build.ResolvedTarge
     module.addImport("aerogel", aerogel.module("aerogel"));
     const shared = b.dependency("md_shared", .{ .target = target, .optimize = optimize });
     module.addImport("md-shared", shared.module("md-shared"));
-    module.addImport("niri", shared.module("niri"));
     module.addOptions("build_options", build_opts);
     return module;
 }

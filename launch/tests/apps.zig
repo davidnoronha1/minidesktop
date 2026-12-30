@@ -68,7 +68,7 @@ test "regenerated Chromium viewer shortcuts cannot bypass Aerogel" {
     const header = "[Desktop Entry]\nType=Application\nName=";
     const direct = "\nExec=chromium --user-data-dir=/home/test/aerogel/daemon-browser --app-id=abc";
     const id = "chrome-abc-Default.desktop";
-    const include = @import("../src/host.zig").includeApplication;
+    const include = apps.includeApplication;
     try testing.expect(!include(apps.parseEntry(id, header ++ "Font Viewer" ++ direct, "").?));
     try testing.expect(!include(apps.parseEntry(id, header ++ "md-image-viewer" ++ direct, "").?));
     try testing.expect(!include(apps.parseEntry(id, header ++ "Screen Recorder" ++ direct, "").?));
