@@ -4,6 +4,7 @@ const build_options = @import("build_options");
 const sysinfo = @import("sysinfo");
 const Niri = @import("niri").Niri;
 const Tray = @import("tray").Tray;
+const TabAudio = @import("tab_audio.zig").TabAudio;
 
 // The last row exposes the transparency key. See ui/bar/page.css.
 const visible_height = 34;
@@ -62,6 +63,7 @@ pub fn main(init: std.process.Init) !u8 {
     var niri: Niri = .{ .icons = &icons };
     var system: sysinfo.Capability = .{ .icons = &icons, .grouping = @import("groups.zig").policy };
     var tray: Tray = .{ .icons = &icons };
+    var tab_audio: TabAudio = .{};
 
     const name = if (power) "md-power" else "md-bar";
     const app: *aerogel.App = try .init(init, .{
@@ -79,7 +81,7 @@ pub fn main(init: std.process.Init) !u8 {
         .watch_ui = ui_dir != null,
         .allow_embedded_package = build_options.production and ui_dir == null,
         .default_installer = false,
-        .capabilities = if (power) &.{.init("session", &session)} else &.{ .init("shortcuts", &shortcuts), .init("niri", &niri), .init("sysinfo", &system), .init("tray", &tray) },
+        .capabilities = if (power) &.{.init("session", &session)} else &.{ .init("shortcuts", &shortcuts), .init("niri", &niri), .init("sysinfo", &system), .init("tray", &tray), .init("tab_audio", &tab_audio) },
     });
     defer app.deinit();
     if (build_options.production and ui_dir == null and init.environ_map.get("AEROGEL_DEV_URL") == null and app.package == null) return error.MissingFrontendBundle;
@@ -105,7 +107,7 @@ pub fn main(init: std.process.Init) !u8 {
         },
         .proxy = init.environ_map.get("MD_BAR_PROXY"),
         .browser_args = browser_args,
-        // The bar is usually what starts the daemon, and md-launch's tabs need the hub.
+        // The bar is usually what starts the daemon, and md-launch's tabs and tab_audio.zig need the hub.
         .hub = true,
     });
     return 0;

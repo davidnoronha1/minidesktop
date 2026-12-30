@@ -25,6 +25,10 @@ export const state = {
 export const call = (command: string, input?: unknown): Promise<void> | undefined =>
   aerogel?.call(command, input).catch(console.error);
 
+/** The same, for a command that answers. Undefined if it fails. */
+export const ask = <T>(command: string, input?: unknown): Promise<T | undefined> =>
+  Promise.resolve(aerogel?.call(command, input)).catch(() => undefined);
+
 export function wholeBattery(batteries: any[] | null | undefined) {
   const known = batteries?.filter((b) => b.percent !== null) ?? [];
   if (!known.length) return null;

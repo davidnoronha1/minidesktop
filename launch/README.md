@@ -30,6 +30,7 @@ wl-paste --type image --watch cliphist store
 
 For tabs, load [chromium-tabs](chromium-tabs/) once: `chrome://extensions`, **Developer mode**, **Load unpacked**.
 It sends them to the aerogel daemon, which md-bar or md-launch starts with its hub on.
+md-bar's sound panel uses it too, for each tab's volume. That is what its access to all sites is for.
 
 ## Add a mode
 

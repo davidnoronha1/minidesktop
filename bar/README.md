@@ -15,6 +15,7 @@ rendered with Preact, signals and Radix Themes.
 | [`shortcuts`](src/actions.zig) | | `launcher`, `power_menu` |
 | [`session`](src/actions.zig) (power menu only) | | `lock` ([md-lock](../lock/README.md), install separately for Lock), `logout`, `suspend`, `reboot`, `poweroff` |
 | [`tray`](../md-shared/src/tray/tray.zig) | `items` | `activate`, `secondary`, `scroll`, `menu`, `menu_close`, `menu_click` |
+| [`tab_audio`](src/tab_audio.zig) | | `list`, `volume`, `mute` |
 | [`sysinfo`](../md-shared/src/sysinfo/sysinfo.zig) | [below](#system-information) | `Command` in `sysinfo.zig` |
 
 The page calls `call("niri.focus_window", id)` and reads `state.windows` (`src/common.ts`).
@@ -47,7 +48,7 @@ so opening one costs no new window.
 | Tray icon | on hover | the application's own menu (D-Bus `com.canonical.dbusmenu`): checkboxes, icons, submenus; kept up to date while open |
 | Bluetooth (with each connected device's battery) | on hover | power, connect, disconnect, pair, forget, scan |
 | Tailscale (its logo, dimmed when not connected) | on hover | status, this computer's address, the other devices that are connected |
-| Volume | on hover | output and input: volume along its dB curve, mute, default device (scroll: volume, right-click: mute) |
+| Volume | on hover | output and input: volume along its dB curve, mute, default device (scroll: volume, right-click: mute); volume and mute of each application and Chromium tab |
 | Brightness | on hover | slider; keyboard backlight level, effect and colour |
 | Battery | on hover | health, capacity, power draw, time left, Bluetooth device batteries |
 
@@ -81,6 +82,9 @@ panels use the shared desktop palette and font in [desktop.css](../ui/desktop.cs
 - ASUS keyboard effects and colour are root-only until `sudo make kbd-rules` is run once. The
   keyboard can't be asked which is set, so the panel shows what was last chosen in it.
 - Pairing uses a "just works" agent: devices that need a passkey have to be paired elsewhere.
+- Chromium's tabs need its [extension](../launch/README.md). It turns down a page's audio and video
+  elements; sound a page makes any other way can only be muted. The panel asks for the tabs every
+  500 ms while open.
 - Also needs `pactl`, `wpctl` and `brightnessctl`.
 - When upgrading from the static proxy, install the updated desktop apps, daemon and proxy together.
   Save work before running `aerogel-prod daemon shutdown` once. This closes other daemon windows.

@@ -143,7 +143,7 @@ Explicitly not used: `ffmpeg`/`ffprobe` (only mentioned as optional manual MKV f
 | `viewers/` (`app.mk`, `launch.sh`, `test_launch.py`) | Shared viewer launcher/install rules |
 | `tests/` (`cdp.py`, `headless_daemon.py`, `live_desktop.py`) | Headless Chromium/CDP harness |
 | Per-tool build output | `{tool}/zig-out/bin/md-*`, `{tool}/.zig-cache`, `{tool}/dist`, `pdf/dist-ui`, `lock/dist/inter.woff2`, `dist/preview.png` |
-| `launch/chromium-tabs/` | Browser extension folder for tabs mode (`ws://127.0.0.1:47311/_hub/tabs`) |
+| `launch/chromium-tabs/` | Browser extension folder for tabs mode and md-bar's tab volumes (`ws://127.0.0.1:47311/_hub/{tabs,tab-audio}`) |
 | `bar/udev/99-md-bar-*.rules` | Installed to `/etc/udev/rules.d/` |
 | `wallpaper/shaders/life.frag` | Embedded by GPU build |
 | `archive/md-archive.desktop`, `archive/md-archive.tap` | Desktop/tap install files |
