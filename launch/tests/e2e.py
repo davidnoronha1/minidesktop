@@ -32,6 +32,22 @@ BADGES = "[...document.querySelectorAll('[role=option] [data-kind-badge]')].map(
 HEADERS = "[...document.querySelectorAll('[role=presentation][data-mode]')].map(e => e.dataset.mode)"
 
 
+def write_pdf(path, pages):
+    """A PDF of blank portrait pages, taller than the preview."""
+    kids = " ".join(f"{n + 3} 0 R" for n in range(pages))
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", f"<< /Type /Pages /Kids [{kids}] /Count {pages} >>"]
+    objects += ["<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 900] >>"] * pages
+    data, offsets = b"%PDF-1.7\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += f"{number} 0 obj\n{body}\nendobj\n".encode()
+    xref = len(data)
+    data += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    data += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    data += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(data)
+
+
 def set_up_programs():
     programs = tmp / "bin"
     programs.mkdir()
@@ -49,12 +65,15 @@ def set_up_programs():
     clip_uri = clip_file.as_uri()
     clip_path_img = Path(env["HOME"]) / "pic.png"
     clip_path_img.write_bytes(image)
+    clip_pdf = Path(env["HOME"]) / "pages.pdf"
+    write_pdf(clip_pdf, 40)
     (programs / "cliphist").write_text(f"""#!/bin/sh
 case "$1:$2" in
-    list:) printf '6\\t{clip_path_img}\\n5\\t{clip_uri}\\n4\\tfirst line…\\n3\\t[[ binary data 67 B png 1x1 ]]\\n' ;;
+    list:) printf '6\\t{clip_path_img}\\n5\\t{clip_uri}\\n4\\tfirst line…\\n3\\t[[ binary data 67 B png 1x1 ]]\\n2\\t{clip_pdf}\\n' ;;
     decode:6) printf '{clip_path_img}' ;;
     decode:5) printf '{clip_uri}\\r\\n' ;;
     decode:4) printf 'first line\\nsecond line' ;;
+    decode:2) printf '{clip_pdf}' ;;
     decode:3) cat '{tmp / "clip.png"}' ;;
     *) exit 1 ;;
 esac
@@ -340,6 +359,46 @@ def clipboard_history():
     check("copies the original bytes", (tmp / "copied").read_bytes() == b"first line\nsecond line")
 
 
+def pdf_preview():
+    p = Launch("@c")
+    p.type("@c pages.pdf")
+    page = "document.querySelector('[aria-label=\"Page number\"]')?.value"
+    pages = "[...document.querySelectorAll('[data-page]')]"
+    stage = "document.querySelector('[data-page]').parentElement.parentElement"
+    drawn = f"{pages}.filter(e => e.querySelector('canvas')).map(e => +e.dataset.page)"
+    p.expect("a PDF previews its first page", page, "1")
+    p.expect("the preview opens at the very top", f"{stage}.scrollTop", 0)
+    p.expect("every page has its place in one column", f"{pages}.length", 40)
+    p.expect("only pages near the view are drawn", f"{drawn}.includes(1) && {drawn}.length < 5", True)
+    x, y = p.js(f"(() => {{ const r = {stage}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }})()")
+
+    def wheel(delta):
+        before = p.js(f"{stage}.scrollTop")
+        p.cdp.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": delta})
+        time.sleep(0.4)
+        return p.js(f"{stage}.scrollTop") - before
+
+    p.js(f"{stage}.scrollTop = {pages}[1].offsetTop - {stage}.clientHeight; 1")
+    time.sleep(0.2)
+    moved = wheel(120)
+    check("scrolling moves smoothly across a page boundary", abs(moved - 120) <= 1, moved)
+    check("both pages show at the boundary", p.js(f"[1, 2].every(n => {drawn}.includes(n))"), p.js(drawn))
+    wheel(300)
+    p.expect("the page number follows scrolling", page, "2")
+    p.js("document.querySelector('[aria-label=\"Next page\"]').click(); 1")
+    p.expect("the next-page button scrolls to the next page", page, "3")
+    p.js(f"{stage}.scrollTop = {pages}[29].offsetTop + 100; 1")
+    p.expect("a far page is drawn once in view", f"{drawn}.includes(30)", True)
+    p.expect("pages far from view give up their pictures", f"{drawn}.includes(1) || {drawn}.length > 5", False)
+    p.js("document.querySelector('[aria-label=\"Zoom in\"]').click(); 1")
+    time.sleep(0.4)
+    p.expect("zooming keeps the page", page, "30")
+    p.js(f"{stage}.scrollTop = {stage}.scrollHeight; 1")
+    p.expect("the last page is reached at the end", page, "40")
+    p.key("Escape", 27)
+    p.exits("Escape from a PDF preview")
+
+
 def windows_search():
     sock_path = tmp / "niri.sock"
     sock_path.unlink(missing_ok=True)
@@ -461,4 +520,4 @@ def access_control():
 
 
 set_up_programs()
-run(applications, answers, searches, file_search, closing, inline_answer, clipboard_history, windows_search, access_control)
+run(applications, answers, searches, file_search, closing, inline_answer, clipboard_history, pdf_preview, windows_search, access_control)
