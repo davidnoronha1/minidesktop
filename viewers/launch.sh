@@ -8,6 +8,7 @@ remove_shortcuts() {
     case "$name" in
         md-font) title="Font Viewer" ;;
         md-image-viewer) title=md-image-viewer ;;
+        md-pdf) title=md-pdf ;;
         md-record) title="Screen Recorder" ;;
         *) return 0 ;;
     esac
@@ -90,5 +91,5 @@ else
         set -- "$@" "--file=$path"
     done
     "$aerogel" launch --app-dir "$app_dir" "$@" >/dev/null
-    remove_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"
 fi
+remove_shortcuts "${XDG_DATA_HOME:-$HOME/.local/share}"

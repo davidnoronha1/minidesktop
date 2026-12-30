@@ -56,6 +56,7 @@ def pdf():
     start_page = page(launcher.name)
     start_page.wait("document.getElementById('mdpdf-choose-btn')", "PDF start screen")
     daemon.check("empty PDF window opens in the daemon", True)
+    check_app_window(start_page)
     close(start_page)
 
     first = daemon.tmp / "first café's.pdf"
@@ -74,6 +75,8 @@ def pdf():
     first_page.wait("document.querySelector('.page canvas')?.width > 0", "PDF renders through a launch grant")
     daemon.check("launcher opens one window per PDF and resolves symlinks",
                  first_page.js("document.title") == first.name and second_page.js(f"{js}.path") == str(second))
+    check_app_window(first_page)
+    check_app_window(second_page)
     daemon.check("access is scoped to each window and respects read-only files",
                  first_page.js(f"{js}.write") is True and second_page.js(f"{js}.write") is False and
                  first_page.js("window.aerogel.launchArgs.files.length") == 1)
