@@ -191,8 +191,7 @@ def answers():
     p.expect("math row has Calc badge", f"{BADGES}[0]", "Calc")
     print(f"      first calculation: {(time.perf_counter() - start) * 1000:.0f} ms")
     p.shot("math")
-    for kind in ("keyDown", "keyUp"):
-        p.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2})
+    p.key("Enter", 13, modifiers=2)
     p.expect("Ctrl+Enter continues with the result", "document.querySelector('input').value", "4")
     p.type("=pi")
     p.expect("= asks only the calculator", TITLES, ["3.14159265359pi"])
@@ -381,8 +380,7 @@ def windows_search():
             "Docs - Chromiumchromium · code",
             "Shellfoot · ws 2",
         ])
-        for kind in ("keyDown", "keyUp"):
-            p.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2})
+        p.key("Enter", 13, modifiers=2)
         p.exits("close window")
         check("sent CloseWindow action", actions[-1] == {"Action": {"CloseWindow": {"id": 101}}}, actions)
 
