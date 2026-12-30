@@ -2,11 +2,13 @@
 Version=1.0
 Type=Application
 Name=Wallpaper
-Comment=Show the wallpaper you had last, still or moving
-Exec=md-wallpaper
-Icon=preferences-desktop-wallpaper
+Comment=Choose a wallpaper, or make one from an image or a shader
+Keywords=md-wallpaper;background;shader;
+Exec=md-wallpaper --window
+Icon=md-wallpaper
 Terminal=false
 Categories=Utility;
+StartupNotify=true
 Actions=live;still;
 
 [Desktop Action live]

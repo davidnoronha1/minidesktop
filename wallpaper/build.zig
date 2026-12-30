@@ -20,6 +20,17 @@ pub fn build(b: *std.Build) void {
     module.addAnonymousImport("life.frag", .{ .root_source_file = b.path("shaders/life.frag") });
     b.installArtifact(b.addExecutable(.{ .name = "md-wallpaper", .root_module = module }));
 
+    // What its window calls to start it, for window/. aerogel loads it.
+    const window = b.createModule(.{
+        .root_source_file = b.path("window/native.zig"),
+        .target = target,
+        .optimize = optimize,
+        .strip = optimize == .fast or optimize == .small,
+        .link_libc = true,
+    });
+    window.addAnonymousImport("aerogel", .{ .root_source_file = aerogel.path("runtime/aerogel.zig") });
+    b.installArtifact(b.addLibrary(.{ .name = "md-wallpaper-window", .root_module = window, .linkage = .dynamic }));
+
     // Compiles without writing a binary, for `make watch`. Its own artifact: the installed one would
     // be linked and, under --watch -fincremental, not copied again (Zig 0.17.1).
     const check = b.addExecutable(.{ .name = "md-wallpaper", .root_module = module });

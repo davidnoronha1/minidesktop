@@ -16,13 +16,28 @@ make run IMAGE=photo.ppm
 make run WALL=my.wall
 make run LIVE=1 HOLE=60 # a smaller hole around the mouse; HOLE=0 for none
 make install    # to ~/.local/bin, and into md-launch
-make test       # flowers at odd sizes and with the mouse, and .wall files
+make test       # flowers at odd sizes and with the mouse, .wall files, and the window
 make watch      # compile errors as you save
 ```
 
 Needs a compositor with `wlr-layer-shell` and `viewporter`, such as niri or sway. To start it with
 niri, replace `swaybg` in `config.kdl` with
 `spawn-at-startup "md-wallpaper"`, which shows the wallpaper you had last.
+
+## The window
+
+"Wallpaper" in md-launch, or `md-wallpaper --window`, opens a window to choose one: Life, flowers, an image
+of any kind that the browser can show, or a shader to edit. The desktop itself is the preview. A shader
+that doesn't compile leaves the last wallpaper there, and the window says what is wrong.
+
+"Save" keeps it as a `.wall` file in `~/Pictures/Wallpapers`, and below is the command that shows the same
+wallpaper. "Put back" shows what you had when the window opened, and "Turn off" ends md-wallpaper, so that
+one of another program shows again.
+
+The window is a web page, in [window/](window/) and [ui/wallpaper/](../ui/wallpaper/), in aerogel's shared
+browser. [window/native.zig](window/native.zig) is the one thing it can't do itself: start md-wallpaper.
+Any program can do that with `--wait`, which returns once the wallpaper shows, or with what is wrong.
+`md-wallpaper --status` prints `live`, `still` or `none`, and `--stop` ends the one that runs.
 
 ## Still and live
 
@@ -31,7 +46,7 @@ niri, replace `swaybg` in `config.kdl` with
 - `md-wallpaper --live` moves, and makes room for the mouse. It shows changes to its `.wall`, shader or
   image as you save them. A shader that doesn't compile leaves the last one there.
 
-In md-launch they are "Still wallpaper" and "Live wallpaper". Going from live to still keeps what is on
+In md-launch they are also "Still wallpaper" and "Live wallpaper". Going from live to still keeps what is on
 the screen at that moment. Otherwise a shader's still picture is how it looks after 10 seconds.
 
 Only one runs at a time: a new one ends the old one once it shows its first picture. Which wallpaper you
@@ -50,7 +65,7 @@ md-wallpaper my.wall
 It is a `.tar.gz` of `wall.json` (the options), and `shader.frag` and `image.ppm` if it has them. A shader
 runs on your GPU, where a bad one can freeze the screen, so look at those from others first.
 
-An image has to be a binary PPM file, which every image converter writes: `ffmpeg -i photo.jpg photo.ppm`.
+The window takes any image. On the command line it has to be a binary PPM file, which every image converter writes: `ffmpeg -i photo.jpg photo.ppm`.
 It fills the screen, cut off at the sides that don't fit.
 
 ## The mouse
@@ -102,6 +117,7 @@ and GBM are needed to build (on Void `libglvnd-devel` and `libgbm-devel`). It dr
 
 - [shaders/life.frag](shaders/life.frag): Life.
 - [src/Wall.zig](src/Wall.zig): what is in a `.wall` file.
+- [window/src/](window/src/): the window's side of `.wall` files, and what it asks of the desktop.
 - [src/Instance.zig](src/Instance.zig): replacing the one that runs, and the files it keeps.
 - [src/Options.zig](src/Options.zig): the options, each a command line flag.
 - [src/Flowers.zig](src/Flowers.zig): the colours, and how much fits on a screen.

@@ -58,11 +58,11 @@ No X11/XCB, cgroups v2, fanotify, epoll, eventfd/signalfd/timerfd, io_uring, sec
 | `md-bar` | libc; **dbus-1** transitively via `md-shared` | Needs D-Bus dev package (`dbus-devel`/`libdbus-1-dev`) + `pkg-config` |
 | `md-chat`, `md-dialog`, `md-launch` | libc; `aerogel` + `md-shared` modules | `md-shared` includes `niri` for windows; chat uses std HTTP/TLS (no external TLS library) |
 | `md-archive` | libc, **libc++ runtime** (`link_libcpp`), `pthread`, `dl`, **libfuse3** via `pkg-config --cflags fuse3` + `linkSystemLibrary("fuse3")`; headers `<fuse_lowlevel.h>`, `<pthread.h>`, `<sys/stat.h>`, `<dirent.h>`, `<fcntl.h>`; C shims `src/fuse_shim.c`, `src/shim.cpp`, `src/c_all.h`; vendored 7-Zip C/C++ | Static 7-Zip linkage (no `7z` CLI); FUSE mount helper |
-| `md-wallpaper` | libc; `aerogel` `wayland` module (no libwayland); translate-C `src/gpu.h` (`<EGL/egl.h>`, `<EGL/eglext.h>`, `<GLES3/gl3.h>`, `<gbm.h>`) | Embeds `shaders/life.frag`; `dlopen`s EGL, GLESv2 and gbm for shaders |
+| `md-wallpaper` | libc; `aerogel` `wayland` module (no libwayland); translate-C `src/gpu.h` (`<EGL/egl.h>`, `<EGL/eglext.h>`, `<GLES3/gl3.h>`, `<gbm.h>`) | Embeds `shaders/life.frag`; `dlopen`s EGL, GLESv2 and gbm for shaders. Its window loads `libmd-wallpaper-window.so` (libc, `aerogel/runtime/aerogel.zig`), which starts it |
 | `md-lock` | **libcairo.so.2**, **libfreetype.so.6**, **libxkbcommon.so.0**, **libpam.so.0** located via `cc -print-file-name=...` + `addObjectFile`; hand-written `extern fn` declarations (no headers) | Embedded Inter WOFF2; mock PAM test swaps `libpam.so.0` |
 | `md-layer-proxy` (`wlproxy`) | **No libc, no libwayland, no external libraries** | Pure Zig direct Linux syscalls; shares wire/socket code via `wayland` module |
 | Transitive via `aerogel` module | **sqlite3** (`sqlite3.h` + `linkSystemLibrary`, libc host builds) | Every browser-based tool imports the aerogel module |
-| Node side (build/dev only) | `preact`, `react`/`react-dom`→`@preact/compat`, `@preact/signals`, `@radix-ui/themes`, `lucide-preact`, `marked`, `highlight.js`, `katex`, `mermaid`, `mathjs`, `fuzzysort`, `dompurify`, `fontkit`, `idb`, `p-limit`, `postcss`, `typescript`, `@preact/preset-vite` | All pure JS |
+| Node side (build/dev only) | `preact`, `react`/`react-dom`→`@preact/compat`, `@preact/signals`, `@radix-ui/themes`, `lucide-preact`, `marked`, `highlight.js`, `katex`, `mermaid`, `mathjs`, `fuzzysort`, `dompurify`, `fontkit`, `idb`, `p-limit`, `nanotar`, `postcss`, `typescript`, `@preact/preset-vite` | All pure JS |
 | Native npm (dev only) | `vite` → platform binaries `@esbuild/linux-x64`, `@rollup/rollup-linux-x64-gnu` | Dev server/HMR only; not used by production `build.ts` |
 | Vendored assets | `pdf/vendor/pdfjs/`, `image-viewer/web/vendor/geotiff/`, `archive/vendor/7zip/` | Static JS/C/C++ |
 
@@ -138,7 +138,7 @@ Explicitly not used: `ffmpeg`/`ffprobe` (only mentioned as optional manual MKV f
 | `image-viewer/web/` (screen.js, imageinfo.js, tiff.js, tiff-worker.js, layouts.js, `vendor/geotiff/`), `public/` | Copied into `dist/` |
 | `node_modules/` + `bun.lock`, `bunfig.toml`, `package.json` | Hoisted workspace deps; `katex/dist/fonts` for launch; `@fontsource-variable/inter` WOFF2 for lock |
 | `md-shared/` | Shared Zig modules + UI helpers (`ui/{capabilities,files,signals,clipboard}.ts`) + JS tests |
-| `ui/` (shared + per-app: `bar`, `chat`, `dialog`, `launch`, `image-viewer`, `pdf`, `font`, `record`) | Shared UI source; `ui/pdf/icon.svg`, `ui/image-viewer/icon.svg` |
+| `ui/` (shared + per-app: `bar`, `chat`, `dialog`, `launch`, `image-viewer`, `pdf`, `font`, `record`, `wallpaper`) | Shared UI source; `ui/pdf/icon.svg`, `ui/image-viewer/icon.svg` |
 | `viewers/` (`app.mk`, `launch.sh`, `test_launch.py`) | Shared viewer launcher/install rules |
 | `tests/` (`cdp.py`, `headless_daemon.py`, `live_desktop.py`) | Headless Chromium/CDP harness |
 | Per-tool build output | `{tool}/zig-out/bin/md-*`, `{tool}/.zig-cache`, `{tool}/dist`, `pdf/dist-ui`, `lock/dist/inter.woff2`, `dist/preview.png` |
@@ -156,7 +156,7 @@ Explicitly not used: `ffmpeg`/`ffprobe` (only mentioned as optional manual MKV f
 | `${PREFIX:-$HOME/.local}/bin` (default `~/.local/bin`) | All installed binaries (`md-*`, viewer launchers, `aerogel-prod`, `md-layer-proxy`) |
 | `$PREFIX/share/applications` | `.desktop` entries |
 | `$PREFIX/share/icons/hicolor/scalable/apps` | Scalable app icons |
-| `$PREFIX/share/<viewer-name>/` (`md-pdf`, `md-image-viewer`, `md-font`, `md-record`) | Viewer app assets (`app_dir = bin_dir/../share/<name>`) |
+| `$PREFIX/share/<viewer-name>/` (`md-pdf`, `md-image-viewer`, `md-font`, `md-record`, `md-wallpaper`) | Viewer app assets (`app_dir = bin_dir/../share/<name>`) |
 | `$PREFIX/share/licenses/md-lock/Inter.txt`, `$PREFIX/share/md-lock/night.png` | Lock assets/license |
 | `/usr/libexec/thunar-archive-plugin/md-archive.tap` | Thunar archive plugin (sudo; `TAPDIR` override) |
 | `/etc/udev/rules.d/99-md-bar-kbd.rules`, `99-md-bar-gpu.rules` | ASUS keyboard/GPU udev rules |

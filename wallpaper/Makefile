@@ -5,10 +5,16 @@ PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
 BIN := zig-out/bin/md-wallpaper
 SHARE := $(PREFIX)/share
+# The page of its window, and what that needs.
+APP_DIR := $(SHARE)/md-wallpaper
+AEROGEL_SRC := $(CURDIR)/../aerogel
+DAEMON := $(AEROGEL_SRC)/zig-out/bin/aerogel-prod
+PROXY := $(AEROGEL_SRC)/zig-out/bin/md-layer-proxy
+PYTHON ?= python3
 
 include ../common.mk
 
-.PHONY: all build watch test run stop install uninstall clean
+.PHONY: all build aerogel-build watch test run stop install uninstall clean
 
 all: build
 	$(call md_done,md-wallpaper built)
@@ -18,16 +24,26 @@ build: | _md-banner
 	$(Q)for header in EGL/egl.h GLES3/gl3.h gbm.h; do [ -e /usr/include/$$header ] || \
 		{ echo "md-wallpaper needs $$header to build, on Void in libglvnd-devel and libgbm-devel" >&2; exit 1; }; done
 	$(Q)$(ZIG) build install -Doptimize=$(OPTIMIZE)
+	$(Q)cd window && bun run build
+	$(Q)cp zig-out/lib/libmd-wallpaper-window.so ../viewers/launch.sh window/dist/
 	$(call md_done,md-wallpaper built)
+
+aerogel-build: | _md-banner
+ifneq ($(SKIP_AEROGEL_BUILD),1)
+	$(call md_step,Runtime,aerogel)
+	$(Q)cd $(AEROGEL_SRC) && $(ZIG) build runtime -Doptimize=$(if $(filter 1,$(PRODUCTION)),ReleaseSafe,Debug)
+endif
 
 # Shows compile errors as you save, in milliseconds. Does not update zig-out: run make build for that.
 watch: | _md-banner
 	$(call md_step,Watch,zig build check --watch -fincremental)
 	$(Q)$(ZIG) build check --watch -fincremental
 
-test: build | _md-banner
-	$(call md_step,Test,zig build test)
+test: build aerogel-build | _md-banner
+	$(call md_step,Test,zig build test && window/test.py)
 	$(Q)$(ZIG) build test
+	$(Q)cd window && bun run typecheck
+	$(Q)AEROGEL_DAEMON="$(DAEMON)" $(PYTHON) window/test.py
 	$(call md_done,md-wallpaper tests passed)
 
 # Over the current wallpaper, in the background until `make stop`. Replaces one already running.
@@ -48,18 +64,23 @@ stop: | _md-banner
 	@pkill '^md-wallpaper' || true
 	$(call md_done,md-wallpaper stopped)
 
-install: build | _md-banner
+install: build aerogel-build | _md-banner
 	$(call md_step,Install,$(call md_tilde,$(BINDIR)/md-wallpaper))
-	$(Q)install -Dm755 -t $(BINDIR) $(BIN)
+	$(Q)install -Dm755 -t $(BINDIR) $(BIN) "$(DAEMON)" "$(PROXY)"
+	$(Q)install -d "$(APP_DIR)"
+	$(Q)cp -R window/dist/. "$(APP_DIR)/"
 	$(Q)install -Dm644 -t $(SHARE)/applications md-wallpaper.desktop
+	$(Q)install -Dm644 window/public/icon.svg "$(SHARE)/icons/hicolor/scalable/apps/md-wallpaper.svg"
+	$(Q)"$(APP_DIR)/launch.sh" md-wallpaper --remove-shortcuts "$(SHARE)"
 	$(call md_done,md-wallpaper installed)
 
 uninstall: | _md-banner
 	$(call md_step,Uninstall,$(call md_tilde,$(BINDIR)/md-wallpaper))
-	$(Q)rm -f $(BINDIR)/md-wallpaper $(SHARE)/applications/md-wallpaper.desktop
+	$(Q)rm -f $(BINDIR)/md-wallpaper $(SHARE)/applications/md-wallpaper.desktop "$(SHARE)/icons/hicolor/scalable/apps/md-wallpaper.svg"
+	$(Q)rm -rf -- "$(APP_DIR)"
 	$(call md_done,md-wallpaper uninstalled)
 
 clean: | _md-banner
-	$(call md_step,Clean,zig-out .zig-cache)
-	$(Q)rm -rf zig-out .zig-cache
+	$(call md_step,Clean,zig-out .zig-cache window/dist)
+	$(Q)rm -rf zig-out .zig-cache window/dist
 	$(call md_done,md-wallpaper cleaned)

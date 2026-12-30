@@ -337,7 +337,8 @@ pub fn includeApplication(entry: Entry) bool {
     // Chromium can regenerate its shortcuts after the installer has run.
     // These viewers need their own Exec commands to load the app in Aerogel.
     if ((std.mem.eql(u8, name, "Font Viewer") or std.mem.eql(u8, name, "md-image-viewer") or
-        std.mem.eql(u8, name, "md-pdf") or std.mem.eql(u8, name, "Screen Recorder")) and
+        std.mem.eql(u8, name, "md-pdf") or std.mem.eql(u8, name, "Screen Recorder") or
+        std.mem.eql(u8, name, "Wallpaper")) and
         std.mem.startsWith(u8, id, "chrome-") and
         std.mem.indexOf(u8, exec, "/aerogel/daemon-browser ") != null and
         std.mem.indexOf(u8, exec, " --app-id=") != null) return false;

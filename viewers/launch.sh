@@ -10,6 +10,7 @@ remove_shortcuts() {
         md-image-viewer) title=md-image-viewer ;;
         md-pdf) title=md-pdf ;;
         md-record) title="Screen Recorder" ;;
+        md-wallpaper) title=Wallpaper ;;
         *) return 0 ;;
     esac
     for entry in "$1"/applications/chrome-*-Default.desktop; do
@@ -21,6 +22,7 @@ remove_shortcuts() {
 }
 
 name=${0##*/}
+[ "$name" != md-wallpaper ] || name=md-image-viewer # legacy image viewer launcher
 # The checkout uses the same script under its source filename.
 if [ "$name" = launch.sh ]; then
     name=$1
@@ -32,8 +34,7 @@ if [ "$name" = launch.sh ]; then
 fi
 
 case "$name" in
-    md-wallpaper) name=md-image-viewer ;; # legacy image viewer launcher
-    md-pdf|md-image-viewer|md-font|md-record) ;;
+    md-pdf|md-image-viewer|md-font|md-record|md-wallpaper) ;;
     *) printf 'Unknown viewer: %s\n' "$name" >&2; exit 2 ;;
 esac
 
@@ -46,6 +47,7 @@ fi
 
 # It saves there without asking. Aerogel needs the folders to exist.
 [ "$name" != md-record ] || mkdir -p "$HOME/Videos" "$HOME/Pictures/Screenshots"
+[ "$name" != md-wallpaper ] || mkdir -p "$HOME/.local/share/aerogel/md-wallpaper" "$HOME/Pictures/Wallpapers"
 
 # The screenshot actions in md-record.desktop. niri takes, saves and copies them, and shows a notification.
 case "$name ${1:-}" in "md-record --screenshot"*)

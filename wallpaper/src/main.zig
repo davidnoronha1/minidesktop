@@ -158,6 +158,8 @@ const App = struct {
     /// With --live: changes to the files it came from, and the signal to become still.
     changes: linux.fd_t = -1,
     signals: linux.fd_t = -1,
+    /// With --wait: closed to tell the process that waits that it can return. See waitForPicture.
+    waiting: linux.fd_t = -1,
     /// The one started to show a change, which ends this one unless it fails.
     successor: linux.pid_t = 0,
 
@@ -183,6 +185,15 @@ const App = struct {
                 const arena = app.wall_memory.allocator();
                 try std.Io.Dir.cwd().createDirPath(app.instance.io, app.instance.folder);
                 try (try app.getWall()).write(arena, app.instance.io, app.instance.current);
+            }
+            if (app.waiting >= 0) {
+                // Its file is only for handing over what to draw. From here on that's current.wall.
+                app.args = .{
+                    .all = if (app.args.live) &[_:null]?[*:0]const u8{ "md-wallpaper", "--live" } else &[_:null]?[*:0]const u8{"md-wallpaper"},
+                    .live = app.args.live,
+                };
+                detach(app.waiting);
+                app.waiting = -1;
             }
             if (app.args.live) try app.watch();
             priority.drop();
@@ -818,6 +829,12 @@ const Args = struct {
     save: ?[:0]const u8 = null,
     live: bool = false,
     stats: bool = false,
+    /// Return once it shows, or with what went wrong. For programs that start it.
+    wait: bool = false,
+    /// Instead of showing one: end the one that runs, print which runs, or open the window to choose one.
+    stop: bool = false,
+    status: bool = false,
+    window: bool = false,
     /// Says what to draw. Otherwise that's current.wall.
     chosen: bool = false,
 
@@ -827,7 +844,7 @@ const Args = struct {
         var i: usize = 1;
         next: while (i < all.len) : (i += 1) {
             const arg = std.mem.span(all[i]);
-            inline for (.{ "live", "stats" }) |name| if (std.mem.eql(u8, arg, "--" ++ name)) {
+            inline for (.{ "live", "stats", "wait", "stop", "status", "window" }) |name| if (std.mem.eql(u8, arg, "--" ++ name)) {
                 @field(args, name) = true;
                 continue :next;
             };
@@ -887,7 +904,7 @@ const Args = struct {
 };
 
 fn usage() u8 {
-    std.debug.print("Usage: md-wallpaper [FILE.wall] [--live] [--stats] [--shader FILE.frag] [--image FILE.ppm] [--save FILE.wall]", .{});
+    std.debug.print("Usage: md-wallpaper --window | --stop | --status | [FILE.wall] [--live] [--wait] [--stats] [--shader FILE.frag] [--image FILE.ppm] [--save FILE.wall]", .{});
     inline for (@typeInfo(Options).@"struct".field_names) |name| {
         const T = @FieldType(Options, name);
         std.debug.print(" [--{s} ", .{name});
@@ -916,6 +933,17 @@ fn show(init: std.process.Init.Minimal, args: Args) !u8 {
     const display = init.environ.getPosix("WAYLAND_DISPLAY") orelse "wayland-0";
     const instance: Instance = try .init(paths.allocator(), threaded.io(), init.environ, runtime_dir, display);
 
+    if (args.window) return openWindow(paths.allocator(), instance);
+    if (args.stop) {
+        if (instance.other()) |other| _ = linux.kill(other.pid, .TERM);
+        return 0;
+    }
+    if (args.status) {
+        const status: []const u8 = if (instance.other()) |other| (if (other.live) "live\n" else "still\n") else "none\n";
+        _ = linux.write(1, status.ptr, status.len);
+        return 0;
+    }
+
     if (!args.chosen and !args.live and args.save == null) if (instance.other()) |other| if (other.live) {
         // It knows what is on the screen now, and starts a still one with that.
         _ = linux.kill(other.pid, .USR1);
@@ -933,6 +961,7 @@ fn show(init: std.process.Init.Minimal, args: Args) !u8 {
     }
 
     // After the arguments, whose errors belong in the foreground.
+    const waiting = if (args.wait) try waitForPicture() else -1;
     priority.leaveSession();
     const client = wayland.Client.connect(alloc, runtime_dir, display) catch |err| {
         std.log.err("no Wayland compositor at {s}: {t}", .{ display, err });
@@ -949,6 +978,7 @@ fn show(init: std.process.Init.Minimal, args: Args) !u8 {
         .options = options,
         .stats = if (args.stats) .start() else null,
         .instance = instance,
+        .waiting = waiting,
         .wall = wall,
         .hash = try wall.hash(memory.allocator()),
         .draws_shader = wall.source() != null,
@@ -957,4 +987,58 @@ fn show(init: std.process.Init.Minimal, args: Args) !u8 {
         .wall_memory = memory,
     };
     try app.run();
+}
+
+/// Goes on in a child process, and returns there what to `detach` once the picture shows. This process
+/// ends then, or when the child does.
+fn waitForPicture() !linux.fd_t {
+    var ends: [2]linux.fd_t = undefined;
+    if (linux.errno(linux.pipe2(&ends, .{ .CLOEXEC = true })) != .SUCCESS) return error.NoPipe;
+    const child = linux.fork();
+    if (linux.errno(child) != .SUCCESS) return error.OutOfMemory;
+    if (child == 0) {
+        _ = linux.close(ends[0]);
+        return ends[1];
+    }
+    _ = linux.close(ends[1]);
+    var poll = [_]linux.pollfd{.{ .fd = ends[0], .events = linux.POLL.IN, .revents = 0 }};
+    const limit = 20 * std.time.ms_per_s;
+    while (true) switch (linux.errno(linux.poll(&poll, poll.len, limit))) {
+        .INTR => continue,
+        else => break,
+    };
+    var shown: [1]u8 = undefined;
+    if (poll[0].revents == 0) {
+        std.log.err("no picture after 20 seconds", .{});
+        _ = linux.kill(@intCast(child), .KILL);
+    } else if (linux.read(ends[0], &shown, 1) == 1) linux.exit_group(0);
+    linux.exit_group(1);
+}
+
+/// Lets go of the program that started this one, which may read the output until its end.
+fn detach(waiting: linux.fd_t) void {
+    const nowhere = linux.open("/dev/null", .{ .ACCMODE = .RDWR }, 0);
+    if (linux.errno(nowhere) == .SUCCESS) {
+        for (0..3) |fd| _ = linux.dup2(@intCast(nowhere), @intCast(fd));
+        if (nowhere > 2) _ = linux.close(@intCast(nowhere));
+    }
+    _ = linux.write(waiting, "1", 1);
+    _ = linux.close(waiting);
+}
+
+/// The window is a web page in window/, installed beside this program. It draws nothing itself: what is
+/// chosen there is shown by starting this program.
+fn openWindow(arena: std.mem.Allocator, instance: Instance) !u8 {
+    const bin = std.fs.path.dirname(instance.program) orelse return error.NoProgramFolder;
+    const page = try std.fs.path.resolve(arena, &.{ bin, "../share/md-wallpaper" });
+    const print = std.fmt.allocPrintSentinel;
+    const args = [_:null]?[*:0]const u8{
+        "env",
+        try print(arena, "MD_VIEWER_APP_DIR={s}", .{page}, 0),
+        try print(arena, "AEROGEL={s}/aerogel-prod", .{bin}, 0),
+        try print(arena, "{s}/launch.sh", .{page}, 0),
+        "md-wallpaper",
+    };
+    _ = linux.execve("/usr/bin/env", &args, instance.environment);
+    return error.NoEnv;
 }
