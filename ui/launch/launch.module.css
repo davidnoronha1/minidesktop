@@ -1,4 +1,5 @@
-.panel {
+/* Before the class names, to win over bits/SpotlightCard.css. That draws the border. */
+div.panel {
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -7,12 +8,14 @@
   margin-inline: auto;
   box-sizing: border-box;
   background: color-mix(in srgb, var(--md-panel) 96%, var(--md-canvas));
-  border: 1px solid color-mix(in srgb, var(--md-line) 82%, transparent);
+  padding: 0;
   border-radius: 14px;
   box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 6%, transparent);
   overflow: hidden;
 }
-.panelWide {
+/* The spotlight's lit edge took more CPU than the light, for little to see. */
+.panel > :global(.spotlight-card__edge) { display: none; }
+div.panelWide {
   max-width: 1040px;
   height: 100vh;
 }
@@ -321,6 +324,19 @@
   color: var(--md-text);
   text-align: left;
   overflow: hidden;
+}
+/* Over bits/StarBorder.css. Its light shows in the padding, in place of the border. */
+div.thinking {
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  padding: 1.5px;
+  border: 0;
+  font-weight: inherit;
+  line-height: inherit;
+  background: color-mix(in srgb, var(--md-canvas) 30%, var(--md-panel));
+  color: var(--md-text);
 }
 .aiHeader {
   display: flex;
