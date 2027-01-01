@@ -4,6 +4,9 @@ One input for launching applications, math and web searches, for [minidesktop](.
 opens, does what you choose and exits, so it uses no memory while closed. Started again while it is
 open, it closes.
 
+![md-launch listing applications before anything is typed (sample applications).](../docs/screenshots/launch.png)
+*md-launch listing applications before anything is typed (sample applications).*
+
 | Type | Get |
 |---|---|
 | `fire` | applications by name, kind or keyword; the most used first |

@@ -4,6 +4,9 @@ A native Zig lock screen for a single-seat niri session. It draws the clock,
 date, Caps Lock warning and password field over [procedural contours](draw.zig). The
 bar launches `md-lock -f` directly. Neither swaylock nor a browser is involved.
 
+![md-lock, drawn off-screen by `make preview`.](../docs/screenshots/lock.png)
+*md-lock, drawn off-screen by `make preview`.*
+
 ## Build and try it
 
 Use Zig 0.17.1, a C compiler, Linux-PAM, libxkbcommon, Cairo and FreeType

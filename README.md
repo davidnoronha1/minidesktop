@@ -27,6 +27,22 @@ See [VISION.md](VISION.md) for the design principles and non-goals.
 | `md-wallpaper` | Game of Life, flowers or a custom GLSL shader as the wallpaper | [wallpaper/](wallpaper/README.md) |
 | `md-lock` | Native Wayland session lock (`ext-session-lock-v1`) with a separate PAM worker | [lock/](lock/README.md) |
 
+## Screenshots
+
+All of the content (applications, files, images, fonts, the PDF and the chat answer) is sample data. `md-archive` has no window of its own: it mounts an archive and opens it in Thunar.
+
+![md-bar](docs/screenshots/bar.png)
+`md-bar`, the top panel
+
+| | |
+|---|---|
+| ![md-launch, listing applications](docs/screenshots/launch.png)<br>`md-launch`, listing applications | ![md-dialog --forms](docs/screenshots/dialog.png)<br>`md-dialog --forms` |
+| ![md-pdf with its tools open](docs/screenshots/pdf.png)<br>`md-pdf` with its tools open | ![md-image-viewer, a folder's library](docs/screenshots/image-viewer.png)<br>`md-image-viewer`, a folder's library |
+| ![md-image-viewer, wallpaper layouts](docs/screenshots/image-viewer-layouts.png)<br>`md-image-viewer`, wallpaper layouts | ![md-font, opened font files](docs/screenshots/font.png)<br>`md-font`, opened font files |
+| ![md-font, one family](docs/screenshots/font-specimen.png)<br>`md-font`, one family | ![md-chat, a streamed answer](docs/screenshots/chat.png)<br>`md-chat`, a streamed answer |
+| ![md-record, selecting part of a source](docs/screenshots/record.png)<br>`md-record`, selecting part of a source | ![md-wallpaper's window, editing a shader](docs/screenshots/wallpaper.png)<br>`md-wallpaper`'s window, editing a shader |
+| ![md-lock](docs/screenshots/lock.png)<br>`md-lock` |  |
+
 Shared code lives in [`md-shared/`](md-shared/) (Zig modules and UI helpers, see
 [CAPABILITIES.md](CAPABILITIES.md)), [`ui/`](ui/README.md) (desktop theme and per-app styles),
 [`viewers/`](viewers/) (launcher and install rules shared by the viewers) and [`tests/`](tests/)

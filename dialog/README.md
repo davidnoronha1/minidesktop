@@ -3,6 +3,12 @@
 Minimal zenity-compatible dialog tool for [minidesktop](../VISION.md). The dialogs are HTML pages
 in a window of the shared [aerogel daemon](../aerogel/docs/daemon.md); the program is Zig 0.17.1.
 
+![A `--forms` dialog.](../docs/screenshots/dialog.png)
+*A `--forms` dialog.*
+
+![A `--progress` dialog fed from stdin.](../docs/screenshots/dialog-progress.png)
+*A `--progress` dialog fed from stdin.*
+
 ## Supported subset
 
 Common options (accepted before or after the mode flag, in `--opt value` or `--opt=value` form):

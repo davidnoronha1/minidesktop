@@ -3,6 +3,9 @@
 Conway's Game of Life, a garden of flowers, an image or a GLSL shader of your own as the desktop
 wallpaper. Still by default, for as little memory as possible, or moving with `--live`. One binary.
 
+![md-wallpaper's window, editing a live shader.](../docs/screenshots/wallpaper.png)
+*md-wallpaper's window, editing a live shader.*
+
 ```sh
 make run        # over the current wallpaper, in the background; STATS=1 prints what it costs
 make run LIVE=1 # moving

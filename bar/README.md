@@ -4,6 +4,9 @@ A waybar replacement for minidesktop: a Zig 0.17.1 host using `aerogel` and
 `md-layer-proxy` to display a full-width, 35px-tall top layer-shell panel
 rendered with Preact, signals and Radix Themes.
 
+![md-bar with four workspaces, the windows of the current one, and system readouts (sample data).](../docs/screenshots/bar.png)
+*md-bar with four workspaces, the windows of the current one, and system readouts (sample data).*
+
 ## Changing it
 
 `src/main.zig` only opens the window. Everything the page shows or does is one of the
