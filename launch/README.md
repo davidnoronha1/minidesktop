@@ -7,6 +7,10 @@ open, it closes.
 ![md-launch listing applications before anything is typed (sample applications).](../docs/screenshots/launch.png)
 *md-launch listing applications before anything is typed (sample applications).*
 
+![Asking md-launch for an integral, then converting 2 lb to kg](docs/ask.gif)
+
+![md-launch finding a file by name and previewing it](docs/files.png)
+
 | Type | Get |
 |---|---|
 | `fire` | applications by name, kind or keyword; the most used first |

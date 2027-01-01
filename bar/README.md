@@ -7,6 +7,8 @@ rendered with Preact, signals and Radix Themes.
 ![md-bar with four workspaces, the windows of the current one, and system readouts (sample data).](../docs/screenshots/bar.png)
 *md-bar with four workspaces, the windows of the current one, and system readouts (sample data).*
 
+![Hovering the bar's readouts opens the CPU, memory, VRAM, Bluetooth, sound, brightness and battery panels](docs/panels.gif)
+
 ## Changing it
 
 `src/main.zig` only opens the window. Everything the page shows or does is one of the
@@ -32,6 +34,8 @@ To start it with niri: `spawn-at-startup "md-bar" "--ui" "/path/to/minidesktop/b
 Triple-click the time to open Dino Run. Click anywhere on the bar or press Space or ↑ to
 start, jump over cacti or retry. Escape or right-click returns to the bar. Triple-click the date
 for Rainbow Cat.
+
+![The power menu, Rainbow Cat and Dino Run in the bar](docs/power-and-games.gif)
 
 ## Power menu
 

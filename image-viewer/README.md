@@ -5,6 +5,8 @@ Images fill the viewer with Library and Tools in its toolbar. **Tools** shows na
 ![The library of a folder of generated sample images.](../docs/screenshots/image-viewer.png)
 *The library of a folder of generated sample images.*
 
+![An old map open in md-image-viewer, with Wallpaper layouts in the toolbar.](../docs/screenshots/image-viewer-map.png)
+
 A [minidesktop](../VISION.md) image viewer that also shows how a picture looks as a wallpaper in each layout: fill, fit, stretch, center, tile and solid colour. It opens in the shared Aerogel daemon. It never changes your wallpaper, and the only file it writes is a crop you choose to save.
 
 ## Usage

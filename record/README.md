@@ -8,6 +8,8 @@ without opening this window.
 ![md-record with a part of the source selected; the source here is a still sample image, not a real desktop.](../docs/screenshots/record.png)
 *md-record with a part of the source selected; the source here is a still sample image, not a real desktop.*
 
+![md-record ready to record the whole screen, with its format, codec, frame rate, bit rate and delay.](../docs/screenshots/record-window.png)
+
 1. **Choose screen or window…** opens the desktop's own picker.
 2. Drag over the preview to capture only that part. Click it to go back to all of it.
 3. Pick the file type, codec, frame rate and bit rate. Only what the browser can record is listed, and
