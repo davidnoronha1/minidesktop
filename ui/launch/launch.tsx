@@ -246,8 +246,8 @@ function type(text: string, fromUser = false) {
 
 let busy = false;
 
-/** Runs an action of the selected row, or of `row`. */
-async function run(index: number, row?: Row) {
+/** Runs an action of the selected row, or of `row`: the one for Enter, Ctrl+Enter or a right click. */
+async function run(index: number | "menu", row?: Row) {
   if (busy) return;
   busy = true;
   try {
@@ -257,7 +257,7 @@ async function run(index: number, row?: Row) {
       await copyAiAndClose();
       return;
     }
-    const action = row?.actions[index];
+    const action = index === "menu" ? row?.menu : row?.actions[index];
     if (!action) return;
     const next = await action.run();
     if (next) type(next.input);
@@ -381,6 +381,10 @@ function ResultRow({ row, id }: { row: Row; id: string }) {
       // Keeps the keyboard in the box.
       onPointerDown={(e) => e.preventDefault()}
       onClick={() => run(0, row)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        if (row.menu) void run("menu", row);
+      }}
     >
       <span class={styles.icon}>{row.icon ?? row.mode.icon}</span>
       <span class={styles.rowText}>

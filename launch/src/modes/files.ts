@@ -150,7 +150,7 @@ export const files = defineMode({
   name: "Files",
   icon: modeIcons.files,
   prefix: "@f ",
-  needs: ["fs_search", "files.open", "files.thumbs"],
+  needs: ["fs_search", "files.open", "files.reveal", "files.thumbs"],
   claim: (input) => {
     const q = input.trim();
     if (!q) return null;
@@ -192,6 +192,7 @@ export const files = defineMode({
             run: () => copyOrThrow(file.path),
           },
         ],
+        menu: { label: "Show in folder", run: () => host("files.reveal", { path: file.path }) },
       };
     });
   },

@@ -33,6 +33,8 @@ export interface Item {
   score: number;
   /** For Enter, then for Ctrl+Enter. */
   actions: [] | [Action, Action?];
+  /** For a right click. */
+  menu?: Action;
 }
 
 /** Puts the items of all modes in one order: answers, then matches by their mode's `rank`, then fallbacks. */

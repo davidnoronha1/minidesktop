@@ -5,6 +5,11 @@ const desktop = @import("desktop_actions.zig");
 const thumbnails = @import("thumbnails.zig");
 const Allocator = std.mem.Allocator;
 
+/// What may stand for itself in the path of a URI. A comma would separate items of dbus-send's array.
+fn isUriPathChar(ch: u8) bool {
+    return std.ascii.isAlphanumeric(ch) or std.mem.indexOfScalar(u8, "-._~/!$&'()*+;=:@", ch) != null;
+}
+
 pub const Files = struct {
     roots: []const ag.builtin_fs.Root,
     paths: []const []const u8 = &.{},
@@ -40,6 +45,25 @@ pub const Files = struct {
         self.cache = if (std.fs.path.isAbsolute(cache)) try std.fs.path.join(a, &.{ cache, "thumbnails" }) else if (home) |h| try std.fs.path.join(a, &.{ h, ".cache", "thumbnails" }) else null;
     }
 
+    /// Asks the session's file manager to open the folder of `path` with it selected, through the
+    /// freedesktop FileManager1 interface, which Thunar, Nautilus, Dolphin and others implement. False if
+    /// none answers. dbus-send comes with D-Bus, and keeps libdbus out of the programs that only open files.
+    fn showItem(self: *Files, a: Allocator, path: []const u8) bool {
+        var uri: std.Io.Writer.Allocating = .init(a);
+        uri.writer.writeAll("array:string:file://") catch return false;
+        std.Uri.Component.percentEncode(&uri.writer, path, isUriPathChar) catch return false;
+        const result = std.process.run(a, self.io, .{
+            .argv = &.{
+                "dbus-send",                          "--session",                        "--print-reply", "--reply-timeout=3000",
+                "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems",
+                uri.written(),                        "string:",
+            },
+            .stdout_limit = .limited(4096),
+            .stderr_limit = .limited(4096),
+        }) catch return false;
+        return result.term == .exited and result.term.exited == 0;
+    }
+
     pub fn stop(self: *Files) void {
         self.storage.deinit();
     }
@@ -68,6 +92,8 @@ pub const Files = struct {
         switch (cmd) {
             .open, .reveal => |req| {
                 const target = try self.verify(a, req.path);
+                if (cmd == .reveal and self.showItem(a, target.path)) return .{ .text = "null" };
+                // Without a file manager that can select it: its folder.
                 const path = if (cmd == .reveal and !std.mem.eql(u8, target.path, target.root))
                     std.fs.path.dirname(target.path) orelse return error.InvalidPath
                 else

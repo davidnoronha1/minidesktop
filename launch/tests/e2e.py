@@ -55,7 +55,7 @@ def set_up_programs():
     config = Path(env["HOME"]) / ".config/md-chat"
     config.mkdir(parents=True)
     env.pop("NVIDIA_API_KEY", None)
-    for name in ("xdg-open", "fake-editor", "foot"):
+    for name in ("xdg-open", "fake-editor", "foot", "dbus-send"):
         (programs / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {STARTED}\n')
         (programs / name).chmod(0o755)
     image = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg==")
@@ -279,6 +279,15 @@ def file_search():
     (home / "a/zzq-my-report.pdf").unlink()
     p.key("Escape", 27)
     p.exits("file search")
+
+    (home / "a/zzq shown me.txt").write_text("x")
+    p = Launch()
+    p.type("@f zzq shown")
+    p.expect("a file to show", f"{names}.length", 1)
+    p.js("[...document.querySelectorAll('[role=option]')].find(e => e.textContent.includes('zzq shown')).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))")
+    p.exits("a right click shows it in the file manager", "dbus-send --session --print-reply --reply-timeout=3000 --dest=org.freedesktop.FileManager1 "
+            f"/org/freedesktop/FileManager1 org.freedesktop.FileManager1.ShowItems array:string:file://{home.resolve()}/a/zzq%20shown%20me.txt string:")
+    (home / "a/zzq shown me.txt").unlink()
 
     (home / "a/zzq-later.txt").write_text("x")
     with socket.socket(socket.AF_UNIX) as daemon:
