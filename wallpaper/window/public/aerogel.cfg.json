@@ -7,7 +7,7 @@
   "loadLibrary": ["./libmd-wallpaper-window.so"],
   "launch": { "requireDaemon": true, "preferLayerProxy": true },
   "permissions": {
-    "functions": ["wallpaper", "fs_roots", "fs_stat", "fs_list", "fs_save_as", "fs_open", "fs_revoke"],
+    "functions": ["wallpaper", "preview", "fs_roots", "fs_stat", "fs_list", "fs_save_as", "fs_open", "fs_revoke"],
     "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self' data:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none';"
   },
   "builtinFs": {

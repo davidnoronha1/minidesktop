@@ -20,6 +20,8 @@ current: [:0]const u8,
 running: []const u8,
 /// Where a live one takes edits. See Edit.zig.
 socket: []const u8,
+/// Where the window's preview draws. See Preview.zig.
+preview: []const u8,
 
 pub const Other = struct { pid: linux.pid_t, live: bool };
 
@@ -42,6 +44,7 @@ pub fn init(arena: std.mem.Allocator, io: Io, environ: std.process.Environ, runt
         .current = try std.fmt.allocPrintSentinel(arena, "{s}/current.wall", .{folder}, 0),
         .running = try std.fmt.allocPrint(arena, "{s}/{s}-{s}", .{ runtime_dir, name, std.fs.path.basename(display) }),
         .socket = try std.fmt.allocPrint(arena, "{s}/{s}-{s}.sock", .{ runtime_dir, name, std.fs.path.basename(display) }),
+        .preview = try std.fmt.allocPrint(arena, "{s}/{s}-preview.sock", .{ runtime_dir, name }),
     };
 }
 

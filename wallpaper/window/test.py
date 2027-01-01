@@ -18,14 +18,34 @@ bin = daemon.tmp / "install/bin"
 log = daemon.tmp / "calls"
 real = os.environ.get("MD_WALLPAPER")
 
+# Draws any shader with a main function: each picture is of one color, the frame's number in red.
+FAKE_PREVIEW = f"""
+import json, os, socket, struct
+path = os.environ["XDG_RUNTIME_DIR"] + "/md-wallpaper-preview.sock"
+if os.path.exists(path): os.unlink(path)
+server = socket.socket(socket.AF_UNIX); server.bind(path); server.listen(4); server.settimeout(15)
+while True:
+    try: conn, _ = server.accept()
+    except socket.timeout: break
+    data = b""
+    while (chunk := conn.recv(1 << 20)): data += chunk
+    length, = struct.unpack("<I", data[:4]); request = json.loads(data[4:4 + length])
+    open({str(log)!r}, "a").write("--preview " + request["shader"][-40:].replace("\\n", " ") + "\\n")
+    if "main" not in request["shader"]: conn.sendall(b"\\1" + b"0:2(1): error: no main")
+    else: conn.sendall(b"\\0" + bytes([request["frame"] % 256, 128, 64, 255]) * (request["width"] * request["height"]))
+    conn.close()
+"""
+
 # Shows any shader with a main function.
 FAKE = f"""#!{sys.executable}
-import json, shutil, sys, tarfile
+import json, os, shutil, sys, tarfile
 from pathlib import Path
 args = sys.argv[1:]
 open({str(log)!r}, "a").write(" ".join(args) + "\\n")
 state, current = Path({str(daemon.tmp / "state")!r}), Path({str(daemon.tmp / "data/aerogel/md-wallpaper/current.wall")!r})
-if args == ["--status"]: print(state.read_text() if state.exists() else "none")
+if args == ["--window"]: os.execv({str(bin / "window")!r}, [{str(bin / "window")!r}, "--window"])
+elif args == ["--preview"]: exec({FAKE_PREVIEW!r})
+elif args == ["--status"]: print(state.read_text() if state.exists() else "none")
 elif args == ["--stop"]: state.unlink(missing_ok=True)
 elif args[0] == "--edit":
     if not state.exists() or state.read_text() != "live": sys.exit(3)
@@ -47,9 +67,7 @@ def window():
     # aerogel.cfg.json has the usual folder, and md-wallpaper takes $XDG_DATA_HOME.
     (daemon.tmp / "home/.local").mkdir()
     (daemon.tmp / "home/.local/share").symlink_to(daemon.tmp / "data")
-    # On a busy computer aerogel gives up on the browser before it has started.
-    daemon.wait_until(lambda: subprocess.run([bin / "md-wallpaper", "--window"], env=daemon.env, timeout=25,
-                                             stderr=subprocess.DEVNULL).returncode == 0, "the window to open", 40)
+    # Before the window opens, which asks for a preview of Life at once.
     program = bin / "md-wallpaper"
     program.rename(bin / "window")
     if real:
@@ -57,6 +75,9 @@ def window():
     else:
         program.write_text(FAKE)
         program.chmod(0o755)
+    # On a busy computer aerogel gives up on the browser before it has started.
+    daemon.wait_until(lambda: subprocess.run([bin / "md-wallpaper", "--window"], env=daemon.env, timeout=25,
+                                             stderr=subprocess.DEVNULL).returncode == 0, "the window to open", 40)
     page = daemon.Page()
     page.attach("//md-wallpaper.localhost:")
     page.wait("document.querySelector('[role=option]')", "the list")
@@ -94,6 +115,32 @@ def window():
             area.dispatchEvent(new InputEvent('input', {{ bubbles: true }})); }})()""")
 
     daemon.check("opening it changes nothing", not current.exists() and status() == "none")
+    click("New shader")
+    page.wait("document.getElementById('preview')?.getContext('2d').getImageData(0, 0, 1, 1).data[1] === 128", "a preview of the shader")
+    daemon.check("the preview is in the shape of the screen", page.js("(() => { const c = document.getElementById('preview'); return Math.abs(c.width / c.height - screen.width / screen.height) < 0.02; })()"))
+    page.wait("document.getElementById('preview').getContext('2d').getImageData(0, 0, 1, 1).data[0] > 1", "a preview that moves")
+    hook(page, "preview")
+    type_shader("#version 300 es\nbroken")
+    page.wait("document.getElementById('problem').textContent.includes('0:2')", "the preview says what is wrong")
+    daemon.check("Apply waits for one that compiles", page.js("document.getElementById('apply').disabled"))
+    type_shader(page.js("document.querySelector('textarea').value").replace("broken", "void main() {}"))
+    page.wait("!document.getElementById('apply').disabled", "Apply")
+    daemon.check("nothing on the desktop until Apply", not current.exists() and status() == "none" and "--wait" not in log.read_text())
+    click("Apply")
+    shown(lambda _, files: b"void main() {}" in files.get("shader.frag", b""), "Apply puts it on the desktop")
+    daemon.wait_until(lambda: status() == "live", "a live one, as the editor turns that on")
+    daemon.check("as a live one, as the editor turns that on", True)
+    page.wait("document.getElementById('apply').disabled", "nothing left to apply")
+    mode("Still")
+    page.wait("!document.getElementById('apply').disabled", "the mode waits for Apply too")
+    daemon.check("the mode is still live until then", status() == "live")
+    mode("Live")
+
+    page.js("document.getElementById('apply-live').click()")
+    page.wait("!document.getElementById('apply')", "Apply live")
+    mode("Still")
+    daemon.wait_until(lambda: status() == "still", "Still at once, with Apply live")
+    daemon.check("Still at once, with Apply live", True)
     click("Flowers")
     shown(lambda options, _: options["preset"] == "flowers" and options["seed"] > 0, "choosing Flowers shows them")
     page.wait("document.getElementById('command').textContent.startsWith('md-wallpaper --preset flowers --seed ')", "their command")

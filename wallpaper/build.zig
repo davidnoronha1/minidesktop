@@ -29,6 +29,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
     });
     window.addAnonymousImport("aerogel", .{ .root_source_file = aerogel.path("runtime/aerogel.zig") });
+    window.addAnonymousImport("socket", .{ .root_source_file = b.path("src/socket.zig") });
     b.installArtifact(b.addLibrary(.{ .name = "md-wallpaper-window", .root_module = window, .linkage = .dynamic }));
 
     // Compiles without writing a binary, for `make watch`. Its own artifact: the installed one would

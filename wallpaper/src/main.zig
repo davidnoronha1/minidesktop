@@ -15,6 +15,7 @@ const Flowers = @import("Flowers.zig");
 const Instance = @import("Instance.zig");
 const Options = @import("Options.zig");
 const Picture = @import("Picture.zig");
+const Preview = @import("Preview.zig");
 const Shader = @import("Shader.zig");
 const Wall = @import("Wall.zig");
 
@@ -885,6 +886,8 @@ const Args = struct {
     stop: bool = false,
     status: bool = false,
     window: bool = false,
+    /// Draw pictures for the window, as Preview.zig says, instead of a wallpaper.
+    preview: bool = false,
     /// Says what to draw. Otherwise that's current.wall.
     chosen: bool = false,
 
@@ -894,7 +897,7 @@ const Args = struct {
         var i: usize = 1;
         next: while (i < all.len) : (i += 1) {
             const arg = std.mem.span(all[i]);
-            inline for (.{ "live", "stats", "wait", "stop", "status", "window" }) |name| if (std.mem.eql(u8, arg, "--" ++ name)) {
+            inline for (.{ "live", "stats", "wait", "stop", "status", "window", "preview" }) |name| if (std.mem.eql(u8, arg, "--" ++ name)) {
                 @field(args, name) = true;
                 continue :next;
             };
@@ -954,7 +957,7 @@ const Args = struct {
 };
 
 fn usage() u8 {
-    std.debug.print("Usage: md-wallpaper --window | --stop | --status | --edit JSON | [FILE.wall] [--live] [--wait] [--stats] [--shader FILE.frag] [--image FILE.ppm] [--save FILE.wall]", .{});
+    std.debug.print("Usage: md-wallpaper --window | --stop | --status | --edit JSON | --preview | [FILE.wall] [--live] [--wait] [--stats] [--shader FILE.frag] [--image FILE.ppm] [--save FILE.wall]", .{});
     inline for (@typeInfo(Options).@"struct".field_names) |name| {
         const T = @FieldType(Options, name);
         std.debug.print(" [--{s} ", .{name});
@@ -984,6 +987,7 @@ fn show(init: std.process.Init.Minimal, args: Args) !u8 {
     const instance: Instance = try .init(paths.allocator(), threaded.io(), init.environ, runtime_dir, display);
 
     if (args.window) return openWindow(paths.allocator(), instance);
+    if (args.preview) return Preview.run(instance.preview);
     if (args.stop) {
         if (instance.other()) |other| _ = linux.kill(other.pid, .TERM);
         return 0;

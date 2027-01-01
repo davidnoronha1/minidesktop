@@ -127,6 +127,8 @@ pointer: c.GLint,
 hole: c.GLint,
 /// Reads back the last picture, or counts them.
 previous: bool,
+/// The texture of the wallpaper's image, or 0.
+image: c.GLuint = 0,
 moves: bool,
 
 pub const format = c.GBM_FORMAT_XRGB8888;
@@ -165,13 +167,18 @@ pub fn init(arena: std.mem.Allocator, source: [:0]const u8, image: ?Picture, dev
         return err;
     };
     // Also if this one doesn't look at it: the next one may.
-    if (image) |picture| {
-        // Beside `previous`, which is texture 0.
-        api.glActiveTexture(c.GL_TEXTURE1);
-        try upload(arena, picture);
-        api.glActiveTexture(c.GL_TEXTURE0);
-    }
+    if (image) |picture| try s.setImage(arena, picture);
     return s;
+}
+
+/// The wallpaper's image, in place of the one before.
+pub fn setImage(s: *Shader, arena: std.mem.Allocator, picture: Picture) !void {
+    // Beside `previous`, which is texture 0.
+    api.glActiveTexture(c.GL_TEXTURE1);
+    defer api.glActiveTexture(c.GL_TEXTURE0);
+    if (s.image != 0) api.glDeleteTextures(1, &s.image);
+    s.image = 0;
+    s.image = try upload(arena, picture);
 }
 
 /// Draws with this shader from now on. If it is wrong, goes on with the last.
@@ -216,7 +223,7 @@ fn compile(program: c.GLuint, kind: c.GLenum, source: [*c]const u8) !void {
     return error.ShaderDoesNotCompile;
 }
 
-fn upload(arena: std.mem.Allocator, picture: Picture) !void {
+fn upload(arena: std.mem.Allocator, picture: Picture) !c.GLuint {
     // OpenGL's first row is the lowest.
     const row = @as(usize, picture.width) * 3;
     const flipped = try arena.alloc(u8, picture.rgb.len);
@@ -231,6 +238,7 @@ fn upload(arena: std.mem.Allocator, picture: Picture) !void {
     api.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_MIN_FILTER, c.GL_LINEAR_MIPMAP_LINEAR);
     // So that an image larger than the screen doesn't flicker.
     api.glGenerateMipmap(c.GL_TEXTURE_2D);
+    return texture;
 }
 
 /// The memory of one picture.
@@ -321,20 +329,33 @@ pub fn draw(s: Shader, to: Texture, previous: ?Texture, in: Inputs) void {
 /// How long a moving shader has run when a still wallpaper shows it. Life starts as noise.
 const still_after = 10;
 
+/// Memory of the GPU's own, which the compositor can't show: for pictures that are read back.
+pub fn plainTexture(width: u32, height: u32) !Texture {
+    var t: Texture = .{ .bo = undefined, .modifier = 0, .planes = 0 };
+    api.glGenTextures(1, &t.texture);
+    api.glBindTexture(c.GL_TEXTURE_2D, t.texture);
+    api.glTexImage2D(c.GL_TEXTURE_2D, 0, c.GL_RGB8, @intCast(width), @intCast(height), 0, c.GL_RGB, c.GL_UNSIGNED_BYTE, null);
+    api.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_MIN_FILTER, c.GL_LINEAR);
+    api.glGenFramebuffers(1, &t.framebuffer);
+    api.glBindFramebuffer(c.GL_FRAMEBUFFER, t.framebuffer);
+    api.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, t.texture, 0);
+    if (api.glCheckFramebufferStatus(c.GL_FRAMEBUFFER) != c.GL_FRAMEBUFFER_COMPLETE) {
+        freePlain(t);
+        return error.OutOfGpuMemory;
+    }
+    return t;
+}
+
+/// One of `plainTexture`, which has no memory that the compositor shares.
+pub fn freePlain(t: Texture) void {
+    api.glDeleteFramebuffers(1, &t.framebuffer);
+    api.glDeleteTextures(1, &t.texture);
+}
+
 /// Draws a wallpaper that doesn't move into plain memory, without the compositor.
 pub fn drawStill(s: Shader, pixels: []u32, stride: u32, width: u32, height: u32, options: Options) !void {
     var textures: [2]Texture = undefined;
-    for (&textures) |*t| {
-        t.* = .{ .bo = undefined, .modifier = 0, .planes = 0 };
-        api.glGenTextures(1, &t.texture);
-        api.glBindTexture(c.GL_TEXTURE_2D, t.texture);
-        api.glTexImage2D(c.GL_TEXTURE_2D, 0, c.GL_RGB8, @intCast(width), @intCast(height), 0, c.GL_RGB, c.GL_UNSIGNED_BYTE, null);
-        api.glTexParameteri(c.GL_TEXTURE_2D, c.GL_TEXTURE_MIN_FILTER, c.GL_LINEAR);
-        api.glGenFramebuffers(1, &t.framebuffer);
-        api.glBindFramebuffer(c.GL_FRAMEBUFFER, t.framebuffer);
-        api.glFramebufferTexture2D(c.GL_FRAMEBUFFER, c.GL_COLOR_ATTACHMENT0, c.GL_TEXTURE_2D, t.texture, 0);
-        if (api.glCheckFramebufferStatus(c.GL_FRAMEBUFFER) != c.GL_FRAMEBUFFER_COMPLETE) return error.OutOfGpuMemory;
-    }
+    for (&textures) |*t| t.* = try plainTexture(width, height);
     const fps: u31 = if (options.fps == 0) 60 else options.fps;
     const last = still_after * fps;
     // Only one that builds on its earlier pictures needs them drawn.
@@ -349,6 +370,23 @@ pub fn drawStill(s: Shader, pixels: []u32, stride: u32, width: u32, height: u32,
         });
     }
     copy(textures[last % 2], pixels, stride, width, height);
+}
+
+/// Reads a picture back as a canvas in a browser has it: red, green, blue and an opaque alpha, a byte
+/// each, from the top left.
+pub fn readRgba(from: Texture, rgba: []u8, width: u32, height: u32) void {
+    api.glBindFramebuffer(c.GL_FRAMEBUFFER, from.framebuffer);
+    api.glPixelStorei(c.GL_PACK_ROW_LENGTH, 0);
+    api.glPixelStorei(c.GL_PACK_ALIGNMENT, 1);
+    api.glReadPixels(0, 0, @intCast(width), @intCast(height), c.GL_RGBA, c.GL_UNSIGNED_BYTE, rgba.ptr);
+    // What a shader writes to alpha doesn't show on the desktop either.
+    for (0..rgba.len / 4) |i| rgba[i * 4 + 3] = 255;
+    // It has the lowest row first.
+    const row = @as(usize, width) * 4;
+    for (0..height / 2) |y| {
+        const other = height - 1 - y;
+        for (rgba[y * row ..][0..row], rgba[other * row ..][0..row]) |*a, *b| std.mem.swap(u8, a, b);
+    }
 }
 
 /// Reads a picture back, as 0xRRGGBB from the top left.

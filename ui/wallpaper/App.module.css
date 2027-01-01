@@ -27,6 +27,16 @@
   border-radius: var(--radius-3);
 }
 
+/* The shape of the screen, which it sets in pixels. */
+.preview {
+  flex: none;
+  width: 320px;
+  max-width: 50%;
+  height: auto;
+  border-radius: var(--radius-3);
+  background: black;
+}
+
 .shader {
   display: flex;
   flex: 1;

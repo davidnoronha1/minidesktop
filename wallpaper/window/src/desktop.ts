@@ -53,6 +53,26 @@ export async function edit({ options, shader }: Wall): Promise<boolean> {
   return (await run("edit", JSON.stringify({ options, shader: shader ?? null }))) !== "start over";
 }
 
+export interface PreviewFrame {
+  shader: string;
+  width: number;
+  height: number;
+  /** From 0. At 0 a shader that reads `previous` starts from black. */
+  frame: number;
+  seconds: number;
+  /** In pixels of the picture, from its top left. */
+  pointer: [number, number] | null;
+  hole: number;
+}
+
+/** One picture of a shader, drawn by `md-wallpaper --preview` without touching the desktop, or what is wrong
+ *  with it. `image` is a PPM file, only when it is new. */
+export async function preview(frame: PreviewFrame, image?: Uint8Array): Promise<{ pixels: Uint8Array } | { problem: string }> {
+  await aerogel.ready;
+  const reply = await aerogel.call("preview", { json: JSON.stringify(frame), image: image ?? new Uint8Array(0) });
+  return reply.problem ? { problem: reply.problem } : { pixels: reply.pixels };
+}
+
 /** Makes what already shows the one to show at login, and to go on from in the other mode. */
 export async function keep(wall: Wall) {
   await write(`${(await roots()).own}/current.wall`, await pack(wall));

@@ -32,19 +32,24 @@ niri, replace `swaybg` in `config.kdl` with
 ## The window
 
 "Wallpaper" in md-launch, or `md-wallpaper --window`, opens a window to choose one: Life, flowers, an image
-of any kind that the browser can show, or a shader to edit. The desktop itself is the preview. A shader
-that doesn't compile leaves the last wallpaper there, and the window says what is wrong.
+of any kind that the browser can show, or a shader to edit. A shader, Life's too, is drawn in the window as
+it will look, and the window says at once what is wrong with one that doesn't compile. Nothing on the desktop
+changes until "Apply", and that only takes a shader that compiles. With "Apply live" every change goes to the
+desktop as it is made instead, and the desktop is the preview.
 
 "Save" keeps it as a `.wall` file in `~/Pictures/Wallpapers`, and below is the command that shows the same
 wallpaper. "Put back" shows what you had when the window opened, and "Turn off" ends md-wallpaper, so that
 one of another program shows again.
 
 The window is a web page, in [window/](window/) and [ui/wallpaper/](../ui/wallpaper/), in aerogel's shared
-browser. [window/native.zig](window/native.zig) is the one thing it can't do itself: start md-wallpaper.
-Any program can do that with `--wait`, which returns once the wallpaper shows, or with what is wrong.
-`md-wallpaper --status` prints `live`, `still` or `none`, and `--stop` ends the one that runs.
+browser. [window/native.zig](window/native.zig) does what it can't do itself: start md-wallpaper, and get
+pictures from `md-wallpaper --preview`. That draws them on the GPU, as the browser runs without one to save
+memory, and ends some seconds after the window stops asking, which unloads the graphics driver.
+[src/Preview.zig](src/Preview.zig) is how. Any program can start md-wallpaper with `--wait`, which returns
+once the wallpaper shows, or with what is wrong. `md-wallpaper --status` prints `live`, `still` or `none`,
+and `--stop` ends the one that runs.
 
-While it is live, an edit of a shader shows within milliseconds: `md-wallpaper --edit JSON` hands it to the
+While it is live, a change of a shader shows within milliseconds: `md-wallpaper --edit JSON` hands it to the
 one that runs, which has the graphics driver loaded, and that goes on with it only if it compiles.
 [src/Edit.zig](src/Edit.zig) is how. Opening the editor therefore turns on "Live".
 
