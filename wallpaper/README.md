@@ -6,6 +6,8 @@ wallpaper. Still by default, for as little memory as possible, or moving with `-
 ![md-wallpaper's window, editing a live shader.](../docs/screenshots/wallpaper.png)
 *md-wallpaper's window, editing a live shader.*
 
+![md-wallpaper's window with the Game of Life shader open, its speed and mouse hole settings, and a live preview.](../docs/screenshots/wallpaper-life.png)
+
 ```sh
 make run        # over the current wallpaper, in the background; STATS=1 prints what it costs
 make run LIVE=1 # moving
