@@ -23,6 +23,9 @@ test("who gets what", () => {
   expect(asked("=pi")).toEqual(["math"]);
   expect(asked("!gh zig")).toEqual(["bangs"]);
   expect(asked("zig !gh")).toEqual(["bangs"]);
+  expect(asked("! zig")).toEqual(["web"]);
+  expect(asked("@s zig")).toEqual(["web"]);
+  expect(asked("@s")).toEqual(["mentions"]);
   expect(asked("hello world!")).toEqual(["files", "windows", "tabs", "apps", "actions", "web", "ai"]);
   expect(asked("@")).toEqual(["mentions"]);
   expect(asked("@f")).toEqual(["mentions"]);
@@ -51,7 +54,7 @@ test("@ mentions list available prefixes and match valid tokens", () => {
 
   const mentionMode = modes.find((m) => m.id === "mentions")!;
   const all = mentionMode.results("", { host: {} as any, signal: new AbortController().signal, data: undefined }) as any[];
-  expect(all.map((i) => i.subtitle)).toEqual(["@f", "@c", "@w", "@t", "@ai"]);
+  expect(all.map((i) => i.subtitle)).toEqual(["@f", "@c", "@w", "@t", "@s", "@ai"]);
   expect(all[0].actions[0].run()).toEqual({ input: "@f " });
 
   const filtered = mentionMode.results("a", { host: {} as any, signal: new AbortController().signal, data: undefined }) as any[];
@@ -141,6 +144,7 @@ test("parseBang", () => {
   expect(parseBang("!GH zig build")).toEqual({ word: "gh", query: "zig build", finished: true });
   expect(parseBang("zig build !gh")).toEqual({ word: "gh", query: "zig build", finished: false });
   expect(parseBang("really!")).toBeNull();
+  expect(parseBang("! zig")).toBeNull();
   expect(parseBang("a !b c")).toBeNull();
 });
 

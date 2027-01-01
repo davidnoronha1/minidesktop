@@ -22,10 +22,11 @@ open, it closes.
 | `report.pdf`, `docs/rep`, `@f query` | looser file search, also by path |
 | `@t query` | open Chromium tabs. Enter focuses, Ctrl+Enter closes. Needs the extension below |
 | `@w query` | open windows (niri). Enter focuses, Ctrl+Enter closes. Also shown above apps by default |
+| `@s query` or `! query` | a web search with Brave Search, whatever else would match |
 | `@ai query` | an inline AI answer |
 | anything else | Enter searches the web with Brave Search; Alt+Enter asks in md-chat instead |
 
-Start directly in a mode with `md-launch @c`, `md-launch @f`, `md-launch @w`, or `md-launch @ai`.
+Start directly in a mode with `md-launch @c`, `md-launch @f`, `md-launch @w`, `md-launch @s`, or `md-launch @ai`.
 
 Clipboard history uses `cliphist` and `wl-clipboard`. If your Wayland session does not
 already record clipboard history, add these watchers to your compositor startup:

@@ -241,6 +241,12 @@ def searches():
     p.key("Enter", 13)
     p.exits("a plain search", "xdg-open https://search.brave.com/search?q=nothing%20like%20that")
 
+    for typed in ("@s 2+2", "! 2+2"):
+        p = Launch()
+        p.type(typed)
+        p.key("Enter", 13)
+        p.exits(f"{typed} searches the web, not the calculator", "xdg-open https://search.brave.com/search?q=2%2B2")
+
 
 def file_search():
     home = Path(env["HOME"])

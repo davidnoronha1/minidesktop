@@ -36,9 +36,11 @@ export interface Parsed {
   finished: boolean;
 }
 
-/** The bang at the start or the end of `input`. */
+/** The bang at the start or the end of `input`. A `!` alone before the text is no bang: it is a
+ * web search, like `@s`. */
 export function parseBang(input: string): Parsed | null {
   const first = /^\s*!(\S*)(\s+(.*))?$/.exec(input);
+  if (first && !first[1] && first[2] !== undefined) return null;
   if (first) return { word: first[1].toLowerCase(), query: (first[3] ?? "").trim(), finished: first[2] !== undefined };
   const last = /^(.*\S)\s+!(\S+)\s*$/.exec(input);
   return last && { word: last[2].toLowerCase(), query: last[1].trim(), finished: false };

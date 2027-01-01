@@ -37,9 +37,9 @@ pub fn main(init: std.process.Init) !u8 {
     if (args.len > next + 1 or (args.len > next and
         !std.mem.eql(u8, initial_query, "@c") and !std.mem.eql(u8, initial_query, "@f") and
         !std.mem.eql(u8, initial_query, "@w") and !std.mem.eql(u8, initial_query, "@t") and
-        !std.mem.eql(u8, initial_query, "@ai")))
+        !std.mem.eql(u8, initial_query, "@s") and !std.mem.eql(u8, initial_query, "@ai")))
     {
-        std.debug.print("usage: md-launch [--ui FOLDER] [@c|@f|@w|@t|@ai]\n", .{});
+        std.debug.print("usage: md-launch [--ui FOLDER] [@c|@f|@w|@t|@s|@ai]\n", .{});
         return 2;
     }
     if (ui_dir == null and !build_options.production and init.environ_map.get("AEROGEL_DEV_URL") == null) {
