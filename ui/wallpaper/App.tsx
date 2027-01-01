@@ -14,7 +14,6 @@ import { CodeEditor } from "../CodeEditor";
 import { DesktopTheme } from "../DesktopTheme";
 import { FileDropTarget } from "../FileDropTarget";
 import { Notice } from "../Notice";
-import { ControlBar } from "../ViewerControls";
 import { neutralButton } from "../controlStyles";
 import styles from "./App.module.css";
 
@@ -255,22 +254,21 @@ export function App() {
 
   return (
     <DesktopTheme layout="column" nativeControls>
-      <TitleBar title="Wallpaper" start={<Wallpaper aria-hidden="true" />} />
-      <ControlBar>
-        <SegmentedControl.Root size="2" value={live ? "live" : "still"} onValueChange={(to) => setMode(to === "live")}>
+      <TitleBar title="Wallpaper" start={<Wallpaper aria-hidden="true" />}>
+        <SegmentedControl.Root size="1" value={live ? "live" : "still"} onValueChange={(to) => setMode(to === "live")}>
           <SegmentedControl.Item value="still" title="Drawn once, in a few MB of memory">Still</SegmentedControl.Item>
           <SegmentedControl.Item value="live" title="Moves and follows the mouse">Live</SegmentedControl.Item>
         </SegmentedControl.Root>
-        <TextField.Root id="name" size="2" placeholder="Name" aria-label="Name" value={name}
+        <TextField.Root id="name" size="1" placeholder="Name" aria-label="Name" value={name}
           onInput={(event) => setName(event.currentTarget.value)}
           onKeyDown={(event) => { if (event.key === "Enter") void save(); }} />
-        <Button id="save" size="2" disabled={!name.trim()} onClick={save}><Save /> Save</Button>
-        {touched && <Button id="back" size="2" {...neutralButton} title="Show what was there when this window opened" onClick={putBack}><Undo2 /> Put back</Button>}
+        <Button id="save" size="1" disabled={!name.trim()} onClick={save}><Save /> Save</Button>
+        {touched && <Button id="back" size="1" {...neutralButton} title="Show what was there when this window opened" onClick={putBack}><Undo2 /> Put back</Button>}
         {status !== "none" && (
-          <Button id="off" size="2" {...neutralButton} title="Show the desktop's other wallpaper, such as swaybg's"
+          <Button id="off" size="1" {...neutralButton} title="Show the desktop's other wallpaper, such as swaybg's"
             onClick={() => apply(async () => { await keep(); running.current = null; await desktop.stop(); }, "none")}><Power /> Turn off</Button>
         )}
-      </ControlBar>
+      </TitleBar>
       {notice && <Notice role="status" color={notice.error ? "red" : undefined} m="3"><span className={styles.error}>{notice.text}</span></Notice>}
       <div className={styles.body}>
         <Flex className={styles.list} role="listbox" aria-label="Wallpapers" direction="column" gap="1">
