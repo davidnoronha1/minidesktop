@@ -141,6 +141,29 @@ def write_pdf(path, pages=2, big_bytes=0, with_image=False, link=None):
         f.write(f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
 
 
+def write_script_pdf(path):
+    """A form whose script fills field "out" when the document opens; "in" is for typing."""
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DA (/Helv 12 Tf 0 g)"
+        " /DR << /Font << /Helv 6 0 R >> >> >>"
+        " /OpenAction << /S /JavaScript /JS (this.getField\\(\"out\"\\).value = \"ran\";) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Annots [4 0 R 5 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (out) /F 4 /Rect [50 200 250 230] /DA (/Helv 12 Tf 0 g) /P 3 0 R >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (in) /F 4 /Rect [50 100 250 130] /DA (/Helv 12 Tf 0 g) /P 3 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    data, offsets = b"%PDF-1.7\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += f"{number} 0 obj\n{body}\nendobj\n".encode()
+    xref = len(data)
+    data += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    data += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    data += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    Path(path).write_bytes(data)
+
+
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -433,6 +456,26 @@ def test_drop_save_reopen(ws, sample):
     reload(ws)
     check("file survives reopening: the ink annotation is still there",
           open_by_drop(ws, sample) and (wait_for(lambda: ink_count(ws), 30) or 0) >= 1, f"ink={ink_count(ws)}")
+
+
+def test_scripts(ws, tmp):
+    print("scripts in PDFs", flush=True)
+    path = tmp / "script.pdf"
+    write_script_pdf(path)
+    check("a PDF with a script opens", open_by_drop(ws, path))
+    value = "document.querySelector('.textWidgetAnnotation input[name=out]')?.value"
+    check("the PDF's script fills its field", wait_for(lambda: ws.evaluate(value) == "ran", 15), ws.evaluate(value))
+    check("a script's change is not unsaved work", ws.evaluate("window.__mdPdf.state.dirty") is False)
+    ws.evaluate("(() => { const i = document.querySelector('.textWidgetAnnotation input[name=in]'); i.focus();"
+                " i.value = 'typed'; i.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()")
+    check("typing in the form is unsaved work", wait_for(lambda: ws.evaluate("window.__mdPdf.state.dirty") is True, 5))
+    ws.evaluate("PDFViewerApplication.pdfDocument.annotationStorage.resetModified(); 1")
+    missing = ws.evaluate(
+        "Promise.all(['cMapUrl', 'iccUrl', 'standardFontDataUrl', 'wasmUrl'].map(async (name) => {"
+        " const file = { cMapUrl: '78-H.bcmap', iccUrl: 'CGATS001Compat-v2-micro.icc',"
+        " standardFontDataUrl: 'FoxitFixed.pfb', wasmUrl: 'quickjs-eval.wasm' }[name];"
+        " return (await fetch(PDFViewerApplicationOptions.get(name) + file)).ok ? '' : name; })).then((r) => r.join(' ').trim())")
+    check("pdf.js finds its fonts, character maps, colour profiles and WebAssembly", missing == "", missing)
 
 
 def test_close(ws, sample):
@@ -758,6 +801,7 @@ def main():
         test_exports(ws, tmp)
         test_external_link(ws, tmp)
         test_close(ws, sample)
+        test_scripts(ws, tmp)
         test_changed_on_disk(ws, sample)
         test_denied_permission(ws, sample)
         test_symlink(ws, tmp)

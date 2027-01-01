@@ -2,11 +2,14 @@
 
 import { signal } from "@aerogel/ui/signals";
 import { Flex, Kbd, Text } from "@radix-ui/themes";
-import { Fragment, render } from "preact";
+import { type ComponentChildren, Fragment, render } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { Search, Sparkles } from "lucide-preact";
 import { copyText } from "../../md-shared/ui/clipboard";
 import { DesktopTheme } from "../DesktopTheme";
+import { WaitingText } from "../WaitingText";
+import SpotlightCard from "../bits/SpotlightCard";
+import StarBorder from "../bits/StarBorder";
 import { connectHost } from "../../launch/src/host";
 import { modes } from "../../launch/src/modes";
 import { getAiModel, setAiModel } from "../../launch/src/modes/ai";
@@ -306,6 +309,7 @@ function rowTypeLabel(row: Row): string | null {
     case "windows": return "Window";
     case "tabs": return "Tab";
     case "apps": return "App";
+    case "actions": return "Action";
     case "files": return row.meta?.kind === "file" && row.meta.fileKind === "directory" ? "Folder" : "File";
     case "clipboard": return "Clip";
     case "math": return "Calc";
@@ -418,6 +422,27 @@ function Footer() {
   );
 }
 
+/** The AI's card. A light runs around it until the answer starts. */
+const AiCard = ({ thinking, children }: { thinking: boolean; children: ComponentChildren }) =>
+  thinking
+    ? (
+      <StarBorder
+        as="div"
+        className={`${styles.aiCard} ${styles.thinking}`}
+        color="#c084fc"
+        trailColor="#6d7fd6"
+        radius={10}
+        thickness={1.5}
+        duration={3}
+        sparkle={false}
+        hover="none"
+        clickPulse={false}
+      >
+        {children}
+      </StarBorder>
+    )
+    : <div class={styles.aiCard}>{children}</div>;
+
 const Launcher = () => {
   const activeRow = rows.value.find((r) => r.key === selected.value);
   const currentFileMeta = activeRow?.meta?.kind === "file" ? activeRow.meta : null;
@@ -432,8 +457,13 @@ const Launcher = () => {
   const activeIndex = visibleRows.findIndex((row) => row.key === selected.value);
 
   return (
-    <div
-      class={hasPreview ? `${styles.panel} ${styles.panelWide}` : styles.panel}
+    <SpotlightCard
+      className={hasPreview ? `${styles.panel} ${styles.panelWide}` : styles.panel}
+      spotlightColor="#a4b5ff"
+      spotlightSize={320}
+      borderGlow={0}
+      flare={false}
+      style={{ "--spotlight-card-border": "color-mix(in srgb, var(--md-line) 82%, transparent)" }}
       onKeyDown={onKeyDown}
     >
       <div class={styles.inputWrap}>
@@ -465,6 +495,8 @@ const Launcher = () => {
             aria-activedescendant={activeIndex >= 0 ? `row-${activeIndex}` : undefined}
             value={input.value}
             onInput={(e) => type(e.currentTarget.value, true)}
+            // The spotlight would stay on the box, which always has the keyboard.
+            onFocusIn={(e) => e.stopPropagation()}
           />
         </div>
         {mention && !mention.active && (
@@ -487,7 +519,7 @@ const Launcher = () => {
             })}
           </div>
           {aiQuery.value && (
-            <div class={styles.aiCard}>
+            <AiCard thinking={aiStatus.value === "loading" && !aiText.value}>
               <div class={styles.aiHeader}>
                 <Sparkles size={14} class={styles.aiIcon} />
                 {aiStatus.value === "loading" && <span class={styles.aiDot} aria-label="Streaming" />}
@@ -511,7 +543,7 @@ const Launcher = () => {
                       : (
                         <div class={styles.aiStatusBlock}>
                           <div class={styles.aiStatusLine}>
-                            <span>{aiStatusMessage.value || "Thinking…"}</span>
+                            <WaitingText>{aiStatusMessage.value || "Thinking…"}</WaitingText>
                             {aiElapsed.value > 0 && <span class={styles.aiElapsed}>{aiElapsed.value}s</span>}
                           </div>
                           {aiStatusDetail.value && (
@@ -523,7 +555,7 @@ const Launcher = () => {
                         </div>
                       )}
               </div>
-            </div>
+            </AiCard>
           )}
         </div>
         {clipboardMeta ? (
@@ -541,7 +573,7 @@ const Launcher = () => {
       <Flex align="center" gap="3" px="3" py="1" className={styles.footer}>
         <Footer />
       </Flex>
-    </div>
+    </SpotlightCard>
   );
 };
 
@@ -557,7 +589,7 @@ window.addEventListener("blur", () => window.close());
 
 render(<App />, document.getElementById("app")!);
 
-void host("clipboard.initial", {}).catch(() => "").then((query) => {
+void host("startup.query", {}).catch(() => "").then((query) => {
   const keepExact = modes.some((m) => m.activateOnPrefix && m.prefix?.trimEnd() === query);
   if (!input.peek()) type(query && !keepExact ? `${query} ` : query);
 });

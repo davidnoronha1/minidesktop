@@ -1,6 +1,6 @@
 import { Clipboard } from "lucide-preact";
 import { fileKindIcon } from "../../../ui/launch/ModeIcons";
-import { defineMode, type Item, score } from "../mode";
+import { defineMode, type Item, score, status } from "../mode";
 import { compactDir } from "./files";
 
 const imageTypes: Record<string, string> = {
@@ -63,10 +63,6 @@ function iconKindForName(name: string): string {
   const dot = name.lastIndexOf(".");
   const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
   return FILE_EXT_KIND[ext] ?? "file";
-}
-
-function status(title: string): Item[] {
-  return [{ id: "status", title, score: score.fallback, actions: [] }];
 }
 
 export const clipboard = defineMode({

@@ -1,11 +1,14 @@
-import { TitleBar } from "@aerogel/ui";
+import { cx, TitleBar } from "@aerogel/ui";
 import { Button, Flex, Select, Text } from "@radix-ui/themes";
-import { Circle, Crop, MonitorUp, Square } from "lucide-preact";
+import { Camera, Circle, Copy, Crop, MonitorUp, Save, Square, X } from "lucide-preact";
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  bitrates, capture, chooseFile, formats, frameRates, outputSize, record, validSettings,
+  bitrates, capture, copyStill, delays, formats, frameRates, outputSize, record, saveRecording, saveStill, takeStill, temporaryFile, validSettings,
   type Recording, type Region, type Settings,
 } from "../../record/src/record";
+import { Backdrop, behind } from "../Backdrop";
+import rays from "../backdrops/rays.webp?inline";
 import { DesktopTheme } from "../DesktopTheme";
 import { Notice } from "../Notice";
 import { ControlBar } from "../ViewerControls";
@@ -19,6 +22,12 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds
 const percent = (part: number) => `${part * 100}%`;
 
 const SETTINGS_KEY = "settings";
+
+/** What md-launch opened this for: choosing a source goes straight to a still, to select a part of. */
+function purpose(launch?: { argv?: string[] }) {
+  const recordArea = launch?.argv?.includes("--record-area") ?? false;
+  return { recordArea, straightToStill: recordArea || (launch?.argv?.includes("--screenshot") ?? false) };
+}
 
 function savedSettings() {
   try {
@@ -60,6 +69,9 @@ function Format({ settings, onChange }: { settings: Settings; onChange: (setting
         options={frameRates.map((fps) => ({ value: fps, name: `${fps} fps` }))} onChange={(fps) => set({ fps: Number(fps) })} />
       <Choice id="bitrate" label="Bit rate" value={settings.mbps}
         options={bitrates.map((mbps) => ({ value: mbps, name: `${mbps} Mbit/s` }))} onChange={(mbps) => set({ mbps: Number(mbps) })} />
+      <Choice id="delay" label="Screenshot delay" value={settings.delay}
+        options={delays.map((delay) => ({ value: delay, name: delay ? `${delay} s delay` : "No delay" }))}
+        onChange={(delay) => set({ delay: Number(delay) })} />
     </>
   );
 }
@@ -74,23 +86,42 @@ function Elapsed() {
   return <Text size="2" role="timer">{clock(seconds)}</Text>;
 }
 
-function Picture({ stream, locked, region, onRegion, size, onSize }: {
+function Live({ stream, paused, onSize }: {
   stream: MediaStream;
+  paused: boolean;
+  onSize: (size: { width: number; height: number }) => void;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => { video.current!.srcObject = stream; }, [stream]);
+  // Drawing the preview while recording would only cost time, and show itself in a desktop recording.
+  useEffect(() => {
+    if (paused) video.current!.pause();
+    else void video.current!.play().catch(() => {});
+  }, [paused, stream]);
+
+  return (
+    <video ref={video} muted autoPlay playsInline onResize={(event) => {
+      const { videoWidth: width, videoHeight: height } = event.currentTarget;
+      if (width && height) onSize({ width, height });
+    }} />
+  );
+}
+
+function Still({ image }: { image: ImageBitmap }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => canvas.current!.getContext("2d")!.drawImage(image, 0, 0), [image]);
+  return <canvas ref={canvas} width={image.width} height={image.height} />;
+}
+
+/** Shows `children`, to drag over for a selection. */
+function Picture({ locked, region, onRegion, size, children }: {
   locked: boolean;
   region: Region | null;
   onRegion: (region: Region | null) => void;
   size: { width: number; height: number };
-  onSize: (size: { width: number; height: number }) => void;
+  children: ComponentChildren;
 }) {
-  const video = useRef<HTMLVideoElement>(null);
   const from = useRef<{ x: number; y: number } | null>(null);
-
-  useEffect(() => { video.current!.srcObject = stream; }, [stream]);
-  // Drawing the preview while recording would only cost time, and show itself in a desktop recording.
-  useEffect(() => {
-    if (locked) video.current!.pause();
-    else void video.current!.play().catch(() => {});
-  }, [locked, stream]);
 
   function point(event: PointerEvent) {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -121,10 +152,7 @@ function Picture({ stream, locked, region, onRegion, size, onSize }: {
       onPointerUp={() => { from.current = null; }}
       onPointerCancel={() => { from.current = null; }}
     >
-      <video ref={video} muted autoPlay playsInline onResize={(event) => {
-        const { videoWidth: width, videoHeight: height } = event.currentTarget;
-        if (width && height) onSize({ width, height });
-      }} />
+      {children}
       {region && (
         <div className={styles.region} style={{
           left: percent(region.x), top: percent(region.y), width: percent(region.width), height: percent(region.height),
@@ -139,6 +167,8 @@ export function App() {
   const [size, setSize] = useState({ width: 16, height: 9 });
   const [region, setRegion] = useState<Region | null>(null);
   const [recording, setRecording] = useState<Recording | null>(null);
+  const [still, setStill] = useState<ImageBitmap | null>(null);
+  const [{ recordArea, straightToStill }, setPurpose] = useState(() => purpose((window as any).aerogel?.launchArgs));
   const [settings, setSettings] = useState(savedSettings);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
@@ -152,6 +182,17 @@ export function App() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [recording]);
+
+  // Opened again: this window is used, with what it already shares, so that isn't asked again.
+  useEffect(() => (window as any).aerogel?.onLaunch((launch: { argv?: string[] }) => {
+    if (busy || recording) return;
+    const next = purpose(launch);
+    setPurpose(next);
+    if (!next.straightToStill || !stream) return;
+    discard();
+    setRegion(null);
+    void attempt(() => shoot(stream));
+  }), [busy, recording, stream, still, settings]);
 
   /** One dialog at a time, with what goes wrong shown. */
   async function attempt(step: () => Promise<void>) {
@@ -174,20 +215,53 @@ export function App() {
     next.getVideoTracks()[0].addEventListener("ended", () => setStream((now) => (now === next ? null : now)));
     setRegion(null);
     setStream(next);
+    if (straightToStill) await shoot(next);
   });
 
   const start = () => attempt(async () => {
-    const file = await chooseFile(settings);
-    if (!file) return;
+    const file = await temporaryFile();
     const started = await record(stream!, file, region, settings);
+    discard();
     setRecording(started);
-    started.done
-      .then(() => setNotice({ text: `Saved ${file.name}` }))
-      .catch((err) => setNotice({ text: `The recording stopped early: ${err?.message ?? err}`, error: true }))
-      .finally(() => setRecording(null));
+    const failure = await started.done.then(() => null, (err) => err);
+    try {
+      // What was recorded before a failure is kept too.
+      const path = await saveRecording(await file.getFile(), settings);
+      setNotice(failure ? { text: `Stopped early: ${failure.message ?? failure}. Saved ${path}`, error: true } : { text: `Saved ${path}` });
+    } finally {
+      setRecording(null);
+    }
   });
 
-  const output = region ? outputSize(region, size.width, size.height) : size;
+  async function shoot(source: MediaStream) {
+    const { delay } = settings;
+    if (delay) setNotice({ text: `Taking a still in ${delay} seconds. Bring up what it should show, then come back here.` });
+    setStill(await takeStill(source, delay));
+    setNotice(null);
+  }
+
+  function discard() {
+    still?.close();
+    setStill(null);
+    setNotice(null);
+  }
+
+  const copy = () => attempt(async () => {
+    await copyStill(still!, region);
+    setNotice({ text: "Copied" });
+  });
+
+  const save = () => attempt(async () => {
+    const path = await saveStill(still!, region);
+    discard();
+    setNotice({ text: `Saved ${path}` });
+  });
+
+  const shown = still ?? size;
+  const output = region ? outputSize(region, shown.width, shown.height) : shown;
+  const clear = region && (
+    <Button id="whole" size="2" {...neutralButton} onClick={() => setRegion(null)}><Crop /> Clear selection</Button>
+  );
 
   return (
     <DesktopTheme layout="column" nativeControls>
@@ -198,30 +272,46 @@ export function App() {
             <Button id="stop" size="2" color="red" onClick={recording.stop}><Square /> Stop</Button>
             <Elapsed />
           </>
+        ) : still ? (
+          <>
+            {stream && (
+              <Button id="record" size="2" color="red" disabled={busy} onClick={start}>
+                <Circle /> {region ? "Record this part" : "Record"}
+              </Button>
+            )}
+            <Button id="save" size="2" disabled={busy} onClick={save}><Save /> Save screenshot</Button>
+            <Button id="copy" size="2" disabled={busy} onClick={copy}><Copy /> Copy</Button>
+            <Button id="discard" size="2" {...neutralButton} disabled={busy} onClick={discard}><X /> Discard</Button>
+            {clear}
+          </>
         ) : (
           <>
             {stream && (
-              <Button id="record" size="2" color="red" disabled={busy} onClick={start}><Circle /> Record…</Button>
+              <>
+                <Button id="record" size="2" color="red" disabled={busy} onClick={start}><Circle /> Record</Button>
+                <Button id="screenshot" size="2" disabled={busy} onClick={() => attempt(() => shoot(stream))}><Camera /> Screenshot</Button>
+              </>
             )}
-            <Button id="choose" size="2" {...(stream ? neutralButton : {})} disabled={busy} onClick={choose}>
+            <Button id="choose" size="2" autoFocus {...(stream ? neutralButton : {})} disabled={busy} onClick={choose}>
               <MonitorUp /> {stream ? "Change source…" : "Choose screen or window…"}
             </Button>
-            {region && (
-              <Button id="whole" size="2" {...neutralButton} onClick={() => setRegion(null)}><Crop /> Clear selection</Button>
-            )}
+            {clear}
             <Format settings={settings} onChange={setSettings} />
           </>
         )}
-        {stream && <Text id="size" size="1" color="gray">{output.width} × {output.height}</Text>}
+        {(stream || still) && <Text id="size" size="1" color="gray">{output.width} × {output.height}</Text>}
       </ControlBar>
       {notice && <Notice role="status" color={notice.error ? "red" : undefined} m="3">{notice.text}</Notice>}
-      <main className={styles.stage}>
-        {stream ? (
-          <Picture stream={stream} locked={!!recording} region={region} onRegion={setRegion} size={size} onSize={setSize} />
+      <main className={cx(styles.stage, behind)}>
+        {stream || still ? (
+          <Picture locked={!!recording} region={region} onRegion={setRegion} size={shown}>
+            {still ? <Still image={still} /> : <Live stream={stream!} paused={!!recording} onSize={setSize} />}
+          </Picture>
         ) : (
           <Flex direction="column" align="center" gap="2">
-            <Text size="3">Record the desktop or a window.</Text>
-            <Text size="2" color="gray">After choosing one, drag over it to record only a part.</Text>
+            <Backdrop image={rays} />
+            <Text size="3">{recordArea ? "Record a part of" : straightToStill ? "Take a screenshot of" : "Record or screenshot"} the desktop or a window.</Text>
+            <Text size="2" color="gray">After choosing one, drag over it to capture only a part.</Text>
           </Flex>
         )}
       </main>

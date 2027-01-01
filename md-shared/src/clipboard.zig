@@ -1,12 +1,12 @@
+//! Clipboard history, from `cliphist` and `wl-copy`.
+
 const std = @import("std");
 const aerogel = @import("aerogel");
 
 pub const ClipboardCap = struct {
     io: std.Io = undefined,
-    initial_query: []const u8,
 
     pub const Command = union(enum) {
-        initial: struct {},
         list: struct {},
         preview: struct { id: []const u8 },
         copy: struct { id: []const u8 },
@@ -20,7 +20,6 @@ pub const ClipboardCap = struct {
 
     pub fn run(self: *ClipboardCap, arena: std.mem.Allocator, command: Command) !aerogel.JsonRaw {
         switch (command) {
-            .initial => return json(arena, self.initial_query),
             .list => return json(arena, try self.capture(arena, &.{ "cliphist", "list" }, 4 * 1024 * 1024)),
             .preview => |args| {
                 const bytes = try self.decode(arena, args.id, 8 * 1024 * 1024);
@@ -89,3 +88,20 @@ pub const ClipboardCap = struct {
         return .{ .text = try std.json.Stringify.valueAlloc(arena, value, .{}) };
     }
 };
+
+const testing = std.testing;
+
+test "recognizes empty cliphist database errors" {
+    try testing.expect(ClipboardCap.isEmptyHistoryError("please store something first\n"));
+    try testing.expect(ClipboardCap.isEmptyHistoryError("opening db: please store something first\n"));
+    try testing.expect(!ClipboardCap.isEmptyHistoryError("permission denied\n"));
+}
+
+test "detects text/uri-list clipboard entries" {
+    try testing.expect(ClipboardCap.isUriList("file:///home/david/Videos/demo.mp4\r\n"));
+    try testing.expect(ClipboardCap.isUriList("# comment\nfile:///a.png\nfile:///b.mp4\n"));
+    try testing.expect(!ClipboardCap.isUriList(""));
+    try testing.expect(!ClipboardCap.isUriList("# comment only\n"));
+    try testing.expect(!ClipboardCap.isUriList("see file:///a.mp4\n"));
+    try testing.expect(!ClipboardCap.isUriList("https://example.com/a.mp4\n"));
+}

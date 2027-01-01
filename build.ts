@@ -91,6 +91,14 @@ const APPS: Record<string, AppBuild> = {
     },
     copyPublic: true,
   },
+  "wallpaper/window": {
+    naming: {
+      entry: "[name].[ext]",
+      chunk: "assets/[name]-[hash].[ext]",
+      asset: "assets/[name]-[hash].[ext]",
+    },
+    copyPublic: true,
+  },
   "aerogel/ui": {
     naming: {
       entry: "[name].[ext]",
@@ -229,7 +237,10 @@ if (cfg.post === "launch") {
   mkdirSync(pdfjsDir, { recursive: true });
   cpSync(resolve(vendor, "build/pdf.mjs"), resolve(pdfjsDir, "pdf.mjs"));
   cpSync(resolve(vendor, "build/pdf.worker.mjs"), resolve(pdfjsDir, "pdf.worker.mjs"));
-  cpSync(resolve(vendor, "web/standard_fonts"), resolve(pdfjsDir, "standard_fonts"), { recursive: true });
+  for (const dir of ["standard_fonts", "cmaps", "iccs", "wasm"]) {
+    // The preview draws pages without running their scripts, so it leaves out the script engine.
+    cpSync(resolve(vendor, "web", dir), resolve(pdfjsDir, dir), { recursive: true, filter: (path) => !path.includes("quickjs") });
+  }
   cpSync(resolve(ROOT, "node_modules/katex/dist/fonts"), resolve(outDir, "fonts"), { recursive: true });
 }
 

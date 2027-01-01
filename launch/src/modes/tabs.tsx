@@ -4,14 +4,10 @@
 import fuzzysort from "fuzzysort";
 import { modeIcons } from "../../../ui/launch/ModeIcons";
 import type { TabInfo, TabList } from "../host";
-import { defineMode, type Item, score } from "../mode";
+import { defineMode, type Item, score, status } from "../mode";
 
 const DEFAULT_LIMIT = 6;
 const PREFIXED_LIMIT = 100;
-
-function status(title: string): Item[] {
-  return [{ id: "status", title, score: score.fallback, actions: [] }];
-}
 
 function originOf(url: string): string {
   if (!url) return "";
@@ -93,7 +89,7 @@ export const tabs = defineMode({
   },
   results(query, { host, data, prefixed }) {
     if (!data.available) {
-      return prefixed ? status("Start aerogel daemon with --hub to enable browser tabs") : [];
+      return prefixed ? status("Browser tabs need the aerogel daemon restarted: log out and in") : [];
     }
     if (!data.connected) {
       return prefixed ? status("Load launch/chromium-tabs in Chromium to sync open tabs") : [];

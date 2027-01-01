@@ -3,33 +3,43 @@
 **A fast, good-looking Linux desktop made of small tools you can read, theme and change in an afternoon.**
 
 You already run a browser that renders text, images, PDFs and video better than most desktop apps.
-minidesktop uses it. The launcher, the bar, the PDF viewer, the dialogs and the image viewer are web
+minidesktop uses it. The launcher, the bar, the PDF viewer, the dialogs and the viewers are web
 pages with a little native Zig behind them, so they look the same, open in about 100 ms, and are as
-easy to restyle as a web page.
+easy to restyle as a web page. They all share one warm Chromium, so a new window costs little.
 
 Everything else stays native and small: the lock screen, the wallpaper and the archive mounter don't
-use a browser at all.
+use a browser at all. Good tools you already have, such as Thunar and foot, stay in the picture.
+
+![md-bar](docs/screenshots/bar.png)
 
 <p align="center">
-  <img src="image-viewer/docs/viewer.png" alt="md-image-viewer showing an image" width="49%" />
-  <img src="image-viewer/docs/wallpaper.png" alt="md-image-viewer previewing wallpaper layouts" width="49%" />
+  <img src="docs/screenshots/launch.png" alt="md-launch listing applications" width="49%" />
+  <img src="docs/screenshots/pdf-wikipedia.png" alt="md-pdf reading a Wikipedia article" width="49%" />
 </p>
+<p align="center">
+  <img src="docs/screenshots/image-viewer-map.png" alt="md-image-viewer showing an old map" width="32%" />
+  <img src="docs/screenshots/font-characters.png" alt="md-font browsing a font's characters" width="32%" />
+  <img src="docs/screenshots/record-window.png" alt="md-record ready to record the screen" width="32%" />
+</p>
+
+Each tool's README has more screenshots, and GIFs of [md-bar](bar/README.md) and
+[md-launch](launch/README.md) at work.
 
 ## What you get
 
 | Tool | What it does | Instead of |
 |---|---|---|
-| **md-launch** | Apps, math, unit conversion, `!bang` searches, clipboard history, files, windows, browser tabs and quick AI answers, all from one box | fuzzel, rofi |
-| **md-bar** | Workspaces, windows, tray, battery, volume and a power menu for niri | waybar |
-| **md-pdf** | Read, highlight, draw on and sign PDFs, then save back to the same file | evince, xournal |
-| **md-image-viewer** | Browse folders, crop, and see how a picture looks as a wallpaper | eog, nitrogen |
-| **md-dialog** | zenity-compatible dialogs that match the rest of the desktop | zenity |
-| **md-archive** | Open archives in Thunar like folders, and edit zip, 7z and tar in place | xarchiver |
-| **md-record** | Record the screen, a window or a region, with no ffmpeg | screen recorders |
-| **md-font** | Preview installed fonts and font files | font viewers |
+| [**md-launch**](launch/README.md) | Apps and their own actions, math, unit conversion, `!bang` searches, clipboard history, files as you type, windows, browser tabs, screenshots and quick AI answers, all from one box | fuzzel, rofi |
+| [**md-bar**](bar/README.md) | Workspaces, windows, tray, and panels for CPU, memory, Bluetooth, sound (down to each browser tab), brightness and battery, with a power menu, for niri | waybar |
+| [**md-pdf**](pdf/README.md) | Read, highlight, draw on and sign PDFs, then save back to the same file | evince, xournal |
+| [**md-image-viewer**](image-viewer/README.md) | Browse folders, crop, and see how a picture looks as a wallpaper | eog, nitrogen |
+| [**md-font**](font/README.md) | Preview installed fonts and font files, their weights, metrics and every character | font viewers |
+| [**md-record**](record/README.md) | Record the screen, a window or an area, or take a screenshot, with no ffmpeg | screen recorders |
+| [**md-dialog**](dialog/README.md) | zenity-compatible dialogs that match the rest of the desktop | zenity |
+| [**md-archive**](archive/README.md) | Open archives in Thunar like folders, and edit zip, 7z and tar in place | xarchiver |
 | **md-chat** | A chat window for longer AI answers, with code, math and diagrams | |
-| **md-wallpaper** | Game of Life, a flower garden or your own shader as a live wallpaper | swaybg |
-| **md-lock** | A native lock screen | swaylock |
+| [**md-wallpaper**](wallpaper/README.md) | A still or moving wallpaper: Game of Life, a flower garden, a picture or your own shader, with a window to pick and edit it | swaybg |
+| [**md-lock**](lock/README.md) | A native lock screen | swaylock |
 
 Take one, a few, or all of them. Each tool installs and uninstalls on its own and leaves the others
 working.
@@ -40,17 +50,20 @@ working.
 
 - Linux on Wayland. md-bar, md-lock, md-wallpaper and the window list in md-launch are made for
   [niri](https://github.com/YaLTeR/niri). md-archive opens archives in Thunar.
-- [Zig 0.17](https://ziglang.org/download/), at `~/.local/bin/zig` or passed as `ZIG=/path/to/zig`
-- [Bun](https://bun.sh/)
-- Chromium or another Chromium-based browser
+- [Zig 0.17.1](https://ziglang.org/download/), at `~/.local/bin/zig` or passed as `ZIG=/path/to/zig`
+- [Bun](https://bun.sh/), `make`, `pkg-config` and a C compiler
+- Chromium
 - For some tools:
 
 | Tool | Needs |
 |---|---|
-| md-archive | `libfuse3` development files, `pkg-config` |
-| md-lock | a C compiler, Linux-PAM, libxkbcommon, Cairo, FreeType |
 | md-bar | libdbus development files |
+| md-archive | `libfuse3` development files |
+| md-lock | Linux-PAM, libxkbcommon, Cairo, FreeType |
+| md-wallpaper, moving | EGL, GLES and GBM (optional) |
 | md-launch clipboard history | `cliphist`, `wl-clipboard` |
+
+[MANIFEST.md](MANIFEST.md) lists everything the tools use, at build time and at run time.
 
 ### Build and install
 
@@ -71,6 +84,7 @@ Then add them to your niri config, for example:
 
 ```kdl
 spawn-at-startup "md-bar"
+spawn-at-startup "md-wallpaper"
 binds {
     Mod+Space { spawn "md-launch"; }
     Super+Alt+L { spawn "md-lock" "-f"; }
@@ -78,6 +92,8 @@ binds {
 ```
 
 `make uninstall` removes everything again, and `make -C pdf uninstall` removes one tool.
+`make PRODUCTION=1` makes optimized builds, `make test` runs every tool's tests, and `PREFIX=...`
+installs somewhere other than `~/.local`.
 
 ## Make it yours
 
@@ -143,4 +159,9 @@ API using minidesktop's own tools as examples.
 
 - [VISION.md](VISION.md): why minidesktop is built this way
 - [CAPABILITIES.md](CAPABILITIES.md): the shared native pieces (apps, files, niri, tray, AI) and how to reuse them
+- [MANIFEST.md](MANIFEST.md): every kernel interface, library, command and path the tools depend on
+- Shared code lives in [md-shared/](md-shared/), [ui/](ui/README.md), [viewers/](viewers/) and [tests/](tests/)
 - Each tool's folder has a README with all of its options
+
+No license file is included at the top level yet. Vendored parts (pdf.js, geotiff.js, 7-Zip, the
+React Bits effects in `ui/bits/`, fonts) keep their own licenses in their folders.

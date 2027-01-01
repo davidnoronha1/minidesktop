@@ -56,6 +56,7 @@ def pdf():
     start_page = page(launcher.name)
     start_page.wait("document.getElementById('mdpdf-choose-btn')", "PDF start screen")
     daemon.check("empty PDF window opens in the daemon", True)
+    check_app_window(start_page)
     close(start_page)
 
     first = daemon.tmp / "first café's.pdf"
@@ -74,6 +75,8 @@ def pdf():
     first_page.wait("document.querySelector('.page canvas')?.width > 0", "PDF renders through a launch grant")
     daemon.check("launcher opens one window per PDF and resolves symlinks",
                  first_page.js("document.title") == first.name and second_page.js(f"{js}.path") == str(second))
+    check_app_window(first_page)
+    check_app_window(second_page)
     daemon.check("access is scoped to each window and respects read-only files",
                  first_page.js(f"{js}.write") is True and second_page.js(f"{js}.write") is False and
                  first_page.js("window.aerogel.launchArgs.files.length") == 1)
@@ -138,40 +141,104 @@ def font():
 
 def record():
     launcher = stage("md-record")
-    start(launcher)
-    window = page(launcher.name)
-    window.wait("document.getElementById('choose')", "recorder start screen")
-    check_app_window(window)
-    # Stands in for the desktop's picker and the save dialog: a red screen with a green quarter.
-    window.js("""(() => {
+    # Stands in for the desktop's picker: a red screen with a green quarter.
+    fake = """(() => {
         const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 });
         const context = canvas.getContext('2d');
         setInterval(() => {
             context.fillStyle = 'red'; context.fillRect(0, 0, 640, 360);
             context.fillStyle = 'lime'; context.fillRect(320, 180, 320, 180);
         }, 33);
-        navigator.mediaDevices.getDisplayMedia = async () => (window.shared = canvas.captureStream(30));
-        window.showSaveFilePicker = async () => (window.saved = await (await navigator.storage.getDirectory())
-            .getFileHandle(`${Date.now()}.mkv`, { create: true }));
-        window.recorded = async () => {
-            const bytes = new Uint8Array(await (await window.saved.getFile()).arrayBuffer());
-            return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
-        };
+        window.asked = 0;
+        navigator.mediaDevices.getDisplayMedia = async () => (window.asked++, window.shared = canvas.captureStream(30));
         return true;
-    })()""")
+    })()"""
+
+    def saved(folder):
+        """The latest file, which the page says it has saved."""
+        window.wait("document.querySelector('[role=status]')?.textContent.startsWith('Saved')", "the saved file")
+        path = Path(window.js("document.querySelector('[role=status]').textContent").removeprefix("Saved "))
+        daemon.check(f"saves in {folder} without asking", path.parent == Path(daemon.env["HOME"], folder).resolve(), path)
+        return path.read_bytes()
+
+    entry = (daemon.tmp / "install/share/applications/md-record.desktop").read_text()
+    daemon.check("the launcher gets a screenshot action", "Actions=screenshot;" in entry and "[Desktop Action screenshot]\nName=Take a screenshot of an area\n" in entry and
+                 "Exec=md-record --screenshot\n" in entry, entry)
+    fakes = daemon.tmp / "fakes"
+    fakes.mkdir()
+    (fakes / "niri").write_text('#!/bin/sh\necho "$*"\n')
+    (fakes / "niri").chmod(0o755)
+    asked = start(launcher, "--screenshot-window", extra_env={"NIRI_SOCKET": "x", "PATH": f"{fakes}:{os.environ['PATH']}"})
+    daemon.check("on niri, niri takes the screenshot", asked.stdout == "msg action screenshot-window --show-pointer false\n", asked)
+
+    start(launcher, "--screenshot", extra_env={"NIRI_SOCKET": ""})
+    window = page(launcher.name)
+    window.wait("document.activeElement?.id === 'choose'", "the focused button to choose a source")
+    check_app_window(window)
+    window.js(fake)
+    window.js("document.getElementById('choose').click(); true")
+    window.wait("document.querySelector('canvas') && document.getElementById('copy')?.disabled === false", "the screenshot")
+    daemon.check("--screenshot takes one once a source is chosen", True)
+    window.cdp.call("Browser.grantPermissions", {"permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]})
+    window.cdp.call("Page.bringToFront")
+    window.cdp.call("Runtime.evaluate", {"expression": "document.getElementById('copy').click()", "userGesture": True})
+    window.wait("document.querySelector('[role=status]')?.textContent === 'Copied'", "the copy")
+    reply = window.cdp.call("Runtime.evaluate", {"awaitPromise": True, "returnByValue": True, "expression": """(async () => {
+        const [item] = await navigator.clipboard.read();
+        const image = await createImageBitmap(await item.getType('image/png'));
+        return [image.width, image.height];
+    })()"""})
+    daemon.check("copies the screenshot as an image", reply["result"].get("value") == [640, 360], reply)
+    close(window)
+
+    start(launcher, "--record-area")
+    window = page(launcher.name)
+    window.wait("document.body.innerText.includes('Record a part of')", "the area recorder")
+    window.js(fake)
+    window.js("document.getElementById('choose').click(); true")
+    window.wait("document.querySelector('canvas') && document.getElementById('record')?.disabled === false", "the still to select on")
+    box = window.js("(({ x, y, width, height }) => [x, y, width, height])(document.querySelector('canvas').getBoundingClientRect())")
+    for kind, at in (("mousePressed", 0.5), ("mouseMoved", 0.8), ("mouseMoved", 1), ("mouseReleased", 1)):
+        window.cdp.call("Input.dispatchMouseEvent", {"type": kind, "button": "left", "buttons": 1, "clickCount": 1,
+                                                     "x": box[0] + box[2] * at, "y": box[1] + box[3] * at})
+    window.wait("document.getElementById('record')?.textContent.includes('this part')", "the selection")
+    size = [int(part) for part in window.js("document.getElementById('size').textContent").split(" × ")]
+    window.js("document.getElementById('record').click(); true")
+    window.wait("document.querySelector('[role=timer]')?.textContent === '0:02'", "two seconds of recording")
+    window.js("document.getElementById('stop').click(); true")
+    recorded = saved("Videos")
+    # The PixelWidth element.
+    daemon.check("--record-area records the part selected on a still",
+                 abs(size[0] - 320) <= 4 and b"\xb0\x82" + size[0].to_bytes(2, "big") in recorded, size)
+    start(launcher, "--record-area")
+    window.wait("document.querySelector('canvas') && document.getElementById('record')?.disabled === false", "a new still")
+    daemon.check("opening it again uses the same window, and what it already shares", window.js("asked") == 1 and
+                 len(daemon.targets(f"//{launcher.name}.localhost:")) == 1)
+    close(window)
+
+    start(launcher)
+    window = page(launcher.name)
+    window.wait("document.getElementById('choose')", "recorder start screen")
+    check_app_window(window)
+    window.js(fake)
 
     def click(button):
         window.wait(f"document.getElementById('{button}')?.disabled === false", button)
         window.js(f"document.getElementById('{button}').click(); true")
 
+    def select(element, start, end):
+        box = window.js("(({ x, y, width, height }) => [x, y, width, height])"
+                        f"(document.querySelector('{element}').getBoundingClientRect())")
+        for kind, at in (("mousePressed", start), ("mouseMoved", (start + end) / 2), ("mouseMoved", end), ("mouseReleased", end)):
+            window.cdp.call("Input.dispatchMouseEvent", {
+                "type": kind, "button": "left", "buttons": 1, "clickCount": 1,
+                "x": box[0] + box[2] * at, "y": box[1] + box[3] * at})
+
     def recording(finish):
-        window.js("window.saved = null; true")
         click("record")
         window.wait("document.querySelector('[role=timer]')?.textContent === '0:02'", "two seconds of recording")
         finish()
-        window.wait("document.querySelector('[role=status]')?.textContent.startsWith('Saved')", "the saved file")
-        reply = window.cdp.call("Runtime.evaluate", {"expression": "recorded()", "awaitPromise": True, "returnByValue": True})
-        return base64.b64decode(reply["result"]["value"])
+        return saved("Videos")
 
     def is_h264(data, width, height):
         # The EBML header, the codec's name, then the PixelWidth and PixelHeight elements.
@@ -203,12 +270,7 @@ def record():
     keep("whole.mkv", whole)
     daemon.check("records the whole source as H.264 in Matroska", is_h264(whole, 640, 360), whole[:400])
 
-    box = window.js("(({ x, y, width, height }) => [x, y, width, height])"
-                    "(document.querySelector('video').getBoundingClientRect())")
-    for kind, at in (("mousePressed", 0.5), ("mouseMoved", 0.8), ("mouseMoved", 1), ("mouseReleased", 1)):
-        window.cdp.call("Input.dispatchMouseEvent", {
-            "type": kind, "button": "left", "buttons": 1, "clickCount": 1,
-            "x": box[0] + box[2] * at, "y": box[1] + box[3] * at})
+    select("video", 0.5, 1)
     window.wait("document.getElementById('whole')", "the selection")
     size = [int(part) for part in window.js("document.getElementById('size').textContent").split(" × ")]
     daemon.check("dragging selects a part", abs(size[0] - 320) <= 4 and abs(size[1] - 180) <= 4, size)
@@ -218,6 +280,32 @@ def record():
     keep("part.mkv", part)
     daemon.check("records the selection, and saves it when sharing ends", is_h264(part, *size), part[:400])
     window.wait("document.getElementById('choose') && !document.getElementById('record')", "the start screen again")
+
+    click("choose")
+    click("screenshot")
+    window.wait("document.querySelector('canvas') && document.getElementById('save')", "the still picture")
+    # Kept although sharing ends.
+    window.js("shared.getVideoTracks()[0].dispatchEvent(new Event('ended')); true")
+    select("canvas", 0.4, 0.8)
+    window.wait("document.getElementById('whole')", "the selection")
+    size = [int(part) for part in window.js("document.getElementById('size').textContent").split(" × ")]
+    click("save")
+    picture = base64.b64encode(saved("Pictures/Screenshots")).decode()
+    reply = window.cdp.call("Runtime.evaluate", {"awaitPromise": True, "returnByValue": True, "expression": f"const picture = '{picture}';" """(async () => {
+        const file = new Blob([Uint8Array.from(atob(picture), (c) => c.charCodeAt(0))]);
+        const image = await createImageBitmap(file);
+        const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+        context.drawImage(image, 0, 0);
+        const at = (x, y) => [...context.getImageData(x, y, 1, 1).data.slice(0, 3)];
+        return { size: [image.width, image.height], type: [...new Uint8Array(await file.slice(1, 4).arrayBuffer())],
+            corners: [at(2, 2), at(image.width - 3, image.height - 3)] };
+    })()"""})
+    shot = reply["result"]["value"]
+    (red, green) = shot["corners"]
+    daemon.check("saves the selected part of a screenshot as PNG", bytes(shot["type"]) == b"PNG" and shot["size"] == size
+                 and abs(size[0] - 256) <= 4 and abs(size[1] - 144) <= 4
+                 and red[0] > 200 > 60 > red[1] and green[1] > 200 > 60 > green[0], shot)
+    window.wait("document.getElementById('choose') && !document.getElementById('screenshot')", "the start screen after sharing ended")
 
     pick("codec", "VP8")
     containers = pick("container", "MP4")

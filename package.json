@@ -11,7 +11,8 @@
     "pdf",
     "image-viewer",
     "font",
-    "record"
+    "record",
+    "wallpaper/window"
   ],
   "scripts": {
     "build": "bun run --workspaces build",

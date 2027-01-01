@@ -1,0 +1,19 @@
+{
+  "appId": "md-wallpaper",
+  "pwa": true,
+  "requirePwa": true,
+  "singleInstance": true,
+  "unloadOnClose": true,
+  "loadLibrary": ["./libmd-wallpaper-window.so"],
+  "launch": { "requireDaemon": true, "preferLayerProxy": true },
+  "permissions": {
+    "functions": ["wallpaper", "fs_roots", "fs_stat", "fs_list", "fs_save_as", "fs_open", "fs_revoke"],
+    "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self' data:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none';"
+  },
+  "builtinFs": {
+    "roots": [
+      { "path": "~/.local/share/aerogel/md-wallpaper", "access": "read_write" },
+      { "path": "~/Pictures/Wallpapers", "access": "read_write" }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Wallpaper
+Comment=Choose a wallpaper, or make one from an image or a shader
+Keywords=md-wallpaper;background;shader;
+Exec=md-wallpaper --window
+Icon=md-wallpaper
+Terminal=false
+Categories=Utility;
+StartupNotify=true
+Actions=live;still;
+
+[Desktop Action live]
+Name=Live wallpaper
+Exec=md-wallpaper --live
+
+[Desktop Action still]
+Name=Still wallpaper
+Exec=md-wallpaper

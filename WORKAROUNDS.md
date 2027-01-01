@@ -19,7 +19,7 @@ Chromium requests an ordinary Wayland window (`xdg_toplevel`). The bar needs a l
 
 The awkward part is timing. Chromium requests a window **before** it sends the app ID. Once the compositor assigns the surface a role, the proxy can't just switch it. In dynamic mode the [translator](aerogel/wlproxy/src/translator.zig) only holds requests while a registered widget is waiting for its surface. An unrelated Chromium window can arrive first, so the proxy confirms the exact ID before assigning the layer role. Fixed-size dialogs stay ordinary toplevels and need no hold of their own. An early commit, sync or 100 ms timeout can force the ordinary-window path.
 
-The proxy also has to keep object IDs consistent, translate configure events and acknowledgements, handle popup parents and account for decoration requests. [WL_PROXY_DESIGN.md](WL_PROXY_DESIGN.md) has the wire diagrams and the Chromium 159 experiments behind these choices.
+The proxy also has to keep object IDs consistent, translate configure events and acknowledgements, handle popup parents and account for decoration requests. [layer-proxy-design.md](aerogel/docs/layer-proxy-design.md) has the wire diagrams and the Chromium 159 experiments behind these choices.
 
 ### Transparency is a green screen
 
@@ -65,8 +65,8 @@ Plain Chromium app windows derive their Wayland ID from the host, path and profi
 
 | Request | How it works today |
 |---|---|
-| Top bar | `/md-bar-<nonce>` becomes `chrome-localhost__md-bar-<nonce>-Default`, matched by the [bar's rule](bar/src/proxy_cfg.zig). |
-| Keyboard launcher | [md-launch](launch/src/main.zig) declares an overlay with a 640 × 440 surface, 160 px top margin and exclusive keyboard access. Without the proxy it opens as an ordinary window. |
+| Top bar | [md-bar](bar/src/main.zig) declares a panel anchored to the top, left and right, one pixel taller than the 34 px it reserves, with popouts. Its power menu is an overlay with exclusive keyboard access. |
+| Keyboard launcher | [md-launch](launch/src/main.zig) declares an overlay with a 1040 × 600 surface, 120 px top margin and exclusive keyboard access. Without the proxy it opens as an ordinary window. |
 | Fixed dialog | [md-dialog](dialog/src/dialog.zig) registers the size alongside a unique ID. The [proxy](aerogel/wlproxy/src/config.zig) sets equal minimum and maximum dimensions. That makes niri and sway float the window. |
 
 **Renaming a route can change desktop behaviour.** Check the matching rules and desktop entries alongside the HTTP routes. Window IDs help with placement. The dialog and launcher use separate random tokens to authorize requests to their local hosts.
@@ -81,7 +81,7 @@ The bar, launcher and dialog use [runDesktopWindow](aerogel/docs/desktop.md). Th
 
 Creating a normal tab via the Chrome DevTools Protocol (CDP) doesn't produce the distinct plain app window the proxy needs. [Aerogel's window manager](aerogel/src-zig/daemon/windows.zig) sends an `--app=URL` request directly through the running profile's [SingletonSocket](aerogel/src-zig/browser/singleton.zig), checking that the peer belongs to the same user. If that fails, it starts a second Chromium process to pass the command to the existing browser. The daemon matches the new page through CDP and tracks it until the window or caller goes away.
 
-When the bar starts the daemon, its [browser flags](bar/src/proxy_cfg.zig) apply to **every app in that daemon**. They reduce background work, disable GPU rendering and try to consolidate renderers by disabling site isolation. That trades isolation and crash containment for memory savings. Keep general web browsing out of this profile. Chromium also takes only the last feature list of each kind, so the bar repeats Aerogel's settings.
+When the bar starts the daemon, its [browser flags](bar/src/main.zig) apply to **every app in that daemon**. They reduce background work, disable GPU rendering and try to consolidate renderers by disabling site isolation. That trades isolation and crash containment for memory savings. Keep general web browsing out of this profile. Chromium also takes only the last feature list of each kind, so the bar repeats Aerogel's settings.
 
 ## Desktop file opens
 
@@ -92,7 +92,7 @@ drop handles operate separately from these launch grants.
 
 ## Inside the viewers
 
-- **PDF.js has a second toolbar.** [Radix controls](pdf/src/Toolbar.tsx) forward actions to the hidden PDF.js controls, preserving editor state, shortcuts and permissions. [CSS](pdf/src/page.css) keeps the native panels usable below the measured toolbar. A PDF.js upgrade can break these IDs and selectors.
+- **PDF.js has a second toolbar.** [Radix controls](ui/pdf/Toolbar.tsx) forward actions to the hidden PDF.js controls, preserving editor state, shortcuts and permissions. [CSS](ui/pdf/page.css) keeps the native panels usable below the measured toolbar. A PDF.js upgrade can break these IDs and selectors.
 - **Large PDFs and Save.** [The adapter](pdf/src/pdfjs.ts) reads ranges through the launch grant or with `File.slice()`. PDF.js normally waits for a complete download to enable saving, which may never happen here. The adapter enables Save and routes it through [the grant or browser handle](pdf/src/save.ts), checking for external changes before overwrite.
 - **Following a link can lose the PDF.** [Linked pages](ui/pdf/App.tsx) open in a sandboxed iframe over the live document. Closing it preserves page position and edits. Sites can refuse embedding, so the dialog has an external-browser action.
 - **Dragging out a generated file varies by destination.** [PDF export](pdf/src/export.ts) supplies a file and Chromium's `DownloadURL`, keeping the blob URL alive briefly after the drag. The download button is the fallback.

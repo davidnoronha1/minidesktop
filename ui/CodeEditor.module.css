@@ -1,0 +1,74 @@
+/* The font is the one of md-launch's code previews. */
+.editor {
+  display: flex;
+  align-items: flex-start;
+  overflow: auto;
+  border: 1px solid var(--md-line);
+  border-radius: var(--radius-3);
+  background: var(--md-canvas);
+  font: 12px/18px ui-monospace, "JetBrains Mono", "Fira Code", monospace;
+  tab-size: 2;
+}
+
+.editor:focus-within { border-color: var(--md-accent); }
+
+.lines {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: none;
+  min-width: 40px;
+  padding: 8px 10px 8px 8px;
+  background: var(--md-canvas);
+  color: var(--md-muted);
+  opacity: 0.75;
+  text-align: right;
+  user-select: none;
+}
+
+.lines [data-wrong] { color: var(--red-11); font-weight: bold; }
+
+/* As wide and tall as the text, and at least as the editor. The textarea lies exactly over it. */
+.code {
+  position: relative;
+  flex: 1 0 auto;
+  min-height: 100%;
+}
+
+.code > .colors,
+.code > textarea {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 12px 8px 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  letter-spacing: normal;
+  tab-size: inherit;
+  white-space: pre;
+}
+
+.code > .colors { min-height: 100%; }
+
+.code > textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  outline: 0;
+  resize: none;
+  color: transparent;
+  caret-color: var(--md-text);
+}
+
+.code > textarea::selection { background: rgb(164 181 255 / 30%); color: transparent; }
+
+.wrong {
+  position: absolute;
+  top: calc(8px + var(--line) * 18px);
+  left: -6px;
+  right: 0;
+  height: 18px;
+  background: var(--red-a4);
+}

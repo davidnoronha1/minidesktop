@@ -18,12 +18,12 @@ const asked = (input: string) => route(input, modes).map((r) => r.mode.id);
 
 test("who gets what", () => {
   expect(asked("")).toEqual(["windows", "tabs", "apps"]);
-  expect(asked("fire")).toEqual(["files", "windows", "tabs", "apps", "ai", "web"]);
-  expect(asked("2+2")).toEqual(["math", "windows", "tabs", "apps", "ai", "web"]);
+  expect(asked("fire")).toEqual(["files", "windows", "tabs", "apps", "actions", "web", "ai"]);
+  expect(asked("2+2")).toEqual(["math", "windows", "tabs", "apps", "actions", "web", "ai"]);
   expect(asked("=pi")).toEqual(["math"]);
   expect(asked("!gh zig")).toEqual(["bangs"]);
   expect(asked("zig !gh")).toEqual(["bangs"]);
-  expect(asked("hello world!")).toEqual(["windows", "tabs", "apps", "ai", "web"]);
+  expect(asked("hello world!")).toEqual(["files", "windows", "tabs", "apps", "actions", "web", "ai"]);
   expect(asked("@")).toEqual(["mentions"]);
   expect(asked("@f")).toEqual(["mentions"]);
   expect(asked("@c")).toEqual(["clipboard"]);
@@ -35,8 +35,8 @@ test("who gets what", () => {
   expect(asked("@ai")).toEqual(["mentions"]);
   expect(asked("@ai what is a monad")).toEqual(["ai"]);
   expect(asked("@f report")).toEqual(["files"]);
-  expect(asked("PLAN.md")).toEqual(["files", "windows", "tabs", "apps", "ai", "web"]);
-  expect(asked("~/Downloads")).toEqual(["files", "windows", "tabs", "apps", "ai", "web"]);
+  expect(asked("PLAN.md")).toEqual(["files", "windows", "tabs", "apps", "actions", "web", "ai"]);
+  expect(asked("~/Downloads")).toEqual(["files", "windows", "tabs", "apps", "actions", "web", "ai"]);
 });
 
 test("@ mentions list available prefixes and match valid tokens", () => {
@@ -64,7 +64,10 @@ test("@ mentions list available prefixes and match valid tokens", () => {
 test("files mode fuzzy-ranks matches and opens via files.open", async () => {
   expect(files.prefix).toBe("@f ");
   expect(files.claim?.("a")).toBeNull();
-  expect(files.claim?.("what is a monad")).toBeNull();
+  expect(files.claim?.("2+2")).toBeNull();
+  expect(files.claim?.("!gh zig")).toBeNull();
+  expect(files.claim?.("my report")).toEqual({ query: "my report" });
+  expect(files.claim?.("report-2024")).toEqual({ query: "report-2024" });
   expect(files.claim?.("docs")).toEqual({ query: "docs" });
   expect(files.claim?.("report.pdf")).toEqual({ query: "report.pdf" });
   expect(files.claim?.("song.flac")).toEqual({ query: "song.flac" });
@@ -72,12 +75,13 @@ test("files mode fuzzy-ranks matches and opens via files.open", async () => {
   expect(files.claim?.("deck.pptx")).toEqual({ query: "deck.pptx" });
   expect(files.claim?.("~/notes")).toEqual({ query: "~/notes" });
 
-  // Plain non-path queries return matching directories only.
+  // Plain text finds files and folders, by name only and if they match well.
   const mixed = [
     { path: "/home/u/Downloads", name: "Downloads", size: 0, mtimeMs: 0, kind: "directory", mime: "inode/directory", language: "" },
     { path: "/home/u/downloads.txt", name: "downloads.txt", size: 10, mtimeMs: 0, kind: "text", mime: "text/plain", language: "plaintext" },
   ];
-  expect(rankFiles(mixed, "down", true).map((r) => r.file.name)).toEqual(["Downloads"]);
+  expect(rankFiles(mixed, "down", true).map((r) => r.file.name)).toEqual(["Downloads", "downloads.txt"]);
+  expect(rankFiles(mixed, "home", true)).toEqual([]);
   expect(rankFiles(mixed, "down", false).map((r) => r.file.name)).toEqual(["Downloads", "downloads.txt"]);
 
   const sample = [
@@ -158,14 +162,14 @@ test("bangs open the site's search", async () => {
   expect(front.opened).toEqual(["https://www.youtube.com"]);
 
   const other = bang("!imdb alien");
-  expect(other.ids).toEqual(["duckduckgo"]);
+  expect(other.ids).toEqual(["brave"]);
   await other.run();
-  expect(other.opened).toEqual(["https://duckduckgo.com/?q=!imdb%20alien"]);
+  expect(other.opened).toEqual(["https://search.brave.com/search?q=!imdb%20alien"]);
 });
 
 test("a bang being typed lists the ones it can become", () => {
   expect(bang("!g").ids).toEqual(["g", "gh", "gm", "gi"]);
-  expect(bang("!wiki").ids).toEqual(["w", "duckduckgo"]);
+  expect(bang("!wiki").ids).toEqual(["w", "brave"]);
   expect(bang("!g").run(1)).toEqual({ input: "!gh " });
   expect(bang("!").ids.length).toBeGreaterThan(5);
 });
@@ -175,10 +179,10 @@ test("web search", async () => {
   const host = async (_: string, args: { url: string }) => { opened.push(args.url); };
   const [item] = (await web.results("a & b", { host: host as any, signal: new AbortController().signal, data: undefined }));
   await item.actions[0].run();
-  expect(opened).toEqual(["https://duckduckgo.com/?q=a%20%26%20b"]);
+  expect(opened).toEqual(["https://search.brave.com/search?q=a%20%26%20b"]);
 });
 
-const app = (name: string, generic = "", keywords = "", uses = 0): AppInfo => ({ id: `${name}.desktop`, name, generic, keywords, uses });
+const app = (name: string, generic = "", keywords = "", uses = 0): AppInfo => ({ id: `${name}.desktop`, actionOf: "", name, generic, keywords, uses });
 
 test("applications", () => {
   const list = [

@@ -1,6 +1,8 @@
 import { Flex, IconButton, RadioGroup, Slider, Text } from "@radix-ui/themes";
 import { AudioLines, Mic, MicOff } from "lucide-preact";
-import { call, state } from "../../../bar/src/common";
+import type { ComponentChildren } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import { ask, call, state } from "../../../bar/src/common";
 import { VolumeIcon } from "../icons";
 import { Empty, Panel, Section, useSlider } from "./Panel";
 import styles from "./Audio.module.css";
@@ -22,6 +24,15 @@ type PlaybackStream = {
   volume: number | null;
   muted: boolean;
   volume_writable: boolean;
+};
+/** As launch/chromium-tabs lists them. */
+type TabSound = {
+  id: number;
+  title: string;
+  icon: string;
+  muted: boolean;
+  volume: number;
+  adjustable: boolean;
 };
 
 const decibels = (percent: number) => 60 * Math.log10(percent / 100);
@@ -103,15 +114,14 @@ function Devices({ title, direction, devices }: { title: string; direction: Dire
   );
 }
 
-function PlaybackVolume({ index, volume, writable, label }: {
-  index: number;
+function PlaybackVolume({ volume, max, writable, label, onChange }: {
   volume: number;
+  max: number;
   writable: boolean;
   label: string;
+  onChange: (percent: number) => void;
 }) {
-  const [at, slider] = useSlider(volume, 0, 150, (percent) =>
-    call("sysinfo.playback_volume", { index, percent }),
-  );
+  const [at, slider] = useSlider(volume, 0, max, onChange);
   return (
     <Flex className={styles.playbackLevel} align="center" gap="2">
       <input
@@ -121,9 +131,9 @@ function PlaybackVolume({ index, volume, writable, label }: {
         aria-valuetext={`${at}%`}
         disabled={!writable}
         min={0}
-        max={150}
-        value={Math.min(at, 150)}
-        style={`--played: ${(Math.min(at, 150) / 150) * 100}%`}
+        max={max}
+        value={Math.min(at, max)}
+        style={`--played: ${(Math.min(at, max) / max) * 100}%`}
         onInput={(event) => slider.onValueChange?.([event.currentTarget.valueAsNumber])}
         onChange={(event) => slider.onValueCommit?.([event.currentTarget.valueAsNumber])}
       />
@@ -132,38 +142,123 @@ function PlaybackVolume({ index, volume, writable, label }: {
   );
 }
 
+/** Something playing: its name and mute button, with its volume below. */
+function Playback({ name, detail, icon, muted, volume, onMute, children }: {
+  name: string;
+  detail?: string | null;
+  icon: string | null;
+  muted: boolean;
+  volume: number;
+  onMute: () => void;
+  children: ComponentChildren;
+}) {
+  const label = detail ? `${name} · ${detail}` : name;
+  return (
+    <div class={styles.playback} data-muted={muted || undefined}>
+      <span class={styles.identityIcon} aria-hidden="true">
+        {icon ? <img src={icon} alt="" /> : <AudioLines />}
+      </span>
+      <div class={styles.playbackTitle}>
+        <Text as="div" size="2" weight="medium" truncate title={name}>{name}</Text>
+        {detail && <Text as="div" size="1" color="gray" truncate title={detail}>{detail}</Text>}
+      </div>
+      <IconButton
+        size="1"
+        variant="ghost"
+        color={muted ? "red" : "gray"}
+        title={`${muted ? "Unmute" : "Mute"} ${label}`}
+        aria-label={`Mute ${label}`}
+        aria-pressed={muted}
+        onClick={onMute}
+      >
+        <VolumeIcon device={{ muted, volume }} />
+      </IconButton>
+      {children}
+    </div>
+  );
+}
+
 function Applications({ streams }: { streams: PlaybackStream[] }) {
   return (
     <Section title="Applications">
       {streams.length === 0 && <Empty>No applications playing audio.</Empty>}
-      {streams.map((stream) => {
-        const label = stream.media ? `${stream.label} · ${stream.media}` : stream.label;
-        return (
-          <div class={styles.playback} key={stream.index} data-muted={stream.muted || undefined}>
-            <span class={styles.identityIcon} aria-hidden="true">
-              {stream.icon ? <img src={stream.icon} alt="" /> : <AudioLines />}
-            </span>
-            <div class={styles.playbackTitle}>
-              <Text as="div" size="2" weight="medium" truncate title={stream.label}>{stream.label}</Text>
-              {stream.media && <Text as="div" size="1" color="gray" truncate title={stream.media}>{stream.media}</Text>}
-            </div>
-            <IconButton
-              size="1"
-              variant="ghost"
-              color={stream.muted ? "red" : "gray"}
-              title={`${stream.muted ? "Unmute" : "Mute"} ${label}`}
-              aria-label={`Mute ${label}`}
-              aria-pressed={stream.muted}
-              onClick={() => call("sysinfo.playback_mute", stream.index)}
-            >
-              <VolumeIcon device={{ muted: stream.muted, volume: stream.volume ?? 100 }} />
-            </IconButton>
-            {stream.volume !== null && (
-              <PlaybackVolume index={stream.index} volume={stream.volume} writable={stream.volume_writable} label={label} />
-            )}
-          </div>
-        );
-      })}
+      {streams.map(({ index, label, media, icon, muted, volume, volume_writable }) => (
+        <Playback
+          key={index}
+          name={label}
+          detail={media}
+          icon={icon}
+          muted={muted}
+          volume={volume ?? 100}
+          onMute={() => call("sysinfo.playback_mute", index)}
+        >
+          {volume !== null && (
+            <PlaybackVolume
+              volume={volume}
+              max={150}
+              writable={volume_writable}
+              label={media ? `${label} · ${media}` : label}
+              onChange={(percent) => call("sysinfo.playback_volume", { index, percent })}
+            />
+          )}
+        </Playback>
+      ))}
+    </Section>
+  );
+}
+
+/** Chromium's tabs with sound, if it has launch/chromium-tabs. */
+function BrowserTabs() {
+  const [tabs, setTabs] = useState<TabSound[]>([]);
+  useEffect(() => {
+    let timer = 0;
+    let open = true;
+    const refresh = async () => {
+      const list = await ask<TabSound[]>("tab_audio.list");
+      if (!open) return;
+      setTabs(list ?? []);
+      timer = window.setTimeout(refresh, 500);
+    };
+    void refresh();
+    return () => {
+      open = false;
+      clearTimeout(timer);
+    };
+  }, []);
+  // Shown at once, before the extension reports it back.
+  const change = (id: number, changed: Partial<TabSound>) =>
+    setTabs((list) => list.map((tab) => (tab.id === id ? { ...tab, ...changed } : tab)));
+
+  if (!tabs.length) return null;
+  return (
+    <Section title="Browser tabs">
+      {tabs.map(({ id, title, icon, muted, volume, adjustable }) => (
+        <Playback
+          key={id}
+          name={title}
+          detail={adjustable ? null : "Can only be muted"}
+          icon={icon.startsWith("data:image/") ? icon : null}
+          muted={muted}
+          volume={volume}
+          onMute={() => {
+            change(id, { muted: !muted });
+            call("tab_audio.mute", { id, muted: !muted });
+          }}
+        >
+          {adjustable && (
+            <PlaybackVolume
+              volume={volume}
+              max={100}
+              writable
+              label={title}
+              onChange={(percent) => {
+                change(id, { volume: percent });
+                call("tab_audio.volume", { id, percent });
+              }}
+            />
+          )}
+        </Playback>
+      ))}
     </Section>
   );
 }
@@ -175,6 +270,7 @@ export function Audio() {
     <Panel title="Sound">
       <Devices title="Output" direction="output" devices={audio.outputs} />
       <Applications streams={audio.playback ?? []} />
+      <BrowserTabs />
       <Devices title="Input" direction="input" devices={audio.inputs} />
     </Panel>
   );

@@ -2,7 +2,7 @@
 
 import fuzzysort from "fuzzysort";
 import { AppIcon, modeIcons } from "../../../ui/launch/ModeIcons";
-import type { AppInfo } from "../host";
+import type { AppInfo, Host } from "../host";
 import { defineMode, type Item, score } from "../mode";
 
 const LIMIT = 20;
@@ -13,16 +13,19 @@ export const apps = defineMode({
   icon: modeIcons.apps,
   needs: ["apps.list", "apps.icons", "apps.launch"],
   claim: (input) => ({ query: input.trim() }),
-  load: async (host) => searcher(await host("apps.list")),
+  load: async (host) => searcher((await host("apps.list")).filter((app) => !app.actionOf)),
   results: (query, { host, data: search }) =>
-    search(query).map(({ app, quality }): Item => ({
-      id: app.id,
-      title: app.name,
-      subtitle: app.generic,
-      icon: <AppIcon id={app.id} host={host} />,
-      score: score.match(quality),
-      actions: [{ label: "Open", run: () => host("apps.launch", { id: app.id }) }],
-    })),
+    search(query).map((found) => appItem(found, found.app.generic, "Open", host)),
+});
+
+/** The row for an application, or for one of its actions. */
+export const appItem = ({ app, quality }: { app: AppInfo; quality: number }, subtitle: string, label: string, host: Host<"apps.icons" | "apps.launch">): Item => ({
+  id: app.id,
+  title: app.name,
+  subtitle,
+  icon: <AppIcon id={app.id} host={host} />,
+  score: score.match(quality),
+  actions: [{ label, run: () => host("apps.launch", { id: app.id }) }],
 });
 
 export function searcher(list: AppInfo[]) {

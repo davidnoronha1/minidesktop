@@ -39,6 +39,11 @@ document.addEventListener("webviewerloaded", () => {
     workerSrc: "./build/pdf.worker.mjs",
     sandboxBundleSrc: "./build/pdf.sandbox.mjs",
     rendererSrc: "./build/pdf.renderer.mjs",
+    // The build puts pdf.js's web/ files at the root. Without wasmUrl, scripts in PDFs do not run.
+    cMapUrl: "/cmaps/",
+    iccUrl: "/iccs/",
+    standardFontDataUrl: "/standard_fonts/",
+    wasmUrl: "/wasm/",
     disableAutoFetch: true,
     disableStream: true,
     enableSignatureEditor: true,
@@ -107,10 +112,24 @@ function enableSaveButtons() {
   }
 }
 
+const EDITOR_PREFIX = "pdfjs_internal_editor_";
+const USER_EVENT = /^(input|change|blur|focusout|select|click|dblclick|key|pointer|mouse|paste|cut|drop)/;
+
+/**
+ * Whether the user made the latest change. Scripts inside a PDF also change form fields, and
+ * pdf.js stores those again when it draws a page, but neither happens during an input event.
+ */
+function changedByUser(storage: any): boolean {
+  for (const [key] of storage) if (key.startsWith(EDITOR_PREFIX)) return true;
+  return USER_EVENT.test(window.event?.type ?? "");
+}
+
 function watchAnnotations(pdfDocument: any) {
   const storage = pdfDocument?.annotationStorage;
   if (!storage) return;
   storage.onSetModified = () => {
+    // A script's own changes are not unsaved work. Resetting lets the user's next edit report itself.
+    if (!dirty.value && !changedByUser(storage)) return storage.resetModified();
     dirty.value = true;
     enableSaveButtons();
   };

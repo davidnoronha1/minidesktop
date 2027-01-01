@@ -7,7 +7,11 @@ Start with [desktop.css](desktop.css) for the shared palette, typography, and wi
 | Secondary buttons | [controlStyles.ts](controlStyles.ts) |
 | Viewer toolbar, icon buttons, and navigation | [ViewerControls.tsx](ViewerControls.tsx) |
 | Open buttons, read-only folder picker, and recent-file or folder lists | [FileControls.tsx](FileControls.tsx) |
+| Code editor, with highlight.js | [CodeEditor.tsx](CodeEditor.tsx) |
 | File drop target | [FileDropTarget.tsx](FileDropTarget.tsx) |
+| Backgrounds of empty screens | [Backdrop.tsx](Backdrop.tsx), with pictures from [backdrops/](backdrops/README.md) |
+| Status text while waiting | [WaitingText.tsx](WaitingText.tsx) |
+| Effects from react-bits, under their own licence | [bits/](bits/README.md) |
 | Dialog footer and messages | [DialogActions.tsx](DialogActions.tsx) and [Notice.tsx](Notice.tsx) |
 
 | App | Where to edit |
@@ -17,6 +21,7 @@ Start with [desktop.css](desktop.css) for the shared palette, typography, and wi
 | Launcher | [launch/](launch/) for the search box, results, and mode icons |
 | PDF | [pdf/](pdf/) for the toolbar, start screen, app icon, and PDF.js style overrides |
 | Image viewer | [image-viewer/](image-viewer/) for viewer controls, thumbnails, previews, and the app icon |
+| Wallpaper | [wallpaper/](wallpaper/) for the window to choose a wallpaper |
 
 App-specific window overrides live in `page.css` where needed. Component styles sit next to the TSX in `*.module.css` files.
 

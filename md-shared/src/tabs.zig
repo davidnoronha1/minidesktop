@@ -1,11 +1,10 @@
-//! Browser tabs via aerogel daemon's `--hub` channel (`tabs`), exposed as `tabs.*`.
+//! Browser tabs, from the extension in launch/chromium-tabs through the aerogel daemon's hub. The
+//! daemon needs `--hub`: set `.hub = true` in the window options.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
-const ipc = @import("niri").ipc;
-
-const MAX_REPLY_BYTES = 4 * 1024 * 1024;
+const windows = @import("windows.zig");
 
 pub const TabInfo = struct {
     id: i64,
@@ -22,13 +21,7 @@ const HubTabsPayload = struct {
     tabs: []const TabInfo = &.{},
 };
 
-const NiriWindow = struct {
-    id: u64,
-    title: ?[]const u8 = null,
-    app_id: ?[]const u8 = null,
-};
-
-const WindowsReply = struct { Ok: struct { Windows: []const NiriWindow } };
+const unavailable: aerogel.JsonRaw = .{ .text = "{\"available\":false,\"connected\":false,\"tabs\":[],\"favicons\":{}}" };
 
 pub const TabsCap = struct {
     io: std.Io = undefined,
@@ -53,13 +46,13 @@ pub const TabsCap = struct {
         switch (command) {
             .list => {
                 const resp = aerogel.client.hubGet(arena, self.environ_map, null, "tabs") catch {
-                    return .{ .text = "{\"available\":false,\"connected\":false,\"tabs\":[],\"favicons\":{}}" };
+                    return unavailable;
                 };
                 defer resp.deinit();
                 if (resp.value.@"error") |_| {
-                    return .{ .text = "{\"available\":false,\"connected\":false,\"tabs\":[],\"favicons\":{}}" };
+                    return unavailable;
                 }
-                const res = resp.value.result orelse return .{ .text = "{\"available\":false,\"connected\":false,\"tabs\":[],\"favicons\":{}}" };
+                const res = resp.value.result orelse return unavailable;
                 const connected = res.connected orelse false;
                 const val = res.value orelse return .{ .text = try std.json.Stringify.valueAlloc(arena, .{
                     .available = true,
@@ -99,7 +92,7 @@ pub const TabsCap = struct {
                 const resp = try aerogel.client.hubSend(arena, self.environ_map, null, "tabs", payload);
                 defer resp.deinit();
                 if (resp.value.@"error") |e| {
-                    std.debug.print("md-launch tabs.focus: {s}: {s}\n", .{ e.code, e.message });
+                    std.debug.print("tabs.focus: {s}: {s}\n", .{ e.code, e.message });
                     return error.TabsFocusFailed;
                 }
                 if (self.socket_path) |sock| {
@@ -115,7 +108,7 @@ pub const TabsCap = struct {
                 const resp = try aerogel.client.hubSend(arena, self.environ_map, null, "tabs", payload);
                 defer resp.deinit();
                 if (resp.value.@"error") |e| {
-                    std.debug.print("md-launch tabs.close: {s}: {s}\n", .{ e.code, e.message });
+                    std.debug.print("tabs.close: {s}: {s}\n", .{ e.code, e.message });
                     return error.TabsCloseFailed;
                 }
                 return .{ .text = "null" };
@@ -131,33 +124,19 @@ fn isChromiumAppId(app_id: []const u8) bool {
         std.mem.startsWith(u8, app_id, "chromium-");
 }
 
+/// The window with `active_title` in its title, or the only one there is.
 fn focusMatchingChromiumWindow(arena: Allocator, io: std.Io, socket_path: []const u8, active_title: ?[]const u8) void {
-    const win_json = ipc.sendRequest(arena, io, socket_path, "\"Windows\"", MAX_REPLY_BYTES) catch return;
-    const reply = std.json.parseFromSliceLeaky(WindowsReply, arena, win_json, .{
-        .ignore_unknown_fields = true,
-    }) catch return;
-
-    var only_win: ?u64 = null;
-    var chromium_count: usize = 0;
-    for (reply.Ok.Windows) |w| {
-        const app_id = w.app_id orelse continue;
-        if (!isChromiumAppId(app_id)) continue;
-        chromium_count += 1;
-        only_win = w.id;
-        if (active_title) |t| {
-            if (t.len > 0) {
-                if (w.title) |wt| {
-                    if (std.mem.indexOf(u8, wt, t) != null) {
-                        ipc.sendAction(io, socket_path, .{ .FocusWindow = .{ .id = w.id } }) catch {};
-                        return;
-                    }
-                }
-            }
+    const title = active_title orelse "";
+    var found: ?u64 = null;
+    var count: usize = 0;
+    for (windows.list(arena, io, socket_path, "") catch return) |window| {
+        if (!isChromiumAppId(window.appId)) continue;
+        count += 1;
+        found = window.id;
+        if (title.len > 0 and std.mem.indexOf(u8, window.title, title) != null) {
+            count = 1;
+            break;
         }
     }
-    if (chromium_count == 1) {
-        if (only_win) |id| {
-            ipc.sendAction(io, socket_path, .{ .FocusWindow = .{ .id = id } }) catch {};
-        }
-    }
+    if (count == 1) windows.focus(io, socket_path, found.?) catch {};
 }

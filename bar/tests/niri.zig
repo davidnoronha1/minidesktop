@@ -52,6 +52,9 @@ test "niri Model handles workspace and window events" {
     try std.testing.expect(model.windows.items[0].focused);
     try std.testing.expect(!model.windows.items[1].focused);
 
+    _ = try model.applyEventLine("{\"WindowLayoutsChanged\":{\"changes\":[[11,{\"pos_in_scrolling_layout\":[1,1],\"tile_size\":[1888.0,1014.0]}]]}}", null);
+    try std.testing.expectEqual(@as(u32, 1888), model.windows.items[0].width);
+
     _ = try model.applyEventLine("{\"WindowClosed\":{\"id\":10}}", null);
     try std.testing.expectEqual(@as(usize, 1), model.windows.items.len);
 }
@@ -75,7 +78,7 @@ const FakeNiri = struct {
             try writer.interface.writeAll(if (i != 0) "{\"Ok\":\"Handled\"}\n" else
                 \\{"Ok":"Handled"}
                 \\{"WorkspacesChanged":{"workspaces":[{"id":1,"idx":1,"name":null,"output":"eDP-1","is_active":true,"is_focused":true}]}}
-                \\{"WindowsChanged":{"windows":[{"id":7,"title":"Term","app_id":"foot","workspace_id":1,"is_focused":true,"layout":{"pos_in_scrolling_layout":null}}]}}
+                \\{"WindowsChanged":{"windows":[{"id":7,"title":"Term","app_id":"foot","workspace_id":1,"is_focused":true,"layout":{"pos_in_scrolling_layout":null,"tile_size":[935.6,1014.0]}}]}}
                 \\
             );
         }
@@ -106,7 +109,7 @@ test "the capability publishes niri's state and passes commands on" {
     try app.loop.start();
     try app.waitFor(null, "niri.windows", true);
     try app.expectChannels(
-        \\{"niri.workspaces":[{"id":1,"idx":1,"name":null,"output":"eDP-1","active":true,"focused":true}],"niri.windows":[{"id":7,"title":"Term","app_id":"foot","icon":null,"focused":true,"workspace_id":1,"pos":null}]}
+        \\{"niri.workspaces":[{"id":1,"idx":1,"name":null,"output":"eDP-1","active":true,"focused":true}],"niri.windows":[{"id":7,"title":"Term","app_id":"foot","icon":null,"focused":true,"workspace_id":1,"pos":null,"width":936}]}
     );
 
     for ([_]niri.Niri.Command{ .{ .focus_workspace = 1 }, .{ .focus_window = 7 }, .{ .close_window = 7 }, .{ .maximize_window = 7 }, .overview }) |command| {

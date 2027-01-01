@@ -34,6 +34,18 @@ test("claims choose the modes, and the first exclusive one wins", () => {
   expect(route("!hi", modes).map((r) => [r.mode.id, r.query])).toEqual([["bang", "hi"]]);
 });
 
+test("real matches go by their mode's rank, weak ones by score", () => {
+  const { search, last } = start([
+    mode("files", { rank: 4, results: () => [item("file", score.match(1))] }),
+    mode("apps", { results: () => [item("app", score.match(0.9))] }),
+    mode("windows", { rank: 2, results: () => [item("window", score.match(0.8)), item("weak", score.match(0.2))] }),
+    mode("actions", { rank: 1, results: () => [item("action", score.match(0.6))] }),
+    mode("math", { results: () => [item("sum", score.answer)] }),
+  ]);
+  search("x");
+  expect(last()).toEqual(["math:sum", "actions:action", "windows:window", "apps:app", "files:file", "windows:weak"]);
+});
+
 test("items are shown at once, best first, with equal ones in order", () => {
   const { search, shown } = start([
     mode("web"),

@@ -28,11 +28,13 @@ import {
   Presentation,
   Search,
   Sparkles,
+  Zap,
 } from "lucide-preact";
 import { useLayoutEffect } from "preact/hooks";
 import type { Host } from "../../launch/src/host";
 
 export const modeIcons = {
+  actions: <Zap />,
   ai: <Sparkles />,
   apps: <AppWindow />,
   bangs: <Globe />,

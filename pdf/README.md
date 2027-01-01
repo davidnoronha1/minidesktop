@@ -3,6 +3,11 @@
 PDF viewer and annotator for minidesktop. The shared Aerogel daemon serves the vendored pdf.js
 viewer and opens it in the same Chromium profile as the other minidesktop tools.
 
+![md-pdf with its tools open, showing a generated sample PDF.](../docs/screenshots/pdf.png)
+*md-pdf with its tools open, showing a generated sample PDF.*
+
+![md-pdf reading a Wikipedia article, with its annotation tools in the toolbar.](../docs/screenshots/pdf-wikipedia.png)
+
 - `md-pdf file.pdf` opens the file in its own app window. Double-clicking a PDF does the same once
   md-pdf is the default viewer.
 - pdf.js's annotation editor: highlight, free text, ink, stamp, signature, comments, undo and redo.
@@ -21,6 +26,8 @@ viewer and opens it in the same Chromium profile as the other minidesktop tools.
   choose between Save As, reloading from disk, or overwriting. For a file named on the command line,
   choose it again in the picker to reload the changed version.
 - The window title shows `• ` while there are unsaved changes, and closing with changes asks first.
+- Scripts inside PDFs run in pdf.js's sandbox, so calculated forms and interactive documents work.
+  Changes made only by a script do not count as unsaved.
 - Web links open over the document. **× Back to PDF** closes the view and keeps your place and
   edits. For sites that block embedding, choose **Open in browser**.
 - Recent files are kept as file handles in IndexedDB, so the open screen lists them without paths.

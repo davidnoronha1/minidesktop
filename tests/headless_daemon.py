@@ -94,11 +94,11 @@ class Page:
     def wait(self, expression, what="condition"):
         return wait_until(lambda: self.js(f"Boolean({expression})"), what)
 
-    def key(self, key, code):
+    def key(self, key, code, modifiers=0):
         for kind in ("keyDown", "keyUp"):
             try:
-                self.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": key, "windowsVirtualKeyCode": code,
-                                                         **({"text": "\r"} if key == "Enter" and kind == "keyDown" else {})})
+                self.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": key, "windowsVirtualKeyCode": code, "modifiers": modifiers,
+                                                         **({"text": "\r"} if key == "Enter" and kind == "keyDown" and not modifiers else {})})
             except RuntimeError:
                 return  # the window is gone
 

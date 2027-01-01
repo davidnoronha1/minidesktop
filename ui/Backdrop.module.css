@@ -1,0 +1,15 @@
+/* What a backdrop is put in: it fills this, over the background and under the content. */
+.behind { position: relative; isolation: isolate; }
+
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: center / cover no-repeat;
+  opacity: var(--opacity);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .backdrop { animation: appear 700ms ease-out; }
+}
+@keyframes appear { from { opacity: 0; } }

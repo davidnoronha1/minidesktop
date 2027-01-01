@@ -1,4 +1,4 @@
-// `!gh zig` or `zig !gh`: searches one site. Bangs that aren't in the list go to DuckDuckGo, which
+// `!gh zig` or `zig !gh`: searches one site. Bangs that aren't in the list go to Brave Search, which
 // knows thousands.
 
 import { modeIcons } from "../../../ui/launch/ModeIcons";
@@ -26,7 +26,7 @@ const list: Bang[] = [
   { key: "aw", name: "ArchWiki", url: "https://wiki.archlinux.org/index.php?search=%s" },
 ];
 
-export const searchUrl = (query: string) => `https://duckduckgo.com/?q=${encodeURIComponent(query)}`;
+export const searchUrl = (query: string) => `https://search.brave.com/search?q=${encodeURIComponent(query)}`;
 
 export interface Parsed {
   /** Without the `!`. */
@@ -81,9 +81,9 @@ export const bangs = defineMode({
 });
 
 const unknown = (word: string, query: string, host: Host<"open.url">): Item => ({
-  id: "duckduckgo",
+  id: "brave",
   title: query ? `Search !${word} for “${query}”` : `!${word}`,
-  subtitle: "through DuckDuckGo",
+  subtitle: "through Brave Search",
   score: score.fallback,
   actions: [{ label: "Open", run: () => host("open.url", { url: searchUrl(`!${word} ${query}`.trim()) }) }],
 });

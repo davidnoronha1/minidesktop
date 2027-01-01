@@ -257,33 +257,37 @@
 }
 
 .codeTable {
+  display: flex;
+  align-items: flex-start;
+  min-width: max-content;
   width: 100%;
-  border-collapse: collapse;
+  padding: 6px 0;
   font: 12px/1.48 ui-monospace, "JetBrains Mono", "Fira Code", monospace;
   tab-size: 2;
 }
 
 .lineNum {
-  width: 1%;
+  flex: none;
+  margin: 0;
   padding: 0 8px 0 10px;
   text-align: right;
-  vertical-align: top;
   color: color-mix(in srgb, var(--md-muted) 45%, transparent);
   user-select: none;
   border-right: 1px solid color-mix(in srgb, var(--md-line) 40%, transparent);
   position: sticky;
   left: 0;
   background: var(--md-canvas);
+  font: inherit;
   font-variant-numeric: tabular-nums;
 }
 
 .codeLine {
+  flex: 1;
+  margin: 0;
   padding: 0 10px;
+  font: inherit;
   white-space: pre;
 }
-
-.codeTable tbody tr:first-child td { padding-top: 6px; }
-.codeTable tbody tr:last-child td { padding-bottom: 6px; }
 
 .plainText {
   margin: 0;
@@ -482,23 +486,39 @@
 
 /* PDF */
 .pdfStage {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 8px;
   background: #0d0d14;
   scrollbar-width: thin;
+  scrollbar-gutter: stable;
   scrollbar-color: var(--md-line) transparent;
 }
 
-.pdfCanvas {
-  box-shadow: 0 4px 18px #0007;
+.pdfPages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+}
+
+.pdfPage {
+  flex: none;
+  margin: 0 auto;
   background: #fff;
   border-radius: 2px;
-  max-width: none;
+  box-shadow: 0 4px 18px #0007;
+  overflow: hidden;
+}
+
+.pdfCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .pageInput {

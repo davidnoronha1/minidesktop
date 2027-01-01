@@ -1,4 +1,6 @@
-// Screen recording with browser APIs only: getDisplayMedia captures, MediaRecorder encodes and writes the file.
+// Screen recording and screenshots with browser APIs only: getDisplayMedia captures, MediaRecorder encodes and writes the file.
+
+import { writeGrantBytes } from "../../md-shared/ui/files";
 
 const CONTAINERS = [
   { id: "mkv", name: "MKV", mime: "video/x-matroska" },
@@ -25,11 +27,15 @@ export const frameRates = [15, 24, 30, 60];
 // In Mbit/s. Chromium's default of 2.5 smears text.
 export const bitrates = [4, 8, 16, 32];
 
+// In seconds, to bring up what a screenshot should show.
+export const delays = [0, 3, 10];
+
 export interface Settings {
   container: string;
   codec: string;
   fps: number;
   mbps: number;
+  delay: number;
 }
 
 /** `wanted`, with anything unknown or unsupported replaced. */
@@ -41,6 +47,7 @@ export function validSettings(wanted: Partial<Settings>): Settings {
     codec: codec?.id ?? "",
     fps: frameRates.includes(wanted.fps!) ? wanted.fps! : 30,
     mbps: bitrates.includes(wanted.mbps!) ? wanted.mbps! : 8,
+    delay: delays.includes(wanted.delay!) ? wanted.delay! : 3,
   };
 }
 
@@ -61,23 +68,40 @@ export function capture(): Promise<MediaStream> {
   return navigator.mediaDevices.getDisplayMedia({ video: { frameRate: Math.max(...frameRates) }, audio: false });
 }
 
-/** Asks where to save. Needs a user gesture. Null if cancelled. */
-export async function chooseFile(settings: Settings): Promise<FileSystemFileHandle | null> {
-  const { id, name, mime } = formats.find((format) => format.id === settings.container)!;
+/** A new file in the browser's own storage, on disk, for `save` to move once it is complete. */
+export async function temporaryFile(): Promise<FileSystemFileHandle> {
+  return (await navigator.storage.getDirectory()).getFileHandle("recording", { create: true });
+}
+
+/** Saves a recording in ~/Videos. Returns its path. */
+export function saveRecording(recording: Blob, settings: Settings): Promise<string> {
+  return save(recording, "Videos", "Recording", settings.container);
+}
+
+/** Saves under a new name in the user's `folder`, one of the roots in aerogel.cfg.json. No dialog. */
+async function save(content: Blob, folder: string, prefix: string, extension: string): Promise<string> {
+  const { aerogel } = window as any;
+  await aerogel.ready;
+  const { roots } = await aerogel.call("fs_roots", {});
+  const root = roots.find(({ path }: { path: string }) => path.endsWith(`/${folder}`));
+  if (!root) throw new Error(`There is no ${folder} folder.`);
   const now = new Date();
   const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
   const stamp = local.toISOString().slice(0, 19).replace("T", " ").replaceAll(":", "-");
+  const path = `${root.path}/${prefix} ${stamp}.${extension}`;
+  // An empty file first, which never replaces one, then its content, streamed rather than held in memory.
+  const header = new TextEncoder().encode(JSON.stringify({ path }));
+  const frame = new Uint8Array(4 + header.length);
+  new DataView(frame.buffer).setUint32(0, header.length, true);
+  frame.set(header, 4);
+  await aerogel.callRaw("fs_save_as", frame);
+  const grant = await aerogel.call("fs_open", { path });
   try {
-    return await (window as any).showSaveFilePicker({
-      id: "recordings",
-      startIn: "videos",
-      suggestedName: `Recording ${stamp}.${id}`,
-      types: [{ description: `${name} video`, accept: { [mime]: [`.${id}`] } }],
-    });
-  } catch (err) {
-    if ((err as DOMException).name === "AbortError") return null;
-    throw err;
+    if (!await writeGrantBytes(grant, content)) throw new Error(`${path} was changed by something else.`);
+  } finally {
+    void aerogel.call("fs_revoke", { token: grant.token });
   }
+  return path;
 }
 
 /** The size in pixels of `region`. H.264 needs even numbers. */
@@ -114,6 +138,53 @@ function crop(source: MediaStreamTrack, region: Region): MediaStreamTrack {
     .pipeTo(output.writable)
     .catch(() => source.stop());
   return output;
+}
+
+/** What `stream` shows `delay` seconds from now. */
+export async function takeStill(stream: MediaStream, delay: number): Promise<ImageBitmap> {
+  const [track] = stream.getVideoTracks();
+  const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+  let latest: VideoFrame | undefined;
+  let due = false;
+  // A still screen may send no new frames, so the latest one is kept. Cancelling ends a waiting read.
+  const timer = setTimeout(() => {
+    due = true;
+    if (latest) void reader.cancel();
+  }, delay * 1000);
+  try {
+    while (!due || !latest) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      latest?.close();
+      latest = value;
+    }
+    if (!latest) throw new Error("Sharing ended before the screenshot was taken.");
+    return await createImageBitmap(latest);
+  } finally {
+    clearTimeout(timer);
+    latest?.close();
+    void reader.cancel();
+  }
+}
+
+/** `region` of `still` as a PNG. */
+function png(still: ImageBitmap, region: Region | null): Promise<Blob> {
+  const { width, height } = region ? outputSize(region, still.width, still.height) : still;
+  const canvas = new OffscreenCanvas(width, height);
+  // Whole pixels, so that text isn't blurred.
+  canvas.getContext("2d", { alpha: false })!.drawImage(still,
+    -Math.round((region?.x ?? 0) * still.width), -Math.round((region?.y ?? 0) * still.height));
+  return canvas.convertToBlob({ type: "image/png" });
+}
+
+/** Puts `region` of `still` on the clipboard. Needs a user gesture. */
+export function copyStill(still: ImageBitmap, region: Region | null): Promise<void> {
+  return navigator.clipboard.write([new ClipboardItem({ "image/png": png(still, region) })]);
+}
+
+/** Saves `region` of `still` in ~/Pictures/Screenshots. Returns its path. */
+export async function saveStill(still: ImageBitmap, region: Region | null): Promise<string> {
+  return save(await png(still, region), "Pictures/Screenshots", "Screenshot", "png");
 }
 
 export interface Recording {

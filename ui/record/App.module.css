@@ -4,7 +4,7 @@
   place-items: center;
   flex: 1;
   min-height: 0;
-  margin: var(--space-4);
+  padding: var(--space-4);
 }
 
 /* As large as fits, in the picture's own shape, so that a selection maps straight onto it. */
@@ -18,7 +18,7 @@
 }
 
 .picture[data-locked] { cursor: default; }
-.picture video { display: block; width: 100%; height: 100%; }
+.picture :is(video, canvas) { display: block; width: 100%; height: 100%; }
 
 .region {
   position: absolute;

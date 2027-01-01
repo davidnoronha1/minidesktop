@@ -1,6 +1,6 @@
 import { copyOrThrow } from "../../../md-shared/ui/clipboard";
 // Fuzzy file & folder search over the user's home directory via aerogel's built-in `fs_search`.
-// Trigger explicitly with `@fs <query>`, or automatically for paths and extensions.
+// `@f <query>` and anything like a path search loosely; other text finds only names that match well.
 
 import fuzzysort from "fuzzysort";
 import { createElement, type ComponentChildren } from "preact";
@@ -9,24 +9,11 @@ import type { FileMatch } from "../host";
 import { defineMode, type Item, score } from "../mode";
 
 const LIMIT = 30;
-const SEARCH_DEBOUNCE_MS = 120;
+/** For text that may be meant for another mode: the web search comes below these. */
+const PLAIN_LIMIT = 8;
 const LOOKS_LIKE_PATH = /(^~)|\/|(\.[a-z0-9]{1,8}$)/i;
-const LOOKS_LIKE_FOLDER_WORD = /^[^\s+\-*/^%!()=@]{2,}$/;
-
-function waitForIdle(ms: number, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve(true);
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
+/** At least two characters, not a sum, and not the start of a bang or a prefix. */
+const PLAIN_TEXT = /^(?![!@=])(?=.*\p{L}|\d+$).{2,}$/u;
 
 function compactPath(path: string): string {
   const m = /^\/home\/[^/]+(\/.*)?$/.exec(path);
@@ -103,25 +90,25 @@ export interface RankedFile {
   dirIndexes: number[];
 }
 
-export function rankFiles(matches: FileMatch[], query: string, dirsOnly = false): RankedFile[] {
+export function rankFiles(matches: FileMatch[], query: string, plain = false): RankedFile[] {
   const q = query.trim();
-  const pool = dirsOnly ? matches.filter((m) => m.kind === "directory") : matches;
   if (!q) {
-    return pool.slice(0, LIMIT).map((file) => ({
+    return matches.slice(0, LIMIT).map((file) => ({
       file,
       quality: 0.6,
       nameIndexes: [],
       dirIndexes: [],
     }));
   }
-  if (dirsOnly) {
-    const rankedDirs = fuzzysort.go(q, pool, {
+  if (plain) {
+    // Below 0.5 a row would still come before the web search, and take its Enter.
+    const named = fuzzysort.go(q, matches, {
       keys: ["name"],
-      limit: LIMIT,
+      limit: PLAIN_LIMIT,
       threshold: 0.5,
       scoreFn: ([name]) => name.score,
     });
-    return rankedDirs.map((r) => {
+    return named.map((r) => {
       const nameMatch = r[0];
       const nameFuzzy = nameMatch.score > 0 && isFuzzyMatch(r.obj.name, q, nameMatch.indexes);
       return {
@@ -132,7 +119,7 @@ export function rankFiles(matches: FileMatch[], query: string, dirsOnly = false)
       };
     });
   }
-  const ranked = fuzzysort.go(q, pool, {
+  const ranked = fuzzysort.go(q, matches, {
     keys: ["name", "path"],
     limit: LIMIT,
     threshold: 0.01,
@@ -159,6 +146,7 @@ export function rankFiles(matches: FileMatch[], query: string, dirsOnly = false)
 
 export const files = defineMode({
   id: "files",
+  rank: 4,
   name: "Files",
   icon: modeIcons.files,
   prefix: "@f ",
@@ -166,16 +154,15 @@ export const files = defineMode({
   claim: (input) => {
     const q = input.trim();
     if (!q) return null;
-    if (LOOKS_LIKE_PATH.test(q) || LOOKS_LIKE_FOLDER_WORD.test(q)) return { query: q };
+    if (LOOKS_LIKE_PATH.test(q) || PLAIN_TEXT.test(q)) return { query: q };
     return null;
   },
   async results(query, { host, signal, prefixed }) {
     const q = query.trim();
-    const dirsOnly = !prefixed && !LOOKS_LIKE_PATH.test(q);
-    if (q && !(await waitForIdle(SEARCH_DEBOUNCE_MS, signal))) return [];
-    const res = await host("fs_search", { query: q, limit: 80, maxDepth: 5 });
+    const plain = !prefixed && !LOOKS_LIKE_PATH.test(q);
+    const res = await host("fs_search", { query: q, limit: 80, maxDepth: 10 });
     if (signal.aborted) return [];
-    return rankFiles(res.matches ?? [], query, dirsOnly).map(({ file, quality, nameIndexes, dirIndexes }): Item => {
+    return rankFiles(res.matches ?? [], query, plain).map(({ file, quality, nameIndexes, dirIndexes }): Item => {
       const dirStr = compactDir(file.path);
       return {
         id: file.path,

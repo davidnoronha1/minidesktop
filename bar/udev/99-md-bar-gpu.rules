@@ -1,2 +1,3 @@
 # md-bar: ASUS GPU mode switching for the video group.
-ACTION=="add", SUBSYSTEM=="platform", KERNEL=="asus-nb-wmi", RUN+="/bin/sh -c 'for f in gpu_mux_mode dgpu_disable; do [ -e /sys%p/$f ] && chgrp video /sys%p/$f && chmod 0664 /sys%p/$f; done'"
+# At boot the driver makes these files after "add", so "bind" is the one that finds them. gpu-rules triggers "add".
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="asus-nb-wmi", RUN+="/bin/sh -c 'for f in gpu_mux_mode dgpu_disable; do [ -e /sys%p/$f ] && chgrp video /sys%p/$f && chmod 0664 /sys%p/$f; done'"

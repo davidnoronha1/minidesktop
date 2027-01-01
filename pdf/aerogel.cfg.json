@@ -1,8 +1,10 @@
 {
   "appId": "md-pdf",
+  "pwa": true,
+  "requirePwa": true,
   "launch": { "requireDaemon": true, "preferLayerProxy": true },
   "permissions": {
     "functions": [],
-    "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' blob: data:; frame-src https: http:; base-uri 'none'; form-action 'none';"
+    "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; manifest-src 'self'; connect-src 'self' blob: data:; frame-src https: http:; base-uri 'none'; form-action 'none';"
   }
 }

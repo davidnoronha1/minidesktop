@@ -1,24 +1,20 @@
-//! What the page can ask of the system, exposed as aerogel compiled-in Zig
-//! capabilities (`apps.*`, `open.url`, `chat.open`). `launch/src/host.ts` has
-//! the TypeScript types.
+//! Handing a question, or a conversation begun elsewhere, to md-chat's window.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const aerogel = @import("aerogel");
-pub const AppsCap = @import("md-shared").apps.AppsCap;
-pub const OpenCap = @import("md-shared").apps.OpenCap;
 
-pub const ChatCap = struct {
+pub const ChatWindowCap = struct {
     host: aerogel.CapabilityHost = undefined,
     pub const Command = union(enum) {
         open: struct { prompt: []const u8, answer: ?[]const u8 = null },
     };
-    pub fn start(self: *ChatCap, host: aerogel.CapabilityHost) !void {
+    pub fn start(self: *ChatWindowCap, host: aerogel.CapabilityHost) !void {
         self.host = host;
     }
-    pub fn stop(_: *ChatCap) void {}
+    pub fn stop(_: *ChatWindowCap) void {}
 
-    pub fn run(self: *ChatCap, arena: Allocator, command: Command) !aerogel.JsonRaw {
+    pub fn run(self: *ChatWindowCap, arena: Allocator, command: Command) !aerogel.JsonRaw {
         switch (command) {
             .open => |args| {
                 const prompt = std.mem.trim(u8, args.prompt, " \t\r\n");
@@ -43,15 +39,11 @@ pub const ChatCap = struct {
     }
 };
 
-pub fn includeApplication(entry: @import("md-shared").apps.Entry) bool {
-    const name = entry.name;
-    const id = entry.id;
-    const exec = entry.exec;
-    // Chromium can regenerate its shortcuts after the installer has run.
-    // These viewers need their own Exec commands to load the app in Aerogel.
-    if ((std.mem.eql(u8, name, "Font Viewer") or std.mem.eql(u8, name, "md-image-viewer")) and
-        std.mem.startsWith(u8, id, "chrome-") and
-        std.mem.indexOf(u8, exec, "/aerogel/daemon-browser ") != null and
-        std.mem.indexOf(u8, exec, " --app-id=") != null) return false;
-    return true;
+const testing = std.testing;
+
+test "chat window: refuses an empty prompt" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var cap: ChatWindowCap = .{};
+    try testing.expectError(error.EmptyPrompt, cap.run(arena.allocator(), .{ .open = .{ .prompt = "   " } }));
 }

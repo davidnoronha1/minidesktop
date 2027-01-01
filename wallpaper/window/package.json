@@ -1,0 +1,17 @@
+{
+  "name": "md-wallpaper",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "bun ../../build.ts wallpaper/window",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aerogel/ui": "workspace:*",
+    "@radix-ui/themes": "^3.3.0",
+    "highlight.js": "^11.11.1",
+    "lucide-preact": "^1.96.0",
+    "nanotar": "^0.3.0"
+  }
+}

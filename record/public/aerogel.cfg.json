@@ -2,9 +2,16 @@
   "appId": "md-record",
   "pwa": true,
   "requirePwa": true,
+  "singleInstance": true,
   "launch": { "requireDaemon": true, "preferLayerProxy": true },
   "permissions": {
-    "functions": [],
+    "functions": ["fs_roots", "fs_save_as", "fs_open", "fs_revoke"],
     "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self' data:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none';"
+  },
+  "builtinFs": {
+    "roots": [
+      { "path": "~/Videos", "access": "read_write" },
+      { "path": "~/Pictures/Screenshots", "access": "read_write" }
+    ]
   }
 }

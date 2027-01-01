@@ -32,9 +32,10 @@ replace_text() {
 
 # The CSP that pdf.js ships, and the one md-pdf needs for inline styles and local requests. The build refuses to run if pdf.js's CSP has changed.
 OLD_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src * blob: data:; base-uri 'none'; form-action 'none';"
-NEW_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' blob: data:; frame-src https: http:; base-uri 'none'; form-action 'none';"
+NEW_CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; manifest-src 'self'; connect-src 'self' blob: data:; frame-src https: http:; base-uri 'none'; form-action 'none';"
 VIEWER_MARKER='<script src="viewer.mjs" type="module"></script>'
 HEAD_INJECT='    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="" />
     <link rel="stylesheet" href="/md-pdf.css" />
     <script src="/md-pdf.js" type="module"></script>
@@ -73,7 +74,7 @@ mv "$TMP/pdf.mjs" "$DIST/build/pdf.mjs"
 
 (cd "$ROOT" && bun run build)
 
-cp -p "$UI/icon.svg" "$ROOT/aerogel.cfg.json" "$DIST/"
+cp -p "$UI/icon.svg" "$ROOT/aerogel.cfg.json" "$ROOT/manifest.json" "$DIST/"
 for name in md-pdf.js md-pdf.css; do
   cp -p "$DIST_UI/$name" "$DIST/$name"
 done

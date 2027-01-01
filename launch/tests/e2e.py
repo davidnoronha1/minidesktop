@@ -32,6 +32,22 @@ BADGES = "[...document.querySelectorAll('[role=option] [data-kind-badge]')].map(
 HEADERS = "[...document.querySelectorAll('[role=presentation][data-mode]')].map(e => e.dataset.mode)"
 
 
+def write_pdf(path, pages):
+    """A PDF of blank portrait pages, taller than the preview."""
+    kids = " ".join(f"{n + 3} 0 R" for n in range(pages))
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", f"<< /Type /Pages /Kids [{kids}] /Count {pages} >>"]
+    objects += ["<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 900] >>"] * pages
+    data, offsets = b"%PDF-1.7\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += f"{number} 0 obj\n{body}\nendobj\n".encode()
+    xref = len(data)
+    data += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    data += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    data += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(data)
+
+
 def set_up_programs():
     programs = tmp / "bin"
     programs.mkdir()
@@ -49,18 +65,23 @@ def set_up_programs():
     clip_uri = clip_file.as_uri()
     clip_path_img = Path(env["HOME"]) / "pic.png"
     clip_path_img.write_bytes(image)
+    clip_pdf = Path(env["HOME"]) / "pages.pdf"
+    write_pdf(clip_pdf, 40)
     (programs / "cliphist").write_text(f"""#!/bin/sh
 case "$1:$2" in
-    list:) printf '6\\t{clip_path_img}\\n5\\t{clip_uri}\\n4\\tfirst line…\\n3\\t[[ binary data 67 B png 1x1 ]]\\n' ;;
+    list:) printf '6\\t{clip_path_img}\\n5\\t{clip_uri}\\n4\\tfirst line…\\n3\\t[[ binary data 67 B png 1x1 ]]\\n2\\t{clip_pdf}\\n' ;;
     decode:6) printf '{clip_path_img}' ;;
     decode:5) printf '{clip_uri}\\r\\n' ;;
     decode:4) printf 'first line\\nsecond line' ;;
+    decode:2) printf '{clip_pdf}' ;;
     decode:3) cat '{tmp / "clip.png"}' ;;
     *) exit 1 ;;
 esac
 """)
+    (programs / "xdg-settings").write_text(f"#!/bin/sh\ncat '{tmp / 'default-browser'}'\n")
+    (tmp / "default-browser").write_text("chromium.desktop\n")
     (programs / "wl-copy").write_text(f"#!/bin/sh\necho \"$*\" > '{tmp / 'copied_args'}'\ncat > '{tmp / 'copied'}'\n")
-    for name in ("cliphist", "wl-copy"):
+    for name in ("cliphist", "wl-copy", "xdg-settings"):
         (programs / name).chmod(0o755)
     env["PATH"] = f"{programs}:{env['PATH']}"
     env["XDG_DATA_DIRS"] = str(tmp / "system")
@@ -71,7 +92,8 @@ esac
     (tmp / "system/icons").mkdir()
     icon = tmp / "system/icons/editor.svg"
     icon.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="orange"/></svg>')
-    for name, exec_, extra in [("Editor", "fake-editor --new %F", f"Icon={icon}\nGenericName=Text Editor"),
+    for name, exec_, extra in [("Editor", "fake-editor --new %F", f"Icon={icon}\nGenericName=Text Editor\nActions=scratch;\n"
+                                "[Desktop Action scratch]\nName=Jot a note\nExec=fake-editor --scratch"),
                                ("Process Viewer", "fake-editor top", "Terminal=true"),
                                ("Broken", "no-such-program", ""),
                                ("Secret", "fake-editor", "NoDisplay=true")]:
@@ -142,6 +164,15 @@ def applications():
     check("counts the use", usage == {"editor.desktop": 1}, usage)
 
     p = Launch()
+    p.type("jot")
+    p.expect("finds an application's action", SELECTED, "Jot a noteEditor")
+    p.expect("and marks it as one", f"({BADGES})[0]", "Action")
+    p.shot("actions")
+    p.key("Enter", 13)
+    p.exits("an action", "fake-editor --scratch")
+    (tmp / "data/aerogel/md-launch/usage.json").write_text(json.dumps(usage))
+
+    p = Launch()
     p.expect("most used first", TITLES, ["EditorText Editor", "Broken", "Process Viewer"])
     p.key("ArrowDown", 40)
     p.key("ArrowDown", 40)
@@ -179,8 +210,7 @@ def answers():
     p.expect("math row has Calc badge", f"{BADGES}[0]", "Calc")
     print(f"      first calculation: {(time.perf_counter() - start) * 1000:.0f} ms")
     p.shot("math")
-    for kind in ("keyDown", "keyUp"):
-        p.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2})
+    p.key("Enter", 13, modifiers=2)
     p.expect("Ctrl+Enter continues with the result", "document.querySelector('input').value", "4")
     p.type("=pi")
     p.expect("= asks only the calculator", TITLES, ["3.14159265359pi"])
@@ -203,15 +233,54 @@ def searches():
     p = Launch()
     p.type("alien !imdb")
     p.key("Enter", 13)
-    p.exits("another bang", "xdg-open https://duckduckgo.com/?q=!imdb%20alien")
+    p.exits("another bang", "xdg-open https://search.brave.com/search?q=!imdb%20alien")
 
     p = Launch()
     p.type("nothing like that")
-    # The AI preview is first when no app matches. Select the web result explicitly.
-    p.key("ArrowDown", 40)
-    p.expect("web result selected", f"({SELECTED}).includes('DuckDuckGo')", True)
+    p.expect("web search comes before the AI", f"({SELECTED}).includes('Brave Search')", True)
     p.key("Enter", 13)
-    p.exits("a plain search", "xdg-open https://duckduckgo.com/?q=nothing%20like%20that")
+    p.exits("a plain search", "xdg-open https://search.brave.com/search?q=nothing%20like%20that")
+
+
+def file_search():
+    home = Path(env["HOME"])
+    names = "[...document.querySelectorAll('[role=option]')].map(e => e.textContent).filter(t => t.includes('zzq'))"
+    deep = home / "a/b/c/d/e/f/g/h"
+    deep.mkdir(parents=True)
+    (deep / "zzq-deep.txt").write_text("x")
+    p = Launch()
+    p.type("@f zzq")
+    p.expect("finds a file eight folders down", f"{names}.length", 1)
+    times = []
+    for query in ("@f zzq-", "@f zzq-d", "@f zzq-de", "@f zzq-dee", "@f zzq-deep"):
+        p.type("@f")
+        p.wait(f"{names}.length === 0", "an empty list")
+        start = time.perf_counter()
+        p.type(query)
+        p.wait(f"{names}.length === 1", "the file")
+        times.append((time.perf_counter() - start) * 1000)
+    print(f"      file search, typing to the row drawn: median {sorted(times)[2]:.0f} ms")
+    (home / "a/zzq-new.txt").write_text("x")
+    p.type("@f zzq-n")
+    p.expect("finds a file made since the last search", f"{names}.length === 1 && {names}[0].includes('zzq-new')", True)
+    (home / "a/zzq-new.txt").unlink()
+    p.type("@f zzq-ne")
+    p.expect("and not once it is deleted", f"{names}.length", 0)
+    (home / "a/zzq-my-report.pdf").write_text("x")
+    p.type("zzq report")
+    p.expect("plain words find files", f"{names}.some(t => t.includes('zzq-my-report'))", True)
+    p.expect("with web search still offered", f"{TITLES}.some(t => t.includes('Brave Search'))", True)
+    (home / "a/zzq-my-report.pdf").unlink()
+    p.key("Escape", 27)
+    p.exits("file search")
+
+    (home / "a/zzq-later.txt").write_text("x")
+    with socket.socket(socket.AF_UNIX) as daemon:
+        daemon.connect(str(tmp / "run/aerogel/daemon.sock"))
+        daemon.sendall(json.dumps({"id": 1, "method": "files.search", "params": {
+            "roots": [str(home)], "maxDepth": 10, "query": "zzq"}}).encode() + b"\n")
+        found = json.loads(daemon.makefile().readline())["result"]["found"]
+    check("the daemon answers file searches", sorted(Path(f["path"]).name for f in found) == ["zzq-deep.txt", "zzq-later.txt"], found)
 
 
 def closing():
@@ -288,6 +357,46 @@ def clipboard_history():
     p.key("Enter", 13)
     p.exits("copy from clipboard history")
     check("copies the original bytes", (tmp / "copied").read_bytes() == b"first line\nsecond line")
+
+
+def pdf_preview():
+    p = Launch("@c")
+    p.type("@c pages.pdf")
+    page = "document.querySelector('[aria-label=\"Page number\"]')?.value"
+    pages = "[...document.querySelectorAll('[data-page]')]"
+    stage = "document.querySelector('[data-page]').parentElement.parentElement"
+    drawn = f"{pages}.filter(e => e.querySelector('canvas')).map(e => +e.dataset.page)"
+    p.expect("a PDF previews its first page", page, "1")
+    p.expect("the preview opens at the very top", f"{stage}.scrollTop", 0)
+    p.expect("every page has its place in one column", f"{pages}.length", 40)
+    p.expect("only pages near the view are drawn", f"{drawn}.includes(1) && {drawn}.length < 5", True)
+    x, y = p.js(f"(() => {{ const r = {stage}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }})()")
+
+    def wheel(delta):
+        before = p.js(f"{stage}.scrollTop")
+        p.cdp.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": delta})
+        time.sleep(0.4)
+        return p.js(f"{stage}.scrollTop") - before
+
+    p.js(f"{stage}.scrollTop = {pages}[1].offsetTop - {stage}.clientHeight; 1")
+    time.sleep(0.2)
+    moved = wheel(120)
+    check("scrolling moves smoothly across a page boundary", abs(moved - 120) <= 1, moved)
+    check("both pages show at the boundary", p.js(f"[1, 2].every(n => {drawn}.includes(n))"), p.js(drawn))
+    wheel(300)
+    p.expect("the page number follows scrolling", page, "2")
+    p.js("document.querySelector('[aria-label=\"Next page\"]').click(); 1")
+    p.expect("the next-page button scrolls to the next page", page, "3")
+    p.js(f"{stage}.scrollTop = {pages}[29].offsetTop + 100; 1")
+    p.expect("a far page is drawn once in view", f"{drawn}.includes(30)", True)
+    p.expect("pages far from view give up their pictures", f"{drawn}.includes(1) || {drawn}.length > 5", False)
+    p.js("document.querySelector('[aria-label=\"Zoom in\"]').click(); 1")
+    time.sleep(0.4)
+    p.expect("zooming keeps the page", page, "30")
+    p.js(f"{stage}.scrollTop = {stage}.scrollHeight; 1")
+    p.expect("the last page is reached at the end", page, "40")
+    p.key("Escape", 27)
+    p.exits("Escape from a PDF preview")
 
 
 def windows_search():
@@ -371,10 +480,23 @@ def windows_search():
             "Docs - Chromiumchromium · code",
             "Shellfoot · ws 2",
         ])
-        for kind in ("keyDown", "keyUp"):
-            p.cdp.call("Input.dispatchKeyEvent", {"type": kind, "key": "Enter", "windowsVirtualKeyCode": 13, "modifiers": 2})
+        p.key("Enter", 13, modifiers=2)
         p.exits("close window")
         check("sent CloseWindow action", actions[-1] == {"Action": {"CloseWindow": {"id": 101}}}, actions)
+
+        p = Launch()
+        p.type("nothing like that")
+        p.key("Enter", 13)
+        p.exits("a search with a browser open", "xdg-open https://search.brave.com/search?q=nothing%20like%20that")
+        check("focused the open browser window", actions[-1] == {"Action": {"FocusWindow": {"id": 101}}}, actions)
+
+        actions.clear()
+        (tmp / "default-browser").write_text("firefox.desktop\n")
+        p = Launch()
+        p.type("nothing like that")
+        p.key("Enter", 13)
+        p.exits("a search with another default browser", "xdg-open https://search.brave.com/search?q=nothing%20like%20that")
+        check("left the other browser's window alone", actions == [], actions)
     finally:
         env.pop("NIRI_SOCKET", None)
         stop.set()
@@ -398,4 +520,4 @@ def access_control():
 
 
 set_up_programs()
-run(applications, answers, searches, closing, inline_answer, clipboard_history, windows_search, access_control)
+run(applications, answers, searches, file_search, closing, inline_answer, clipboard_history, pdf_preview, windows_search, access_control)

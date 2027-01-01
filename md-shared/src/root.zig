@@ -6,6 +6,12 @@ pub const desktop = @import("desktop_actions.zig");
 pub const Dialog = @import("dialog.zig").Dialog;
 pub const Picker = @import("picker.zig").Picker;
 pub const Files = @import("files.zig").Files;
+pub const windows = @import("windows.zig");
+pub const tabs = @import("tabs.zig");
+pub const clipboard = @import("clipboard.zig");
+pub const open = @import("open.zig");
+pub const ChatWindowCap = @import("chat_window.zig").ChatWindowCap;
+pub const launcher = @import("launcher.zig");
 pub const thumbnails = @import("thumbnails.zig");
 pub const TestApp = @import("test_app.zig").TestApp;
 
@@ -14,6 +20,11 @@ test {
     _ = @import("desktop_actions.zig");
     _ = @import("picker.zig");
     _ = @import("chat.zig");
+    _ = windows;
+    _ = clipboard;
+    _ = open;
+    _ = @import("chat_window.zig");
+    _ = launcher;
 }
 
 const std = @import("std");

@@ -10,10 +10,11 @@ const foot =
     \\Keywords=shell;prompt;
     \\Exec=foot
     \\Icon=foot
+    \\Actions=new;missing;
     \\
     \\[Desktop Action new]
     \\Name=New window
-    \\Exec=wrong
+    \\Exec=foot --new
 ;
 
 fn entry(exec: []const u8) apps.Entry {
@@ -37,6 +38,19 @@ test "parseEntry reads the application's own section" {
     try testing.expect(!e.terminal);
 }
 
+test "parseAction reads one of the application's actions" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const app = apps.parseEntry("foot.desktop", foot, "").?;
+    const action = (try apps.parseAction(arena.allocator(), app, foot, "new")).?;
+    try testing.expectEqualStrings("foot.desktop:new", action.id);
+    try testing.expectEqualStrings("Foot", action.action_of);
+    try testing.expectEqualStrings("New window", action.name);
+    try testing.expectEqualStrings("foot", action.icon);
+    try expectCommand(&.{ "foot", "--new" }, action, "");
+    try testing.expect(try apps.parseAction(arena.allocator(), app, foot, "missing") == null);
+}
+
 test "parseEntry leaves out what this desktop should not show" {
     const base = "[Desktop Entry]\nType=Application\nName=A\nExec=a\n";
     try testing.expect(apps.parseEntry("a", base, "niri") != null);
@@ -54,9 +68,11 @@ test "regenerated Chromium viewer shortcuts cannot bypass Aerogel" {
     const header = "[Desktop Entry]\nType=Application\nName=";
     const direct = "\nExec=chromium --user-data-dir=/home/test/aerogel/daemon-browser --app-id=abc";
     const id = "chrome-abc-Default.desktop";
-    const include = @import("../src/host.zig").includeApplication;
+    const include = apps.includeApplication;
     try testing.expect(!include(apps.parseEntry(id, header ++ "Font Viewer" ++ direct, "").?));
     try testing.expect(!include(apps.parseEntry(id, header ++ "md-image-viewer" ++ direct, "").?));
+    try testing.expect(!include(apps.parseEntry(id, header ++ "md-pdf" ++ direct, "").?));
+    try testing.expect(!include(apps.parseEntry(id, header ++ "Screen Recorder" ++ direct, "").?));
     try testing.expect(include(apps.parseEntry(id, header ++ "Other" ++ direct, "").?));
     try testing.expect(include(apps.parseEntry(id, header ++ "Font Viewer\nExec=chromium --app-id=abc", "").?));
     try testing.expect(include(apps.parseEntry("md-font.desktop", header ++ "Font Viewer\nExec=md-font %F", "").?));
@@ -114,6 +130,8 @@ test "Apps: the first directory wins, and uses are counted and kept" {
     try testing.expect(first.get("hidden.desktop") == null);
     try testing.expect(first.get("gone.desktop") == null);
     try testing.expectEqualStrings("Foot", first.get("sub-foot.desktop").?.name);
+    try testing.expectEqualStrings("New window", first.get("sub-foot.desktop:new").?.name);
+    try testing.expect(first.get("hidden.desktop:new") == null);
     try testing.expectError(error.UnknownApplication, first.launch(arena, "hidden.desktop"));
 
     try first.countUse("sub-foot.desktop");

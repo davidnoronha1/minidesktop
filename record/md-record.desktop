@@ -2,10 +2,27 @@
 Version=1.0
 Type=Application
 Name=Screen Recorder
-Comment=Record the desktop, a window or a selection
-Keywords=record;recording;screen;capture;screencast;video;
+Comment=Record or screenshot the desktop, a window or a selection
+Keywords=record;recording;screen;capture;screencast;video;screenshot;
 Exec=md-record
 Icon=md-record
 Terminal=false
 Categories=AudioVideo;Recorder;
 StartupNotify=true
+Actions=screenshot;screenshot-screen;screenshot-window;record-area;
+
+[Desktop Action screenshot]
+Name=Take a screenshot of an area
+Exec=md-record --screenshot
+
+[Desktop Action screenshot-screen]
+Name=Take a screenshot of the screen
+Exec=md-record --screenshot-screen
+
+[Desktop Action screenshot-window]
+Name=Take a screenshot of the window
+Exec=md-record --screenshot-window
+
+[Desktop Action record-area]
+Name=Record an area of the screen
+Exec=md-record --record-area

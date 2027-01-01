@@ -35,7 +35,7 @@ install: build aerogel-build | _md-banner
 	$(Q)cp -R dist/. "$(APP_DIR)/"
 	$(Q)install -Dm644 "$(NAME).desktop" "$(SHARE)/applications/$(NAME).desktop"
 	$(Q)install -Dm644 dist/icon.svg "$(SHARE)/icons/hicolor/scalable/apps/$(NAME).svg"
-	$(Q)"$(LAUNCHER)" "$(NAME)" --repair-shortcuts "$(SHARE)"
+	$(Q)"$(LAUNCHER)" "$(NAME)" --remove-shortcuts "$(SHARE)"
 	$(INSTALL_NOTE)
 	$(call md_done,$(NAME) installed)
 

@@ -35,7 +35,7 @@ minidesktop/
   aerogel/   submodule: the native host, and aerogel/ui (@aerogel/ui), the Preact components and design tokens every page uses
   tests/     shared desktop tests and headless browser helpers
   viewers/   shared launcher and install rules for md-pdf and md-image-viewer
-  wallpaper/ md-wallpaper: a cellular automaton as the wallpaper, drawn in Zig (no aerogel daemon)
+  wallpaper/ md-wallpaper: a cellular automaton as the wallpaper, drawn in Zig (no aerogel daemon, except for the window to choose one)
   lock/      md-lock: native Wayland session lock with a separate PAM worker
   archive/   md-archive: streaming archive library + FUSE mounts + Thunar integration (no aerogel)
   dialog/    md-dialog: tiny zenity-compatible dialogs (aerogel daemon windows)

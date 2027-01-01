@@ -11,13 +11,17 @@ const ini = icons_mod.parseIniValue;
 const section = "Desktop Entry";
 
 pub const Entry = struct {
-    /// The desktop file ID, `foot.desktop`.
+    /// The desktop file ID, `foot.desktop`, or for one of its actions `foot.desktop:new`.
     id: []const u8,
+    /// The application's name if this is an action, else empty.
+    action_of: []const u8 = "",
     name: []const u8,
     generic: []const u8,
     keywords: []const u8,
     icon: []const u8,
     exec: []const u8,
+    /// `StartupWMClass`: the app ID of its windows, if that isn't the file's name.
+    wm_class: []const u8 = "",
     /// Working directory; empty for the default.
     path: []const u8,
     terminal: bool,
@@ -79,6 +83,11 @@ pub const Apps = struct {
                 if (program.len > 0 and !self.installed(program)) continue;
             }
             slot.value_ptr.* = entry;
+            var actions = std.mem.tokenizeScalar(u8, ini(text, section, "Actions") orelse "", ';');
+            while (actions.next()) |name| {
+                const action = try parseAction(self.arena, entry, text, name) orelse continue;
+                try self.entries.?.put(self.arena, action.id, action);
+            }
         }
     }
 
@@ -139,8 +148,27 @@ pub fn parseEntry(id: []const u8, text: []const u8, desktops: []const u8) ?Entry
         .keywords = ini(text, section, "Keywords") orelse "",
         .icon = ini(text, section, "Icon") orelse "",
         .exec = exec,
+        .wm_class = ini(text, section, "StartupWMClass") orelse "",
         .path = ini(text, section, "Path") orelse "",
         .terminal = isTrue(text, "Terminal"),
+    };
+}
+
+/// One of the `Actions` of `app`, whose file is `text`. Null if it has nothing to run. Points into `text`.
+pub fn parseAction(arena: Allocator, app: Entry, text: []const u8, action: []const u8) !?Entry {
+    const own = try std.fmt.allocPrint(arena, "Desktop Action {s}", .{action});
+    const exec = ini(text, own, "Exec") orelse return null;
+    if (exec.len == 0) return null;
+    return .{
+        .id = try std.fmt.allocPrint(arena, "{s}:{s}", .{ app.id, action }),
+        .action_of = app.name,
+        .name = ini(text, own, "Name") orelse return null,
+        .generic = "",
+        .keywords = "",
+        .icon = ini(text, own, "Icon") orelse app.icon,
+        .exec = exec,
+        .path = app.path,
+        .terminal = app.terminal,
     };
 }
 
@@ -240,10 +268,11 @@ fn unescape(arena: Allocator, value: []const u8) ![]const u8 {
     return out.items;
 }
 
-const AppInfo = struct { id: []const u8, name: []const u8, generic: []const u8, keywords: []const u8, uses: u32 };
+const AppInfo = struct { id: []const u8, actionOf: []const u8, name: []const u8, generic: []const u8, keywords: []const u8, uses: u32 };
 
 pub const AppsCap = struct {
     apps: *Apps,
+    loop: *aerogel.Tasks = undefined,
 
     pub const Command = union(enum) {
         list,
@@ -251,8 +280,19 @@ pub const AppsCap = struct {
         launch: struct { id: []const u8 },
     };
 
-    pub fn start(_: *AppsCap, _: aerogel.CapabilityHost) !void {}
-    pub fn stop(_: *AppsCap) void {}
+    /// Reads the applications as soon as the loop runs, while the window opens.
+    pub fn start(self: *AppsCap, host: aerogel.CapabilityHost) !void {
+        self.loop = host.loop;
+        try host.loop.post(self, load);
+    }
+    pub fn stop(self: *AppsCap) void {
+        self.loop.remove(self);
+    }
+
+    /// If it fails, the page's `apps.list` tries again and says why.
+    fn load(self: *AppsCap) void {
+        self.apps.load() catch {};
+    }
 
     pub fn run(self: *AppsCap, arena: Allocator, command: Command) !aerogel.JsonRaw {
         try self.apps.load();
@@ -263,6 +303,7 @@ pub const AppsCap = struct {
                     const app = self.apps.get(id) orelse continue;
                     try list.append(arena, .{
                         .id = id,
+                        .actionOf = app.action_of,
                         .name = app.name,
                         .generic = app.generic,
                         .keywords = app.keywords,
@@ -288,27 +329,18 @@ pub const AppsCap = struct {
     }
 };
 
-pub const OpenCap = struct {
-    pub const Command = union(enum) {
-        url: struct { url: []const u8 },
-    };
-
-    pub fn start(_: *OpenCap, _: aerogel.CapabilityHost) !void {}
-    pub fn stop(_: *OpenCap) void {}
-
-    pub fn run(_: *OpenCap, arena: Allocator, command: Command) !void {
-        switch (command) {
-            .url => |args| {
-                if (!isWebUrl(args.url)) return error.NotAWebAddress;
-                try aerogel.utils.spawnDetached(arena, &.{ "xdg-open", args.url });
-            },
-        }
-    }
-};
-
-/// Only what a browser opens: xdg-open would also run handlers for files and other schemes.
-pub fn isWebUrl(url: []const u8) bool {
-    for (url) |ch| if (ch <= ' ' or ch == 0x7f) return false;
-    const uri = std.Uri.parse(url) catch return false;
-    return (std.mem.eql(u8, uri.scheme, "https") or std.mem.eql(u8, uri.scheme, "http")) and uri.host != null;
+/// For `Apps.include`: leaves out what Chromium adds to the menu for MiniDesktop's own viewers.
+pub fn includeApplication(entry: Entry) bool {
+    const name = entry.name;
+    const id = entry.id;
+    const exec = entry.exec;
+    // Chromium can regenerate its shortcuts after the installer has run.
+    // These viewers need their own Exec commands to load the app in Aerogel.
+    if ((std.mem.eql(u8, name, "Font Viewer") or std.mem.eql(u8, name, "md-image-viewer") or
+        std.mem.eql(u8, name, "md-pdf") or std.mem.eql(u8, name, "Screen Recorder") or
+        std.mem.eql(u8, name, "Wallpaper")) and
+        std.mem.startsWith(u8, id, "chrome-") and
+        std.mem.indexOf(u8, exec, "/aerogel/daemon-browser ") != null and
+        std.mem.indexOf(u8, exec, " --app-id=") != null) return false;
+    return true;
 }

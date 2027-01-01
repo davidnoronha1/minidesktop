@@ -1,0 +1,63 @@
+.body {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.list {
+  overflow-y: auto;
+  padding: var(--space-3);
+  border-right: 1px solid var(--md-line);
+}
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+}
+
+.image {
+  align-self: flex-start;
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: var(--radius-3);
+}
+
+.shader {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 260px;
+}
+
+.shader > :first-child { flex: 1; min-height: 0; }
+
+/* Always there, so that the editor doesn't move while typing. */
+.problem {
+  height: 48px;
+  overflow: auto;
+  color: var(--md-muted);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.problem[data-wrong] { color: var(--red-11); font-family: var(--code-font-family); }
+
+.error {
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.command {
+  border-top: 1px solid var(--md-line);
+  background: var(--md-panel);
+}
+
+.command code { user-select: text; }
